@@ -33,7 +33,11 @@ function emitStatus() {
 }
 
 function phoneFromJid(jid: string) {
-  return jid.split('@')[0].split(':')[0];
+  return jid.endsWith('@s.whatsapp.net') ? jid.split('@')[0].split(':')[0] : '';
+}
+
+function validRecipientJid(jid: string) {
+  return /^\d{5,20}@(s\.whatsapp\.net|lid)$/.test(jid);
 }
 
 function formatTime(value?: number) {
@@ -113,7 +117,8 @@ async function startWhatsApp() {
         if (!item.message || !jid) continue;
         if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast')) continue;
         const id = jid;
-        const phone = phoneFromJid(jid);
+        const alternateJid = item.key?.remoteJidAlt;
+        const phone = phoneFromJid(jid) || (typeof alternateJid === 'string' ? phoneFromJid(alternateJid) : '');
         const incomingName = typeof item.pushName === 'string' ? item.pushName.trim() : '';
         const text = textFromMessage(item);
         const time = formatTime(Number(item.messageTimestamp) * 1000);
@@ -177,18 +182,20 @@ app.get('/api/conversations', (_req, res) => {
 
 app.post('/api/messages/send', async (req, res) => {
   if (!sock || !isConnected) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
-  const { to, text } = req.body || {};
-  if (typeof to !== 'string' || typeof text !== 'string' || !text.trim()) {
-    return res.status(400).json({ error: 'Informe o telefone e o texto da mensagem.' });
+  const { jid: requestedJid, to, text } = req.body || {};
+  if (typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'Informe o texto da mensagem.' });
+  let recipientJid = typeof requestedJid === 'string' ? requestedJid.trim() : '';
+  if (!recipientJid && typeof to === 'string') {
+    const digits = to.replace(/\D/g, '');
+    if (digits.length >= 10 && digits.length <= 15) recipientJid = digits + '@s.whatsapp.net';
   }
-  const digits = to.replace(/\D/g, '');
-  if (digits.length < 10 || digits.length > 15) return res.status(400).json({ error: 'Número de telefone inválido.' });
+  if (!validRecipientJid(recipientJid)) return res.status(400).json({ error: 'Identificador do destinatário inválido. Selecione uma conversa real do WhatsApp.' });
   try {
-    const jid = digits + '@s.whatsapp.net';
-    const sent = await sock.sendMessage(jid, { text: text.trim() });
-    res.json({ ok: true, id: sent?.key.id || String(Date.now()) });
+    const sent = await sock.sendMessage(recipientJid, { text: text.trim() });
+    res.json({ ok: true, id: sent?.key.id || String(Date.now()), jid: recipientJid });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Não foi possível enviar a mensagem.';
+    console.error('Falha ao enviar mensagem para', recipientJid, error);
     res.status(500).json({ error: message });
   }
 });
