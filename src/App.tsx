@@ -50,7 +50,7 @@ export default function App() {
         if (idx >= 0) {
           const copy = [...prev];
           const old = copy[idx];
-          copy[idx] = { ...old, lastMessage: msg.text, time: msg.time, unread: incoming.fromMe ? old.unread : old.unread + 1, messages: [...old.messages, msg] };
+          copy[idx] = { ...old, name: incoming.name || old.name, phone: incoming.phone || old.phone, lastMessage: msg.text, time: msg.time, unread: incoming.fromMe ? old.unread : old.unread + 1, messages: [...old.messages, msg] };
           return copy;
         }
         return [{ id: incoming.chatId, name: incoming.name || incoming.phone, phone: incoming.phone, lastMessage: msg.text, time: msg.time, unread: incoming.fromMe ? 0 : 1, messages: [msg] }, ...prev];
