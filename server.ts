@@ -82,7 +82,7 @@ function phoneFromJid(jid: string) {
 
 function validRecipientJid(jid: string) {
   // JIDs podem conter sufixo de dispositivo (ex.: 5511999999999:3@s.whatsapp.net).
-  return /^\\d{5,20}(?::\\d{1,3})?@(s\\.whatsapp\\.net|lid)$/.test(jid);
+  return /^\d{5,20}(?::\d{1,3})?@(s\.whatsapp\.net|lid)$/.test(jid);
 }
 
 function formatTime(timestamp?: number) {
