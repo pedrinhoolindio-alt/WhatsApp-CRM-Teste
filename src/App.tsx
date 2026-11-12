@@ -7,6 +7,16 @@ import {
 } from 'lucide-react';
 
 type Message = { id: string; fromMe: boolean; text: string; time: string };
+type Contact = {
+  id: string;
+  jid: string;
+  phone: string;
+  whatsappName?: string;
+  crmName?: string;
+  name?: string;
+  updatedAt?: string;
+};
+
 type Conversation = {
   id: string; name: string; phone: string; whatsappName?: string; lastMessage: string;
   time: string; unread: number; online?: boolean; messages: Message[];
@@ -32,6 +42,10 @@ export default function App() {
   const [status, setStatus] = useState('Desconectado');
   const [error, setError] = useState('');
   const [editingContact, setEditingContact] = useState(false);
+  const [editingContactId, setEditingContactId] = useState('');
+  const [showContacts, setShowContacts] = useState(false);
+  const [contactsList, setContactsList] = useState<Contact[]>([]);
+  const [loadingContacts, setLoadingContacts] = useState(false);
   const [contactName, setContactName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [savingContact, setSavingContact] = useState(false);
@@ -178,18 +192,68 @@ export default function App() {
     }
   }
 
-  function beginEditContact() {
-    if (!active) return;
-    setContactName(active.name || '');
-    setContactPhone(active.phone || '');
+  async function openContacts() {
+    setShowContacts(true);
+    setLoadingContacts(true);
+    setError('');
+    try {
+      const [contactsResponse, conversationsResponse] = await Promise.all([
+        fetch('/api/contacts'),
+        fetch('/api/conversations')
+      ]);
+      const savedContacts = contactsResponse.ok ? await contactsResponse.json() : [];
+      const chats = conversationsResponse.ok ? await conversationsResponse.json() : [];
+      const merged = new Map<string, Contact>();
+      if (Array.isArray(savedContacts)) {
+        savedContacts.forEach((contact: Contact) => {
+          const key = contact.jid || contact.id;
+          if (key) merged.set(key, { ...contact, id: contact.id || key, jid: contact.jid || key });
+        });
+      }
+      if (Array.isArray(chats)) {
+        chats.forEach((chat: Conversation) => {
+          const key = chat.id;
+          const saved = merged.get(key) || [...merged.values()].find(item =>
+            Boolean(item.phone && chat.phone && item.phone === chat.phone)
+          );
+          if (saved) {
+            merged.set(saved.jid || saved.id, {
+              ...saved, phone: saved.phone || chat.phone,
+              name: saved.crmName || saved.whatsappName || chat.name
+            });
+          } else if (key) {
+            merged.set(key, {
+              id: key, jid: key, phone: chat.phone || '',
+              name: chat.name || chat.phone, whatsappName: chat.whatsappName || ''
+            });
+          }
+        });
+      }
+      setContactsList([...merged.values()]);
+    } catch {
+      setError('Não foi possível carregar os contatos. Tente novamente.');
+    } finally {
+      setLoadingContacts(false);
+    }
+  }
+
+  function beginEditContact(contact: Contact | Conversation) {
+    const targetId = ('jid' in contact && contact.jid) ? contact.jid : contact.id;
+    if (!targetId) {
+      setError('Não foi possível identificar este contato para edição.');
+      return;
+    }
+    setEditingContactId(targetId);
+    setContactName(('crmName' in contact && contact.crmName) || contact.name || contact.whatsappName || contact.phone || '');
+    setContactPhone(contact.phone || '');
     setEditingContact(true);
     setError('');
   }
 
   async function saveContact() {
-    if (!active) return;
-    const idBeingEdited = active.id;
-    const requestedPhone = contactPhone.trim() || active.phone || '';
+    if (!editingContactId) return;
+    const idBeingEdited = editingContactId;
+    const requestedPhone = contactPhone.trim();
     setSavingContact(true);
     try {
       const response = await fetch('/api/contacts/' + encodeURIComponent(idBeingEdited), {
@@ -199,12 +263,26 @@ export default function App() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Não foi possível salvar o contato.');
-      setConversations(prev => prev.map(item => item.id === idBeingEdited
-        ? { ...item, name: data.name, phone: data.phone || item.phone }
-        : item));
+      setConversations(prev => prev.map(item => {
+        const matches = item.id === idBeingEdited || item.id === data.contact?.jid ||
+          Boolean(data.contact?.phone && item.phone === data.contact.phone);
+        return matches ? { ...item, name: data.name, phone: data.phone || item.phone } : item;
+      }));
+      setContactsList(prev => {
+        const remaining = prev.filter(item =>
+          item.jid !== idBeingEdited && item.id !== idBeingEdited &&
+          !(data.contact?.phone && item.phone === data.contact.phone)
+        );
+        const next: Contact = data.contact || {
+          id: idBeingEdited, jid: idBeingEdited, phone: data.phone || requestedPhone,
+          crmName: contactName.trim(), name: data.name
+        };
+        return [{ ...next, name: data.name }, ...remaining];
+      });
       setContactName(data.name);
-      setContactPhone(data.phone || active.phone || '');
+      setContactPhone(data.phone || requestedPhone);
       setEditingContact(false);
+      setEditingContactId('');
       setError('');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Falha ao salvar contato.');
@@ -224,8 +302,8 @@ export default function App() {
         <div className="brand"><div className="brand-icon"><MessageCircle size={22}/></div><div><strong>Conversa<span>CRM</span></strong><small>PAINEL DE ATENDIMENTO</small></div></div>
         <div className="profile-row"><div className="avatar user-avatar"><UserRound size={20}/></div><div className="profile-copy"><b>Central de atendimento</b><small>Workspace de teste</small></div><MoreVertical size={18} className="muted"/></div>
         <div className="side-label">MENU PRINCIPAL</div>
-        <button className="nav-item selected"><MessageCircle size={18}/> Conversas <span className="nav-count">{conversations.length}</span></button>
-        <button className="nav-item" onClick={() => setError('Módulo de contatos previsto para a próxima etapa.')}><UserRound size={18}/> Contatos</button>
+        <button className={"nav-item " + (!showContacts ? "selected" : "")} onClick={() => setShowContacts(false)}><MessageCircle size={18}/> Conversas <span className="nav-count">{conversations.length}</span></button>
+        <button className={"nav-item " + (showContacts ? "selected" : "")} onClick={openContacts}><UserRound size={18}/> Contatos</button>
         <div className="side-bottom">
           <div className="connection-card">
             <div className="connection-title"><span className={connected ? 'dot green' : 'dot'}></span><b>WhatsApp</b><span className="connection-state">{connected ? 'Online' : 'Offline'}</span></div>
@@ -242,7 +320,24 @@ export default function App() {
       <main className="main-panel">
         <header className="topbar"><div><div className="breadcrumb">Workspace <span>/</span> <b>Conversas</b></div><h1>Central de conversas</h1><p>Gerencie seus atendimentos em um só lugar.</p></div><div className="top-status"><span className={connected ? 'dot green' : 'dot'}></span>{status}</div></header>
         {error && <div className="error-banner"><AlertCircle size={17}/>{error}<button onClick={() => setError('')}>Fechar</button></div>}
-        <section className="inbox">
+        {showContacts ? <section className="contacts-page">
+          <div className="contacts-page-head">
+            <div><h2>Contatos cadastrados</h2><p>Edite o nome e o telefone dos clientes salvos no CRM.</p></div>
+            <button type="button" onClick={() => setShowContacts(false)}>Voltar às conversas</button>
+          </div>
+          {loadingContacts ? <div className="contacts-empty">Carregando contatos...</div> :
+            contactsList.length === 0 ? <div className="contacts-empty">Nenhum contato encontrado. As conversas recebidas aparecerão nesta lista.</div> :
+            <div className="contacts-table">
+              {contactsList.map(contact => <div className="contact-row" key={contact.jid || contact.id}>
+                <div className="contact-row-avatar">{(contact.crmName || contact.name || contact.whatsappName || contact.phone || '?').slice(0,1).toUpperCase()}</div>
+                <div className="contact-row-main">
+                  <b>{contact.crmName || contact.name || contact.whatsappName || 'Contato sem nome'}</b>
+                  <small>{contact.phone || 'Telefone não identificado'}{contact.whatsappName ? ' · WhatsApp: ' + contact.whatsappName : ''}</small>
+                </div>
+                <button type="button" onClick={() => beginEditContact(contact)}>Editar contato</button>
+              </div>)}
+            </div>}
+        </section> : <section className="inbox">
           <div className="conversation-list">
             <div className="list-head"><div><h2>Caixa de entrada</h2><span>{conversations.length} conversas</span></div><button className="icon-button" title="Nova conversa" onClick={() => { setNewContactOpen(true); setError(''); }}><Plus size={19}/></button></div>
             <div className="search-box"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar conversa..."/></div>
@@ -267,11 +362,22 @@ export default function App() {
             </> : <div className="no-chat"><MessageCircle size={44}/><h3>Selecione uma conversa</h3><p>Escolha uma conversa na lista para visualizar as mensagens.</p></div>}
           </div>
 
-          <aside className="details-panel"><div className="details-title"><b>Detalhes</b><MoreVertical size={18}/></div><div className="details-empty"><div className="details-symbol"><UserRound size={23}/></div><b>{active?.name || 'Nenhum contato'}</b><small>{active?.phone || 'Selecione uma conversa'}</small></div><div className="detail-section"><span>CADASTRO DO CLIENTE</span>{editingContact && active ? <><input className="contact-edit-input" value={contactName} onChange={e => setContactName(e.target.value)} placeholder="Nome do cliente no CRM"/><input className="contact-edit-input" value={contactPhone} onChange={e => setContactPhone(e.target.value)} placeholder="Telefone com país e DDD (ex.: 5511999999999)" inputMode="tel"/><small className="contact-edit-hint">O telefone será validado no WhatsApp antes de salvar.</small><div className="contact-edit-actions"><button onClick={() => setEditingContact(false)}>Cancelar</button><button onClick={saveContact} disabled={savingContact}>{savingContact ? 'Salvando...' : 'Salvar'}</button></div></> : <button className="tag-add" type="button" onClick={beginEditContact} disabled={!active}><UserRound size={14}/> Editar contato</button>}<p><small>Nome no WhatsApp</small><b>{active?.whatsappName || 'O WhatsApp ainda não informou'}</b></p><p><small>Telefone</small><b>{active?.phone || 'Não identificado pelo WhatsApp'}</b></p><p><small>Origem</small><b>WhatsApp</b></p></div><div className="detail-section"><span>ETIQUETAS</span><button className="tag-add" onClick={() => setError('Etiquetas serão adicionadas em uma próxima etapa.')}><Plus size={14}/> Adicionar etiqueta</button></div></aside>
-        </section>
+          <aside className="details-panel"><div className="details-title"><b>Detalhes</b><MoreVertical size={18}/></div><div className="details-empty"><div className="details-symbol"><UserRound size={23}/></div><b>{active?.name || 'Nenhum contato'}</b><small>{active?.phone || 'Selecione uma conversa'}</small></div><div className="detail-section"><span>CADASTRO DO CLIENTE</span><button className="tag-add" type="button" onClick={() => active && beginEditContact(active)} disabled={!active}><UserRound size={14}/> Editar contato</button><p><small>Nome no WhatsApp</small><b>{active?.whatsappName || 'O WhatsApp ainda não informou'}</b></p><p><small>Telefone</small><b>{active?.phone || 'Não identificado pelo WhatsApp'}</b></p><p><small>Origem</small><b>WhatsApp</b></p></div><div className="detail-section"><span>ETIQUETAS</span><button className="tag-add" onClick={() => setError('Etiquetas serão adicionadas em uma próxima etapa.')}><Plus size={14}/> Adicionar etiqueta</button></div></aside>
+        </section>}
         <footer className="app-footer"><span><span className="dot green"></span> MVP 0.1 · Ambiente de testes</span><span><Wifi size={13}/> Conexão protegida por sessão local</span></footer>
       </main>
 
+      {editingContact && <div className="modal-backdrop" role="presentation"><div className="qr-modal contact-editor-modal" role="dialog" aria-modal="true" aria-label="Editar contato">
+        <div className="qr-top"><div className="qr-icon"><UserRound size={22}/></div><button type="button" onClick={() => { setEditingContact(false); setEditingContactId(''); }}>×</button></div>
+        <h2>Editar contato</h2>
+        <p>Atualize os dados deste cliente no cadastro do CRM.</p>
+        <label className="new-contact-label">Nome do cliente</label>
+        <input className="contact-edit-input" autoFocus value={contactName} onChange={e => setContactName(e.target.value)} placeholder="Nome do cliente"/>
+        <label className="new-contact-label">WhatsApp com país e DDD</label>
+        <input className="contact-edit-input" value={contactPhone} onChange={e => setContactPhone(e.target.value)} placeholder="5585999999999" inputMode="tel"/>
+        <small className="contact-edit-hint">Mantenha o telefone atual ou informe o novo número com código do país e DDD.</small>
+        <div className="contact-editor-actions"><button type="button" onClick={() => { setEditingContact(false); setEditingContactId(''); }}>Cancelar</button><button type="button" onClick={saveContact} disabled={savingContact}>{savingContact ? 'Salvando...' : 'Salvar contato'}</button></div>
+      </div></div>}
       {newContactOpen && <div className="modal-backdrop"><div className="qr-modal new-contact-modal"><div className="qr-top"><div className="qr-icon"><UserRound size={22}/></div><button onClick={() => setNewContactOpen(false)}>×</button></div><h2>Nova conversa</h2><p>Informe os dados do cliente para iniciar um atendimento ativo pelo WhatsApp.</p><label className="new-contact-label">Nome do cliente (opcional)</label><input className="contact-edit-input" value={newContactName} onChange={e => setNewContactName(e.target.value)} placeholder="Ex.: Maria Silva"/><label className="new-contact-label">WhatsApp com país e DDD</label><input className="contact-edit-input" value={newContactPhone} onChange={e => setNewContactPhone(e.target.value)} placeholder="5585999999999" inputMode="tel"/><small className="contact-edit-hint">Use apenas números, incluindo 55 + DDD. O WhatsApp validará o destinatário.</small><button className="new-contact-submit" onClick={startNewConversation} disabled={creatingConversation}>{creatingConversation ? 'Validando número...' : 'Iniciar conversa'}</button></div></div>}
       {qr && <div className="modal-backdrop"><div className="qr-modal"><div className="qr-top"><div className="qr-icon"><QrCode size={22}/></div><button onClick={() => setQr('')}>×</button></div><h2>Conecte seu WhatsApp</h2><p>Abra o WhatsApp no celular, acesse <b>Aparelhos conectados</b> e escaneie este código.</p><div className="qr-image"><img src={qr} alt="QR Code para conectar WhatsApp"/></div><div className="qr-wait"><span className="dot green"></span> Aguardando leitura do QR Code</div><button className="cancel-qr" onClick={disconnect}>Cancelar conexão</button></div></div>}
     </div>
