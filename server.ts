@@ -82,7 +82,7 @@ const CONTACTS_FILE = path.join(DATA_DIR, 'contacts.json');
 const contacts = new Map<string, StoredContact>();
 
 function contactKey(phone: string, jid: string) {
-  return phone ? phone.replace(/\\D/g, '') : jid;
+  return phone ? phone.replace(/\D/g, '') : jid;
 }
 
 function loadContacts() {
@@ -113,7 +113,7 @@ function persistContacts() {
 }
 
 function upsertContact(input: { jid: string; phone?: string; whatsappName?: string }) {
-  const phone = (input.phone || '').replace(/\\D/g, '');
+  const phone = (input.phone || '').replace(/\D/g, '');
   const id = contactKey(phone, input.jid);
   const previous = contacts.get(id) || [...contacts.values()].find(c =>
     (phone && c.phone === phone) || c.jid === input.jid
