@@ -381,9 +381,9 @@ export default function App() {
                 {active.messages.map(m => <div key={m.id} className={'message-row ' + (m.fromMe ? 'mine' : 'theirs')}><div className="message-bubble"><p>{m.text}</p><span>{m.time} {m.fromMe && (() => {
                   const deliveryStatus = messageStatusById[m.id]?.status || m.deliveryStatus || 'sent';
                   const errorCode = messageStatusById[m.id]?.errorCode || m.deliveryErrorCode;
-                  if (deliveryStatus === 'failed') return <AlertCircle size={14} title={errorCode ? 'Falha no WhatsApp (código ' + errorCode + ')' : 'O WhatsApp informou falha no envio'} />;
-                  if (deliveryStatus === 'delivered' || deliveryStatus === 'read' || deliveryStatus === 'played') return <CheckCheck size={14} title={deliveryStatus === 'read' || deliveryStatus === 'played' ? 'Lida' : 'Entregue'} />;
-                  return <Check size={14} title={deliveryStatus === 'pending' ? 'Aguardando confirmação do WhatsApp' : 'Enviada ao WhatsApp'} />;
+                  if (deliveryStatus === 'failed') return <span title={errorCode ? 'Falha no WhatsApp (código ' + errorCode + ')' : 'O WhatsApp informou falha no envio'}><AlertCircle size={14} /></span>;
+                  if (deliveryStatus === 'delivered' || deliveryStatus === 'read' || deliveryStatus === 'played') return <span title={deliveryStatus === 'read' || deliveryStatus === 'played' ? 'Lida' : 'Entregue'}><CheckCheck size={14} /></span>;
+                  return <span title={deliveryStatus === 'pending' ? 'Aguardando confirmação do WhatsApp' : 'Enviada ao WhatsApp'}><Check size={14} /></span>;
                 })()}</span></div></div>)}
               </div>
               <div className="composer"><button className="attach" title="Anexar arquivo"><Paperclip size={20}/></button><input value={message} onChange={e => setMessage(e.target.value)} onKeyDown={e => e.key === 'Enter' && sendMessage()} placeholder={connected ? 'Digite sua mensagem...' : 'Conecte o WhatsApp para enviar mensagens'} disabled={!connected}/><button className="send-button" onClick={sendMessage} disabled={!connected || !message.trim()} title="Enviar mensagem"><Send size={18}/></button></div>
