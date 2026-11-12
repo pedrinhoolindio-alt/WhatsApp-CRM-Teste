@@ -199,12 +199,14 @@ function emitStatus() {
 }
 
 function phoneFromJid(jid: string) {
-  return (jid.endsWith('@s.whatsapp.net') || jid.endsWith('@hosted')) ? jid.split('@')[0].split(':')[0] : '';
+  return (jid.endsWith('@s.whatsapp.net') || jid.endsWith('@hosted'))
+    ? jid.split('@')[0].split(':')[0]
+    : '';
 }
 
 function validRecipientJid(jid: string) {
-  // JIDs podem conter sufixo de dispositivo (ex.: 5511999999999:3@s.whatsapp.net).
-  return /^\d{5,20}(?::\d{1,3})?@(s\.whatsapp\.net|lid)$/.test(jid);
+  // Inclui PN, LID e domínios hosted da linha atual do WhatsApp.
+  return /^\d{5,20}(?::\d{1,3})?@(s\.whatsapp\.net|hosted|lid|hosted\.lid)$/.test(jid);
 }
 
 /**
@@ -741,8 +743,7 @@ app.post('/api/messages/send', async (req, res) => {
         recipientJid = resolved;
       } else if (validRecipientJid(requested)) {
         // Se a verificação por telefone falhar, aproveita somente um JID salvo e válido.
-        if (validRecipientJid(requested)) recipientJid = requested;
-        else return res.status(422).json({ error: 'O WhatsApp não confirmou esse número como destinatário. Atualize o telefone do contato antes de enviar.' });
+        recipientJid = requested;
       } else {
         return res.status(422).json({ error: 'O WhatsApp não confirmou esse número como destinatário. Atualize o telefone do contato antes de enviar.' });
       }
