@@ -499,7 +499,7 @@ app.get('/api/contacts', (_req, res) => {
 
 app.put('/api/contacts/:id', (req, res) => {
   const id = decodeURIComponent(req.params.id);
-  const current = contacts.get(id);
+  const current = contacts.get(id) || [...contacts.values()].find(c => c.jid === id || (c.phone && c.phone === id));
   if (!current) return res.status(404).json({ error: 'Contato não encontrado.' });
   const crmName = typeof req.body?.crmName === 'string' ? req.body.crmName.trim().slice(0, 100) : '';
   const updated: StoredContact = { ...current, crmName, updatedAt: new Date().toISOString() };
