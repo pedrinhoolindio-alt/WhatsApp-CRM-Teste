@@ -341,6 +341,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
     });
 
     currentSocket.ev.on('messages.upsert', ({ messages, type }) => {
+      console.log('[WhatsApp][messages.upsert]', { type, count: messages?.length || 0 });
       if (type !== 'notify') return;
       for (const item of messages) {
         const jid = item.key?.remoteJid;
@@ -349,6 +350,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
         if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast') || jid.endsWith('@g.us')) continue;
         const alternateJid = (item.key as any)?.remoteJidAlt;
         const phone = phoneFromJid(jid) || (typeof alternateJid === 'string' ? phoneFromJid(alternateJid) : '');
+        console.log('[WhatsApp][incoming-chat]', { jidDomain: jid.split('@')[1] || 'unknown', hasPhoneJid: Boolean(phoneFromJid(jid)), hasAlternatePhone: Boolean(phone), hasPushName: Boolean(item.pushName?.trim()), fromMe: Boolean(item.key.fromMe) });
         const id = jid;
         const text = extractText(item);
         const time = formatTime(Number(item.messageTimestamp) * 1000);
