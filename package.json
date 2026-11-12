@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.3.4",
-    "@whiskeysockets/baileys": "6.7.22",
+    "@whiskeysockets/baileys": "7.0.0-rc14",
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "lucide-react": "^0.468.0",
