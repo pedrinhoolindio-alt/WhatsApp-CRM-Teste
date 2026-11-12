@@ -68,6 +68,71 @@ type StoredConversation = {
 
 const conversations = new Map<string, StoredConversation>();
 
+type StoredContact = {
+  id: string;
+  jid: string;
+  phone: string;
+  whatsappName: string;
+  crmName: string;
+  updatedAt: string;
+};
+
+const DATA_DIR = process.env.CRM_DATA_DIR || path.join(__dirname, 'data');
+const CONTACTS_FILE = path.join(DATA_DIR, 'contacts.json');
+const contacts = new Map<string, StoredContact>();
+
+function contactKey(phone: string, jid: string) {
+  return phone ? phone.replace(/\\D/g, '') : jid;
+}
+
+function loadContacts() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (!fs.existsSync(CONTACTS_FILE)) return;
+    const rows = JSON.parse(fs.readFileSync(CONTACTS_FILE, 'utf8'));
+    if (Array.isArray(rows)) {
+      for (const row of rows) {
+        if (row?.id && row?.jid) contacts.set(String(row.id), row as StoredContact);
+      }
+    }
+  } catch (error) {
+    console.error('[CRM][contacts] Não foi possível carregar cadastros:', error);
+  }
+}
+
+function persistContacts() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tempFile = CONTACTS_FILE + '.tmp';
+    fs.writeFileSync(tempFile, JSON.stringify([...contacts.values()], null, 2), 'utf8');
+    fs.renameSync(tempFile, CONTACTS_FILE);
+  } catch (error) {
+    console.error('[CRM][contacts] Não foi possível salvar cadastros:', error);
+    throw error;
+  }
+}
+
+function upsertContact(input: { jid: string; phone?: string; whatsappName?: string }) {
+  const phone = (input.phone || '').replace(/\\D/g, '');
+  const id = contactKey(phone, input.jid);
+  const previous = contacts.get(id) || [...contacts.values()].find(c =>
+    (phone && c.phone === phone) || c.jid === input.jid
+  );
+  const contact: StoredContact = {
+    id: previous?.id || id,
+    jid: input.jid || previous?.jid || '',
+    phone: phone || previous?.phone || '',
+    whatsappName: input.whatsappName?.trim() || previous?.whatsappName || '',
+    crmName: previous?.crmName || '',
+    updatedAt: new Date().toISOString()
+  };
+  contacts.set(contact.id, contact);
+  persistContacts();
+  return contact;
+}
+
+loadContacts();
+
 function emitStatus() {
   io.emit('whatsapp:status', {
     connected: isConnected,
@@ -352,21 +417,23 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
         const phone = phoneFromJid(jid) || (typeof alternateJid === 'string' ? phoneFromJid(alternateJid) : '');
         console.log('[WhatsApp][incoming-chat]', { jidDomain: jid.split('@')[1] || 'unknown', hasPhoneJid: Boolean(phoneFromJid(jid)), hasAlternatePhone: Boolean(phone), hasPushName: Boolean(item.pushName?.trim()), fromMe: Boolean(item.key.fromMe) });
         const id = jid;
+        const contact = upsertContact({ jid, phone, whatsappName: item.pushName || '' });
+        const displayName = contact.crmName || contact.whatsappName || phone || 'Contato do WhatsApp';
         const text = extractText(item);
         const time = formatTime(Number(item.messageTimestamp) * 1000);
         const message: StoredMessage = { id: item.key.id || String(Date.now()), fromMe: Boolean(item.key.fromMe), text, time };
         const existing = conversations.get(id);
         const fallbackName = phone || 'Contato do WhatsApp';
-        const conversation: StoredConversation = existing || { id, name: item.pushName?.trim() || fallbackName, phone, lastMessage: text, time, unread: 0, messages: [] };
+        const conversation: StoredConversation = existing || { id, name: displayName || fallbackName, phone, lastMessage: text, time, unread: 0, messages: [] };
         if (conversation.messages.some((saved) => saved.id === message.id)) continue;
-        if (item.pushName?.trim() && (!conversation.name || conversation.name === conversation.phone || conversation.name === fallbackName)) conversation.name = item.pushName.trim();
+        conversation.name = displayName || conversation.name;
         conversation.phone = phone || conversation.phone;
         conversation.lastMessage = text;
         conversation.time = time;
         if (!message.fromMe) conversation.unread += 1;
         conversation.messages.push(message);
         conversations.set(id, conversation);
-        io.emit('whatsapp:message', { chatId: id, phone: conversation.phone, name: conversation.name, ...message });
+        io.emit('whatsapp:message', { chatId: id, phone: conversation.phone, name: conversation.name, contact, ...message });
       }
     });
 
@@ -424,6 +491,33 @@ app.post('/api/whatsapp/disconnect', async (_req, res) => {
 
 app.get('/api/conversations', (_req, res) => {
   res.json([...conversations.values()]);
+});
+
+app.get('/api/contacts', (_req, res) => {
+  res.json([...contacts.values()]);
+});
+
+app.put('/api/contacts/:id', (req, res) => {
+  const id = decodeURIComponent(req.params.id);
+  const current = contacts.get(id);
+  if (!current) return res.status(404).json({ error: 'Contato não encontrado.' });
+  const crmName = typeof req.body?.crmName === 'string' ? req.body.crmName.trim().slice(0, 100) : '';
+  const updated: StoredContact = { ...current, crmName, updatedAt: new Date().toISOString() };
+  contacts.set(id, updated);
+  try {
+    persistContacts();
+    const displayName = updated.crmName || updated.whatsappName || updated.phone || 'Contato do WhatsApp';
+    for (const [conversationId, conversation] of conversations) {
+      if (conversation.phone === updated.phone || conversation.id === updated.jid || conversation.id === updated.id) {
+        conversation.name = displayName;
+        conversations.set(conversationId, conversation);
+        io.emit('whatsapp:contact-updated', { chatId: conversationId, contact: updated, name: displayName });
+      }
+    }
+    res.json({ ok: true, contact: updated, name: displayName });
+  } catch {
+    res.status(500).json({ error: 'Não foi possível salvar o cadastro do contato.' });
+  }
 });
 
 app.post('/api/messages/send', async (req, res) => {
