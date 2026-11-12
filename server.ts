@@ -503,7 +503,7 @@ app.put('/api/contacts/:id', (req, res) => {
   if (!current) return res.status(404).json({ error: 'Contato não encontrado.' });
   const crmName = typeof req.body?.crmName === 'string' ? req.body.crmName.trim().slice(0, 100) : current.crmName;
   const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone : current.phone;
-  const phone = rawPhone.replace(/\\D/g, '');
+  const phone = rawPhone.replace(/\D/g, '');
   if (phone && (phone.length < 10 || phone.length > 15)) {
     return res.status(400).json({ error: 'Informe o telefone com código do país e DDD. Exemplo: 5511999999999.' });
   }
