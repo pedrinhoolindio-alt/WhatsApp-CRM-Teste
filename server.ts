@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 import { Server } from 'socket.io';
 import makeWASocket, {
   DisconnectReason, useMultiFileAuthState, fetchLatestBaileysVersion
-} from 'baileys';
+} from '@whiskeysockets/baileys';
 import P from 'pino';
 import QRCode from 'qrcode';
 
@@ -40,15 +40,29 @@ function formatTime(value?: number) {
   return new Date(value || Date.now()).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 }
 
+function unwrapMessage(message: any): any {
+  let content = message?.message;
+  for (let i = 0; i < 5 && content; i++) {
+    const wrapped = content.ephemeralMessage?.message || content.viewOnceMessage?.message || content.viewOnceMessageV2?.message || content.documentWithCaptionMessage?.message;
+    if (!wrapped) break;
+    content = wrapped;
+  }
+  return content || {};
+}
+
 function textFromMessage(message: any): string {
-  const content = message?.message;
-  if (!content) return '[Mensagem não textual]';
-  return content.conversation
-    || content.extendedTextMessage?.text
-    || content.imageMessage?.caption
-    || content.videoMessage?.caption
-    || content.documentMessage?.title
-    || '[Mensagem não textual]';
+  const content = unwrapMessage(message);
+  const text = content.conversation || content.extendedTextMessage?.text || content.imageMessage?.caption || content.videoMessage?.caption || content.documentMessage?.caption || content.documentMessage?.fileName || content.buttonsResponseMessage?.selectedDisplayText || content.listResponseMessage?.title || content.listResponseMessage?.singleSelectReply?.selectedRowId || content.templateButtonReplyMessage?.selectedDisplayText || content.interactiveResponseMessage?.body?.text;
+  if (typeof text === 'string' && text.trim()) return text.trim();
+  if (content.imageMessage) return '[Imagem recebida]';
+  if (content.videoMessage) return '[Vídeo recebido]';
+  if (content.audioMessage) return '[Áudio recebido]';
+  if (content.stickerMessage) return '[Figurinha recebida]';
+  if (content.documentMessage) return '[Documento recebido]';
+  if (content.locationMessage || content.liveLocationMessage) return '[Localização recebida]';
+  if (content.contactMessage || content.contactsArrayMessage) return '[Contato recebido]';
+  if (content.pollCreationMessage || content.pollCreationMessageV2 || content.pollCreationMessageV3) return '[Enquete recebida]';
+  return '[Mensagem não textual]';
 }
 
 async function startWhatsApp() {
@@ -92,24 +106,22 @@ async function startWhatsApp() {
         emitStatus();
       }
     });
-    sock.ev.on('messages.upsert', ({ messages }) => {
+    sock.ev.on('messages.upsert', ({ messages, type }) => {
+      if (type !== 'notify') return;
       for (const item of messages) {
-        if (!item.message || !item.key.remoteJid || item.key.remoteJid === 'status@broadcast') continue;
-        const jid = item.key.remoteJid;
-        const phone = phoneFromJid(jid);
+        const jid = item.key?.remoteJid;
+        if (!item.message || !jid) continue;
+        if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast')) continue;
         const id = jid;
+        const phone = phoneFromJid(jid);
+        const incomingName = typeof item.pushName === 'string' ? item.pushName.trim() : '';
         const text = textFromMessage(item);
         const time = formatTime(Number(item.messageTimestamp) * 1000);
-        const message: StoredMessage = {
-          id: item.key.id || String(Date.now()),
-          fromMe: Boolean(item.key.fromMe),
-          text,
-          time
-        };
+        const message: StoredMessage = { id: item.key.id || String(Date.now()), fromMe: Boolean(item.key.fromMe), text, time };
         const existing = conversations.get(id);
-        const next: StoredConversation = existing || {
-          id, name: phone, phone, lastMessage: text, time, unread: 0, messages: []
-        };
+        const fallbackName = phone || 'Contato do WhatsApp';
+        const next: StoredConversation = existing || { id, name: incomingName || fallbackName, phone, lastMessage: text, time, unread: 0, messages: [] };
+        if (incomingName && (!next.name || next.name === next.phone || next.name === fallbackName)) next.name = incomingName;
         next.lastMessage = text;
         next.time = time;
         next.unread = item.key.fromMe ? next.unread : next.unread + 1;
