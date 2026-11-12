@@ -35,6 +35,10 @@ export default function App() {
   const [contactName, setContactName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [savingContact, setSavingContact] = useState(false);
+  const [newContactOpen, setNewContactOpen] = useState(false);
+  const [newContactName, setNewContactName] = useState('');
+  const [newContactPhone, setNewContactPhone] = useState('');
+  const [creatingConversation, setCreatingConversation] = useState(false);
 
   const active = conversations.find(c => c.id === activeId);
   useEffect(() => { setContactName(active?.name || ''); setContactPhone(active?.phone || ''); setEditingContact(false); }, [activeId]);
@@ -131,6 +135,49 @@ export default function App() {
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao enviar.'); setMessage(text); }
   }
 
+  async function startNewConversation() {
+    const phone = newContactPhone.replace(/\D/g, '');
+    if (phone.length < 10 || phone.length > 15) {
+      setError('Informe o telefone com código do país e DDD. Exemplo: 5585999999999.');
+      return;
+    }
+    if (!connected) {
+      setError('Conecte o WhatsApp antes de iniciar uma conversa.');
+      return;
+    }
+    setCreatingConversation(true);
+    try {
+      const response = await fetch('/api/contacts/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone, name: newContactName.trim() })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Não foi possível iniciar a conversa.');
+      const conversation: Conversation = {
+        id: data.jid,
+        name: data.name || phone,
+        phone,
+        whatsappName: data.whatsappName || '',
+        lastMessage: 'Conversa iniciada pelo CRM',
+        time: 'Agora',
+        unread: 0,
+        messages: []
+      };
+      setConversations(prev => [conversation, ...prev.filter(c => c.id !== conversation.id && c.phone !== phone)]);
+      setActiveId(conversation.id);
+      setNewContactOpen(false);
+      setNewContactName('');
+      setNewContactPhone('');
+      setMessage('');
+      setError('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Falha ao iniciar conversa.');
+    } finally {
+      setCreatingConversation(false);
+    }
+  }
+
   async function saveContact() {
     if (!active) return;
     setSavingContact(true);
@@ -185,7 +232,7 @@ export default function App() {
         {error && <div className="error-banner"><AlertCircle size={17}/>{error}<button onClick={() => setError('')}>Fechar</button></div>}
         <section className="inbox">
           <div className="conversation-list">
-            <div className="list-head"><div><h2>Caixa de entrada</h2><span>{conversations.length} conversas</span></div><button className="icon-button" title="Nova conversa" onClick={() => setError('Para iniciar, selecione um contato já existente.')}><Plus size={19}/></button></div>
+            <div className="list-head"><div><h2>Caixa de entrada</h2><span>{conversations.length} conversas</span></div><button className="icon-button" title="Nova conversa" onClick={() => { setNewContactOpen(true); setError(''); }}><Plus size={19}/></button></div>
             <div className="search-box"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar conversa..."/></div>
             <div className="filter-tabs"><button className="active">Todas</button><button onClick={() => setError('Filtro de não lidas será incluído na próxima etapa.')}>Não lidas</button></div>
             <div className="conversation-items">
@@ -213,6 +260,7 @@ export default function App() {
         <footer className="app-footer"><span><span className="dot green"></span> MVP 0.1 · Ambiente de testes</span><span><Wifi size={13}/> Conexão protegida por sessão local</span></footer>
       </main>
 
+      {newContactOpen && <div className="modal-backdrop"><div className="qr-modal new-contact-modal"><div className="qr-top"><div className="qr-icon"><UserRound size={22}/></div><button onClick={() => setNewContactOpen(false)}>×</button></div><h2>Nova conversa</h2><p>Informe os dados do cliente para iniciar um atendimento ativo pelo WhatsApp.</p><label className="new-contact-label">Nome do cliente (opcional)</label><input className="contact-edit-input" value={newContactName} onChange={e => setNewContactName(e.target.value)} placeholder="Ex.: Maria Silva"/><label className="new-contact-label">WhatsApp com país e DDD</label><input className="contact-edit-input" value={newContactPhone} onChange={e => setNewContactPhone(e.target.value)} placeholder="5585999999999" inputMode="tel"/><small className="contact-edit-hint">Use apenas números, incluindo 55 + DDD. O WhatsApp validará o destinatário.</small><button className="new-contact-submit" onClick={startNewConversation} disabled={creatingConversation}>{creatingConversation ? 'Validando número...' : 'Iniciar conversa'}</button></div></div>}
       {qr && <div className="modal-backdrop"><div className="qr-modal"><div className="qr-top"><div className="qr-icon"><QrCode size={22}/></div><button onClick={() => setQr('')}>×</button></div><h2>Conecte seu WhatsApp</h2><p>Abra o WhatsApp no celular, acesse <b>Aparelhos conectados</b> e escaneie este código.</p><div className="qr-image"><img src={qr} alt="QR Code para conectar WhatsApp"/></div><div className="qr-wait"><span className="dot green"></span> Aguardando leitura do QR Code</div><button className="cancel-qr" onClick={disconnect}>Cancelar conexão</button></div></div>}
     </div>
   );

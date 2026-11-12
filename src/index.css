@@ -3,3 +3,5 @@
 .contact-edit-input{width:100%;margin-top:11px;padding:9px 10px;border:1px solid #385248;border-radius:7px;background:#0e1715;color:#e8eeeb;font-size:10px;outline:none}.contact-edit-input:focus{border-color:#2ec99a}.contact-edit-actions{display:flex;gap:7px;margin-top:8px}.contact-edit-actions button{flex:1;border:1px solid #34463d;border-radius:6px;padding:7px 8px;background:#1a2923;color:#aebdb7;font-size:9px}.contact-edit-actions button:last-child{background:#16a77d;border-color:#16a77d;color:#fff}.contact-edit-actions button:disabled{opacity:.55;cursor:wait}
 
 .contact-edit-hint{display:block;margin-top:5px;color:#81958d;font-size:9px;line-height:1.4}
+
+.new-contact-modal{text-align:left}.new-contact-modal h2{text-align:left}.new-contact-modal>p{text-align:left;margin-left:0;margin-right:0}.new-contact-label{display:block;margin:13px 0 3px;color:#a8b8b0;font-size:10px;font-weight:600}.new-contact-modal .contact-edit-input{margin-top:4px;font-size:11px}.new-contact-submit{width:100%;margin-top:17px;padding:11px;border:0;border-radius:7px;background:#16a77d;color:white;font-size:11px;font-weight:700}.new-contact-submit:disabled{opacity:.55;cursor:wait}
