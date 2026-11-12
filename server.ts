@@ -77,7 +77,11 @@ function emitStatus() {
 }
 
 function phoneFromJid(jid: string) {
-  return jid.split('@')[0].split(':')[0];
+  return jid.endsWith('@s.whatsapp.net') ? jid.split('@')[0].split(':')[0] : '';
+}
+
+function validRecipientJid(jid: string) {
+  return /^\\d{5,20}@(s\\.whatsapp\\.net|lid)$/.test(jid);
 }
 
 function formatTime(timestamp?: number) {
@@ -87,17 +91,29 @@ function formatTime(timestamp?: number) {
   });
 }
 
+function unwrapMessage(message: any): any {
+  let content = message?.message;
+  for (let i = 0; i < 5 && content; i++) {
+    const wrapped = content.ephemeralMessage?.message || content.viewOnceMessage?.message || content.viewOnceMessageV2?.message || content.documentWithCaptionMessage?.message;
+    if (!wrapped) break;
+    content = wrapped;
+  }
+  return content || {};
+}
+
 function extractText(message: any): string {
-  const content = message?.message;
-  if (!content) return '[Mensagem não textual]';
-  return (
-    content.conversation ||
-    content.extendedTextMessage?.text ||
-    content.imageMessage?.caption ||
-    content.videoMessage?.caption ||
-    content.documentMessage?.title ||
-    '[Mensagem não textual]'
-  );
+  const content = unwrapMessage(message);
+  const text = content.conversation || content.extendedTextMessage?.text || content.imageMessage?.caption || content.videoMessage?.caption || content.documentMessage?.caption || content.documentMessage?.fileName || content.buttonsResponseMessage?.selectedDisplayText || content.listResponseMessage?.title || content.listResponseMessage?.singleSelectReply?.selectedRowId || content.templateButtonReplyMessage?.selectedDisplayText || content.interactiveResponseMessage?.body?.text;
+  if (typeof text === 'string' && text.trim()) return text.trim();
+  if (content.imageMessage) return '[Imagem recebida]';
+  if (content.videoMessage) return '[Vídeo recebido]';
+  if (content.audioMessage) return '[Áudio recebido]';
+  if (content.stickerMessage) return '[Figurinha recebida]';
+  if (content.documentMessage) return '[Documento recebido]';
+  if (content.locationMessage || content.liveLocationMessage) return '[Localização recebida]';
+  if (content.contactMessage || content.contactsArrayMessage) return '[Contato recebido]';
+  if (content.pollCreationMessage || content.pollCreationMessageV2 || content.pollCreationMessageV3) return '[Enquete recebida]';
+  return '[Mensagem não textual]';
 }
 
 async function getBaileysVersion(): Promise<[number, number, number]> {
@@ -323,49 +339,31 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       }
     });
 
-    currentSocket.ev.on('messages.upsert', ({ messages }) => {
+    currentSocket.ev.on('messages.upsert', ({ messages, type }) => {
+      if (type !== 'notify') return;
       for (const item of messages) {
-        const jid = item.key.remoteJid;
-        if (!item.message || !jid || jid === 'status@broadcast' || jid.endsWith('@g.us')) continue;
-
-        const phone = phoneFromJid(jid);
+        const jid = item.key?.remoteJid;
+        if (!item.message || !jid) continue;
+        // Canais/newsletters, status e listas de transmissão não são chats individuais.
+        if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast') || jid.endsWith('@g.us')) continue;
+        const alternateJid = (item.key as any)?.remoteJidAlt;
+        const phone = phoneFromJid(jid) || (typeof alternateJid === 'string' ? phoneFromJid(alternateJid) : '');
         const id = jid;
         const text = extractText(item);
         const time = formatTime(Number(item.messageTimestamp) * 1000);
-        const message: StoredMessage = {
-          id: item.key.id || String(Date.now()),
-          fromMe: Boolean(item.key.fromMe),
-          text,
-          time
-        };
-
+        const message: StoredMessage = { id: item.key.id || String(Date.now()), fromMe: Boolean(item.key.fromMe), text, time };
         const existing = conversations.get(id);
-        const conversation: StoredConversation = existing || {
-          id,
-          name: item.pushName || phone,
-          phone,
-          lastMessage: text,
-          time,
-          unread: 0,
-          messages: []
-        };
-
-        // Evita duplicar o eco de mensagens enviadas pelo próprio CRM.
+        const fallbackName = phone || 'Contato do WhatsApp';
+        const conversation: StoredConversation = existing || { id, name: item.pushName?.trim() || fallbackName, phone, lastMessage: text, time, unread: 0, messages: [] };
         if (conversation.messages.some((saved) => saved.id === message.id)) continue;
-
-        conversation.name = item.pushName || conversation.name || phone;
+        if (item.pushName?.trim() && (!conversation.name || conversation.name === conversation.phone || conversation.name === fallbackName)) conversation.name = item.pushName.trim();
+        conversation.phone = phone || conversation.phone;
         conversation.lastMessage = text;
         conversation.time = time;
         if (!message.fromMe) conversation.unread += 1;
         conversation.messages.push(message);
         conversations.set(id, conversation);
-
-        io.emit('whatsapp:message', {
-          chatId: id,
-          phone,
-          name: conversation.name,
-          ...message
-        });
+        io.emit('whatsapp:message', { chatId: id, phone: conversation.phone, name: conversation.name, ...message });
       }
     });
 
@@ -426,26 +424,21 @@ app.get('/api/conversations', (_req, res) => {
 });
 
 app.post('/api/messages/send', async (req, res) => {
-  if (!sock || !isConnected) {
-    return res.status(409).json({ error: 'WhatsApp não está conectado.' });
+  if (!sock || !isConnected) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
+  const { jid: requestedJid, to, text } = req.body || {};
+  if (typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'Informe o texto da mensagem.' });
+  let recipientJid = typeof requestedJid === 'string' ? requestedJid.trim() : '';
+  if (!recipientJid && typeof to === 'string') {
+    const digits = to.replace(/\\D/g, '');
+    if (digits.length >= 10 && digits.length <= 15) recipientJid = digits + '@s.whatsapp.net';
   }
-
-  const { to, text } = req.body || {};
-  if (typeof to !== 'string' || typeof text !== 'string' || !text.trim()) {
-    return res.status(400).json({ error: 'Informe o telefone e o texto da mensagem.' });
-  }
-
-  const digits = to.replace(/\D/g, '');
-  if (digits.length < 10 || digits.length > 15) {
-    return res.status(400).json({ error: 'Número de telefone inválido.' });
-  }
-
+  if (!validRecipientJid(recipientJid)) return res.status(400).json({ error: 'Identificador do destinatário inválido. Selecione uma conversa real do WhatsApp.' });
   try {
-    const jid = digits + '@s.whatsapp.net';
-    const sent = await sock.sendMessage(jid, { text: text.trim() });
-    res.json({ ok: true, id: sent?.key.id || String(Date.now()) });
+    const sent = await sock.sendMessage(recipientJid, { text: text.trim() });
+    res.json({ ok: true, id: sent?.key.id || String(Date.now()), jid: recipientJid });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Não foi possível enviar a mensagem.';
+    console.error('[WhatsApp][send] Falha para', recipientJid, error);
     res.status(500).json({ error: message });
   }
 });
