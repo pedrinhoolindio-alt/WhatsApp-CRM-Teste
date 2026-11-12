@@ -496,6 +496,44 @@ app.get('/api/conversations', (_req, res) => {
   res.json([...conversations.values()]);
 });
 
+app.post('/api/contacts/start', async (req, res) => {
+  if (!sock || !isConnected) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
+  const phone = typeof req.body?.phone === 'string' ? req.body.phone.replace(/\D/g, '') : '';
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
+  if (phone.length < 10 || phone.length > 15) {
+    return res.status(400).json({ error: 'Informe o telefone com código do país e DDD.' });
+  }
+  try {
+    const pnJid = phone + '@s.whatsapp.net';
+    const matches = await sock.onWhatsApp(pnJid);
+    const match = Array.isArray(matches) ? matches.find((entry: any) => entry?.exists && typeof entry?.jid === 'string') : undefined;
+    if (!match?.jid) return res.status(422).json({ error: 'Este número não foi encontrado no WhatsApp. Confira o número e tente novamente.' });
+    const jid = match.jid;
+    const contact = upsertContact({ jid, phone, whatsappName: '' });
+    if (name) {
+      const updated = { ...contact, crmName: name, updatedAt: new Date().toISOString() };
+      contacts.set(updated.id, updated);
+      persistContacts();
+    }
+    const saved = contacts.get(contact.id) || contact;
+    const displayName = saved.crmName || saved.whatsappName || phone;
+    const existing = conversations.get(jid);
+    if (!existing) {
+      const conversation: StoredConversation = { id: jid, name: displayName, phone, lastMessage: 'Conversa iniciada pelo CRM', time: formatTime(), unread: 0, messages: [] };
+      conversations.set(jid, conversation);
+    } else {
+      existing.phone = phone;
+      existing.name = displayName;
+      conversations.set(jid, existing);
+    }
+    io.emit('whatsapp:history', [...conversations.values()]);
+    res.json({ ok: true, jid, phone, name: displayName, whatsappName: saved.whatsappName });
+  } catch (error) {
+    console.error('[CRM][contacts/start] Falha ao iniciar conversa:', error);
+    res.status(502).json({ error: error instanceof Error ? error.message : 'Não foi possível validar o número no WhatsApp.' });
+  }
+});
+
 app.get('/api/contacts', (_req, res) => {
   res.json([...contacts.values()]);
 });
