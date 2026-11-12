@@ -1,0 +1,22 @@
+name: Validate CRM
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [diagnostico/conexao-baileys]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build frontend
+        run: npm run build
