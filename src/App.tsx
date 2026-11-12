@@ -31,8 +31,13 @@ export default function App() {
   const [connecting, setConnecting] = useState(false);
   const [status, setStatus] = useState('Desconectado');
   const [error, setError] = useState('');
+  const [editingContact, setEditingContact] = useState(false);
+  const [contactName, setContactName] = useState('');
+  const [savingContact, setSavingContact] = useState(false);
 
   const active = conversations.find(c => c.id === activeId);
+  useEffect(() => { setContactName(active?.name || ''); setEditingContact(false); }, [activeId]);
+
   const filtered = useMemo(() => conversations.filter(c =>
     c.name.toLowerCase().includes(search.toLowerCase()) || c.phone.includes(search)
   ), [conversations, search]);
@@ -75,6 +80,9 @@ export default function App() {
         return [{ id: incoming.chatId, name: incoming.name || incoming.phone, phone: incoming.phone, lastMessage: msg.text, time: msg.time, unread: incoming.fromMe ? 0 : 1, messages: [msg] }, ...prev];
       });
     });
+    socket.on('whatsapp:contact-updated', (update: any) => {
+      setConversations(prev => prev.map(c => c.id === update.chatId ? { ...c, name: update.name } : c));
+    });
     socket.on('whatsapp:history', (items: any[]) => {
       if (Array.isArray(items) && items.length > 0) setConversations(prev => {
         const map = new Map(prev.map(c => [c.id, c]));
@@ -85,7 +93,7 @@ export default function App() {
     return () => {
       socket.off('whatsapp:status');
       socket.off('whatsapp:qr'); socket.off('whatsapp:connected'); socket.off('whatsapp:disconnected');
-      socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:history');
+      socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:contact-updated'); socket.off('whatsapp:history');
     };
   }, []);
 
@@ -119,6 +127,28 @@ export default function App() {
       const msg: Message = { id: data.id || String(Date.now()), fromMe: true, text, time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) };
       setConversations(prev => prev.map(c => c.id === active.id ? { ...c, lastMessage: text, time: msg.time, messages: [...c.messages, msg] } : c));
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao enviar.'); setMessage(text); }
+  }
+
+  async function saveContact() {
+    if (!active) return;
+    setSavingContact(true);
+    try {
+      const response = await fetch('/api/contacts/' + encodeURIComponent(active.id), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ crmName: contactName })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Não foi possível salvar o contato.');
+      setConversations(prev => prev.map(c => c.id === active.id ? { ...c, name: data.name } : c));
+      setContactName(data.name);
+      setEditingContact(false);
+      setError('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Falha ao salvar contato.');
+    } finally {
+      setSavingContact(false);
+    }
   }
 
   function openConversation(id: string) {
@@ -175,7 +205,7 @@ export default function App() {
             </> : <div className="no-chat"><MessageCircle size={44}/><h3>Selecione uma conversa</h3><p>Escolha uma conversa na lista para visualizar as mensagens.</p></div>}
           </div>
 
-          <aside className="details-panel"><div className="details-title"><b>Detalhes</b><MoreVertical size={18}/></div><div className="details-empty"><div className="details-symbol"><UserRound size={23}/></div><b>{active?.name || 'Nenhum contato'}</b><small>{active?.phone || 'Selecione uma conversa'}</small></div><div className="detail-section"><span>INFORMAÇÕES DO CONTATO</span><p><small>Telefone</small><b>{active?.phone || '—'}</b></p><p><small>Origem</small><b>WhatsApp</b></p></div><div className="detail-section"><span>ETIQUETAS</span><button className="tag-add" onClick={() => setError('Etiquetas serão adicionadas em uma próxima etapa.')}><Plus size={14}/> Adicionar etiqueta</button></div></aside>
+          <aside className="details-panel"><div className="details-title"><b>Detalhes</b><MoreVertical size={18}/></div><div className="details-empty"><div className="details-symbol"><UserRound size={23}/></div><b>{active?.name || 'Nenhum contato'}</b><small>{active?.phone || 'Selecione uma conversa'}</small></div><div className="detail-section"><span>CADASTRO DO CLIENTE</span>{editingContact && active ? <><input className="contact-edit-input" value={contactName} onChange={e => setContactName(e.target.value)} placeholder="Nome do cliente no CRM"/><div className="contact-edit-actions"><button onClick={() => setEditingContact(false)}>Cancelar</button><button onClick={saveContact} disabled={savingContact}>{savingContact ? 'Salvando...' : 'Salvar'}</button></div></> : <button className="tag-add" onClick={() => setEditingContact(true)} disabled={!active}>Editar nome do cliente</button>}<p><small>Nome no WhatsApp</small><b>{active?.name || 'Ainda não informado'}</b></p><p><small>Telefone</small><b>{active?.phone || 'Não identificado pelo WhatsApp'}</b></p><p><small>Origem</small><b>WhatsApp</b></p></div><div className="detail-section"><span>ETIQUETAS</span><button className="tag-add" onClick={() => setError('Etiquetas serão adicionadas em uma próxima etapa.')}><Plus size={14}/> Adicionar etiqueta</button></div></aside>
         </section>
         <footer className="app-footer"><span><span className="dot green"></span> MVP 0.1 · Ambiente de testes</span><span><Wifi size={13}/> Conexão protegida por sessão local</span></footer>
       </main>
