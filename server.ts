@@ -407,8 +407,11 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
 
     currentSocket.ev.on('messages.upsert', ({ messages, type }) => {
       console.log('[WhatsApp][messages.upsert]', { type, count: messages?.length || 0 });
-      if (type !== 'notify') return;
+      if (type !== 'notify' && type !== 'append') return;
       for (const item of messages) {
+        // Eventos append podem incluir histórico sincronizado; importar apenas itens recentes.
+        const messageTimestamp = Number(item.messageTimestamp || 0) * 1000;
+        if (type === 'append' && (!messageTimestamp || Date.now() - messageTimestamp > 2 * 60 * 1000)) continue;
         const jid = item.key?.remoteJid;
         if (!item.message || !jid) continue;
         // Canais/newsletters, status e listas de transmissão não são chats individuais.
