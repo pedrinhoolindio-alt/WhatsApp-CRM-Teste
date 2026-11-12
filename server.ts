@@ -199,7 +199,7 @@ function emitStatus() {
 }
 
 function phoneFromJid(jid: string) {
-  return jid.endsWith('@s.whatsapp.net') ? jid.split('@')[0].split(':')[0] : '';
+  return (jid.endsWith('@s.whatsapp.net') || jid.endsWith('@hosted')) ? jid.split('@')[0].split(':')[0] : '';
 }
 
 function validRecipientJid(jid: string) {
@@ -232,7 +232,7 @@ async function resolveRecipientJidFromPhone(phone: string): Promise<string | nul
   if (typeof lidMapping?.getLIDForPN === 'function') {
     try {
       const lidJid = await lidMapping.getLIDForPN(match.jid || pnJid);
-      if (typeof lidJid === 'string' && lidJid.endsWith('@lid')) {
+      if (typeof lidJid === 'string' && (lidJid.endsWith('@lid') || lidJid.endsWith('@hosted.lid'))) {
         console.log('[WhatsApp][jid-resolution]', {
           inputType: 'phone',
           resolvedType: 'lid',
@@ -291,7 +291,7 @@ async function getBaileysVersion(): Promise<[number, number, number]> {
     return result.version;
   } catch (error) {
     console.warn('Não foi possível consultar a versão mais recente do WhatsApp Web; usando fallback.', error);
-    return [2, 3000, 1015901307];
+    return [2, 3000, 1043857760];
   }
 }
 
@@ -739,14 +739,14 @@ app.post('/api/messages/send', async (req, res) => {
       const resolved = await resolveRecipientJidFromPhone(digits);
       if (resolved) {
         recipientJid = resolved;
-      } else if (requested.endsWith('@s.whatsapp.net') || requested.endsWith('@lid')) {
+      } else if (validRecipientJid(requested)) {
         // Se a verificação por telefone falhar, aproveita somente um JID salvo e válido.
         if (validRecipientJid(requested)) recipientJid = requested;
         else return res.status(422).json({ error: 'O WhatsApp não confirmou esse número como destinatário. Atualize o telefone do contato antes de enviar.' });
       } else {
         return res.status(422).json({ error: 'O WhatsApp não confirmou esse número como destinatário. Atualize o telefone do contato antes de enviar.' });
       }
-    } else if ((requested.endsWith('@s.whatsapp.net') || requested.endsWith('@lid')) && validRecipientJid(requested)) {
+    } else if (validRecipientJid(requested)) {
       recipientJid = requested;
     } else {
       return res.status(422).json({ error: 'Esta conversa não possui um número de telefone confirmado para envio. Atualize o cadastro do cliente.' });
