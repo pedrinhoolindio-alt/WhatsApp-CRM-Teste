@@ -1,17 +1,17 @@
 {
   "name": "whatsapp-crm-teste",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
-    "server": "tsx watch server.ts",
+    "dev": "tsx server.ts",
+    "start": "tsx server.ts",
     "build": "tsc -b && vite build",
-    "start": "tsx server.ts"
+    "lint": "tsc --noEmit"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.3.4",
-    "baileys": "6.7.18",
+    "@whiskeysockets/baileys": "6.7.21",
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "lucide-react": "^0.468.0",

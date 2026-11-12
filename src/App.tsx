@@ -38,32 +38,52 @@ export default function App() {
   ), [conversations, search]);
 
   useEffect(() => {
+    socket.on('whatsapp:status', (state: { connected: boolean; connecting: boolean }) => {
+      setConnected(Boolean(state.connected));
+      setConnecting(Boolean(state.connecting));
+      if (state.connected) {
+        setQr('');
+        setStatus('Conectado');
+      } else if (state.connecting) {
+        setStatus('Conectando...');
+      }
+    });
     socket.on('whatsapp:qr', (value: string) => { setQr(value); setConnecting(false); setStatus('Leia o QR Code'); });
     socket.on('whatsapp:connected', () => { setConnected(true); setConnecting(false); setQr(''); setStatus('Conectado'); setError(''); });
-    socket.on('whatsapp:disconnected', (reason: string) => { setConnected(false); setConnecting(false); setStatus('Desconectado'); if (reason) setError(reason); });
+    socket.on('whatsapp:disconnected', (reason: string) => { setConnected(false); setConnecting(false); setQr(''); setStatus('Desconectado'); if (reason) setError(reason); });
     socket.on('whatsapp:connecting', () => { setConnecting(true); setStatus('Conectando...'); });
     socket.on('whatsapp:error', (value: string) => { setError(value); setConnecting(false); });
     socket.on('whatsapp:message', (incoming: any) => {
       setConversations(prev => {
-        const idx = prev.findIndex(c => c.id === incoming.chatId);
+        const idx = prev.findIndex(c => c.id === incoming.chatId || c.phone === incoming.phone);
         const msg: Message = { id: incoming.id, fromMe: incoming.fromMe, text: incoming.text || '[Mensagem não textual]', time: incoming.time };
         if (idx >= 0) {
           const copy = [...prev];
           const old = copy[idx];
-          copy[idx] = { ...old, lastMessage: msg.text, time: msg.time, unread: incoming.fromMe ? old.unread : old.unread + 1, messages: [...old.messages, msg] };
+          if (old.messages.some(m => m.id === msg.id)) return prev;
+          copy[idx] = {
+            ...old,
+            id: incoming.chatId || old.id,
+            name: incoming.name && old.name === old.phone ? incoming.name : old.name,
+            lastMessage: msg.text,
+            time: msg.time,
+            unread: incoming.fromMe ? old.unread : old.unread + 1,
+            messages: [...old.messages, msg]
+          };
           return copy;
         }
         return [{ id: incoming.chatId, name: incoming.name || incoming.phone, phone: incoming.phone, lastMessage: msg.text, time: msg.time, unread: incoming.fromMe ? 0 : 1, messages: [msg] }, ...prev];
       });
     });
     socket.on('whatsapp:history', (items: any[]) => {
-      if (Array.isArray(items)) setConversations(prev => {
+      if (Array.isArray(items) && items.length > 0) setConversations(prev => {
         const map = new Map(prev.map(c => [c.id, c]));
         items.forEach(item => map.set(item.id, { ...map.get(item.id), ...item }));
         return [...map.values()];
       });
     });
     return () => {
+      socket.off('whatsapp:status');
       socket.off('whatsapp:qr'); socket.off('whatsapp:connected'); socket.off('whatsapp:disconnected');
       socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:history');
     };

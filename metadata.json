@@ -1,0 +1,5 @@
+{
+  "name": "WhatsApp CRM — Atendimento",
+  "description": "Painel de atendimento WhatsApp CRM com conexão real via Baileys, QR Code e atualizações em tempo real via Socket.IO.",
+  "requestFramePermissions": []
+}

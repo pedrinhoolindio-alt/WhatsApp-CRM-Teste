@@ -1,104 +1,336 @@
 import express from 'express';
 import cors from 'cors';
-import http from 'http';
-import path from 'path';
-import fs from 'fs';
-import { fileURLToPath } from 'url';
+import http from 'node:http';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
-import makeWASocket, {
-  DisconnectReason, useMultiFileAuthState, fetchLatestBaileysVersion
-} from 'baileys';
+import baileysDefault, {
+  makeWASocket as baileysMakeWASocket,
+  makeCacheableSignalKeyStore as baileysMakeCacheableSignalKeyStore,
+  DisconnectReason,
+  useMultiFileAuthState,
+  fetchLatestBaileysVersion
+} from '@whiskeysockets/baileys';
 import P from 'pino';
 import QRCode from 'qrcode';
+import { createServer as createViteServer } from 'vite';
+
+const makeWASocket: typeof baileysMakeWASocket =
+  typeof baileysMakeWASocket === 'function'
+    ? baileysMakeWASocket
+    : typeof baileysDefault === 'function'
+      ? baileysDefault
+      : (baileysDefault as any)?.default || (baileysDefault as any)?.makeWASocket;
+
+const makeCacheableSignalKeyStore: typeof baileysMakeCacheableSignalKeyStore =
+  typeof baileysMakeCacheableSignalKeyStore === 'function'
+    ? baileysMakeCacheableSignalKeyStore
+    : (baileysDefault as any)?.makeCacheableSignalKeyStore;
+
+const baileysLogger = P({ level: 'silent' });
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: true, credentials: true } });
+
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
-const PORT = Number(process.env.PORT || 3001);
+const PORT = Number(process.env.PORT || 3000);
 const AUTH_DIR = process.env.WHATSAPP_AUTH_DIR || path.join(__dirname, '.baileys_auth');
+
 let sock: ReturnType<typeof makeWASocket> | null = null;
 let isConnected = false;
 let isStarting = false;
 let latestQr = '';
-type StoredMessage = { id: string; fromMe: boolean; text: string; time: string };
-type StoredConversation = { id: string; name: string; phone: string; lastMessage: string; time: string; unread: number; messages: StoredMessage[] };
+let reconnecting = false;
+let lastConnectionDiagnosis: Record<string, any> | null = null;
+let saveCredsQueue: Promise<void> = Promise.resolve();
+
+type StoredMessage = {
+  id: string;
+  fromMe: boolean;
+  text: string;
+  time: string;
+};
+
+type StoredConversation = {
+  id: string;
+  name: string;
+  phone: string;
+  lastMessage: string;
+  time: string;
+  unread: number;
+  messages: StoredMessage[];
+};
+
 const conversations = new Map<string, StoredConversation>();
 
 function emitStatus() {
-  io.emit('whatsapp:status', { connected: isConnected, connecting: isStarting });
+  io.emit('whatsapp:status', {
+    connected: isConnected,
+    connecting: isStarting,
+    status: isConnected ? 'connected' : isStarting ? 'connecting' : 'disconnected'
+  });
 }
 
 function phoneFromJid(jid: string) {
   return jid.split('@')[0].split(':')[0];
 }
 
-function formatTime(value?: number) {
-  return new Date(value || Date.now()).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+function formatTime(timestamp?: number) {
+  return new Date(timestamp || Date.now()).toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit'
+  });
 }
 
-function textFromMessage(message: any): string {
+function extractText(message: any): string {
   const content = message?.message;
   if (!content) return '[Mensagem não textual]';
-  return content.conversation
-    || content.extendedTextMessage?.text
-    || content.imageMessage?.caption
-    || content.videoMessage?.caption
-    || content.documentMessage?.title
-    || '[Mensagem não textual]';
+  return (
+    content.conversation ||
+    content.extendedTextMessage?.text ||
+    content.imageMessage?.caption ||
+    content.videoMessage?.caption ||
+    content.documentMessage?.title ||
+    '[Mensagem não textual]'
+  );
 }
 
-async function startWhatsApp() {
-  if (sock || isStarting) return { status: 'Conexão já iniciada.' };
+async function getBaileysVersion(): Promise<[number, number, number]> {
+  try {
+    const result = await fetchLatestBaileysVersion();
+    return result.version;
+  } catch (error) {
+    console.warn('Não foi possível consultar a versão mais recente do WhatsApp Web; usando fallback.', error);
+    return [2, 3000, 1015901307];
+  }
+}
+
+function cleanupSocket(target: ReturnType<typeof makeWASocket> | null) {
+  if (!target) return;
+  try {
+    target.ev.removeAllListeners('connection.update');
+    target.ev.removeAllListeners('creds.update');
+    target.ev.removeAllListeners('messages.upsert');
+    target.end(undefined);
+  } catch {}
+}
+
+async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean }> {
+  if (sock || isStarting) {
+    if (latestQr) {
+      io.emit('whatsapp:qr', latestQr);
+      return { status: 'Leia o QR Code', qrGenerated: true };
+    }
+    return { status: isConnected ? 'Conectado' : 'Conexão já iniciada.' };
+  }
+
   isStarting = true;
   emitStatus();
+
   try {
+    await saveCredsQueue;
     fs.mkdirSync(AUTH_DIR, { recursive: true });
+    const credsFilePath = path.join(AUTH_DIR, 'creds.json');
+    const hadCredsFile = fs.existsSync(credsFilePath);
+
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-    const { version } = await fetchLatestBaileysVersion();
-    sock = makeWASocket({
+
+    // Persiste imediatamente creds.json quando gerado pela primeira vez para garantir que
+    // advSecretKey e signedIdentityKey nunca mudem ou se percam durante o fluxo de QR Code.
+    if (!hadCredsFile) {
+      saveCredsQueue = saveCredsQueue.then(() => saveCreds()).catch((err) => {
+        console.error('[Baileys][initCreds] Erro ao persistir creds.json inicial:', err);
+      });
+      await saveCredsQueue;
+    }
+
+    const advFp = String(state.creds.advSecretKey || '').slice(0, 8);
+    const identFp = Buffer.from(state.creds.signedIdentityKey.public).toString('base64').slice(0, 8);
+    const version = await getBaileysVersion();
+
+    if (typeof makeWASocket !== 'function') {
+      throw new TypeError(
+        'A importação de @whiskeysockets/baileys não retornou makeWASocket como função. Confira a instalação das dependências.'
+      );
+    }
+
+    console.log('[Baileys] Iniciando makeWASocket:', {
       version,
-      auth: state,
-      logger: P({ level: 'silent' }),
+      authDir: AUTH_DIR,
+      hadCredsFile,
+      registered: Boolean(state.creds.registered),
+      meId: state.creds.me?.id || null,
+      advSecretKeyFp: advFp,
+      identityKeyFp: identFp
+    });
+
+    const authConfig = {
+      creds: state.creds,
+      keys: typeof makeCacheableSignalKeyStore === 'function'
+        ? makeCacheableSignalKeyStore(state.keys, baileysLogger)
+        : state.keys
+    };
+
+    const currentSocket = makeWASocket({
+      version,
+      auth: authConfig,
+      logger: baileysLogger,
       printQRInTerminal: false,
       browser: ['Conversa CRM', 'Chrome', '1.0.0'],
       markOnlineOnConnect: false,
-      syncFullHistory: false
+      syncFullHistory: false,
+      getMessage: async () => undefined
     });
 
-    sock.ev.on('creds.update', saveCreds);
-    sock.ev.on('connection.update', async (update) => {
+    sock = currentSocket;
+
+    // Tratamento de eventos de erro no WebSocket subjacente do Baileys
+    const rawWs = (currentSocket as any)?.ws;
+    if (rawWs && typeof rawWs.on === 'function') {
+      rawWs.on('error', (wsErr: Error) => {
+        console.warn('[Baileys][ws] Evento no WebSocket:', wsErr?.message || String(wsErr));
+      });
+    }
+
+    currentSocket.ev.on('creds.update', () => {
+      saveCredsQueue = saveCredsQueue
+        .then(async () => {
+          await saveCreds();
+          console.log('[Baileys][creds.update] Credenciais salvas em', AUTH_DIR, {
+            meId: state.creds.me?.id || null,
+            advSecretKeyFp: String(state.creds.advSecretKey || '').slice(0, 8)
+          });
+        })
+        .catch((credErr) => {
+          console.error('[Baileys][creds.update] Erro ao salvar credenciais:', credErr);
+        });
+    });
+
+    currentSocket.ev.on('connection.update', async (update) => {
       const { connection, lastDisconnect, qr } = update;
-      if (qr) {
-        latestQr = await QRCode.toDataURL(qr);
-        io.emit('whatsapp:qr', latestQr);
+      const errObj = lastDisconnect?.error as any;
+      const statusCode = errObj?.output?.statusCode ?? errObj?.data?.statusCode ?? errObj?.statusCode;
+      const errorMessage = errObj?.message || errObj?.output?.payload?.message || '';
+
+      const qrParts = qr ? qr.split(',') : [];
+      const qrIdentityFp = qrParts[2] ? qrParts[2].slice(0, 8) : null;
+      const qrAdvFp = qrParts[3] ? qrParts[3].slice(0, 8) : null;
+
+      const diag: Record<string, any> = {
+        timestamp: new Date().toISOString(),
+        connection: connection ?? null,
+        qrGenerated: Boolean(qr),
+        qrLength: qr ? qr.length : 0,
+        qrAdvSecretFp: qrAdvFp,
+        qrIdentityFp,
+        stateAdvSecretFp: String(state.creds.advSecretKey || '').slice(0, 8),
+        stateIdentityFp: Buffer.from(state.creds.signedIdentityKey.public).toString('base64').slice(0, 8),
+        statusCode: statusCode ?? null,
+        disconnectReasonName: statusCode !== undefined ? DisconnectReason[statusCode] || 'UNKNOWN' : null
+      };
+
+      if (errObj && statusCode !== DisconnectReason.restartRequired) {
+        diag.disconnectReason = errorMessage || null;
+        diag.lastDisconnectDate = lastDisconnect?.date ?? null;
       }
+
+      lastConnectionDiagnosis = diag;
+      console.log('[Baileys][connection.update]', JSON.stringify(diag));
+
+      if (qr) {
+        try {
+          latestQr = await QRCode.toDataURL(qr);
+          isStarting = false;
+          console.log('[Baileys][QR] QR Code gerado com sucesso (DataURL length:', latestQr.length, ')');
+          io.emit('whatsapp:qr', latestQr);
+          emitStatus();
+        } catch (qrErr) {
+          console.error('[Baileys][QR] Erro ao converter QR Code para DataURL:', qrErr);
+          io.emit('whatsapp:error', `Erro ao gerar imagem do QR Code: ${qrErr instanceof Error ? qrErr.message : String(qrErr)}`);
+        }
+      }
+
+      if (connection === 'connecting') {
+        isStarting = true;
+        emitStatus();
+      }
+
       if (connection === 'open') {
         isConnected = true;
         isStarting = false;
+        reconnecting = false;
         latestQr = '';
+        console.log('[Baileys][connection.update] Conexão ABERTA com sucesso!');
         io.emit('whatsapp:connected');
         emitStatus();
       }
+
       if (connection === 'close') {
+        await saveCredsQueue;
+
+        // Baileys exige recriar o socket uma única vez após o pareamento inicial (código 515).
+        if (statusCode === DisconnectReason.restartRequired && !reconnecting) {
+          console.log('[Baileys][connection.update] Código 515 (restartRequired) recebido após pareamento. Aguardando escrita de credenciais e reiniciando socket...');
+          cleanupSocket(currentSocket);
+          if (sock === currentSocket) sock = null;
+          isConnected = false;
+          isStarting = false;
+          reconnecting = true;
+          setTimeout(() => {
+            reconnecting = false;
+            startWhatsApp().catch((err) => {
+              console.error('[Baileys] Falha ao reiniciar sessão Baileys após pareamento:', err);
+              io.emit('whatsapp:error', err instanceof Error ? err.message : 'Falha ao reiniciar conexão.');
+            });
+          }, 500);
+          return;
+        }
+
+        cleanupSocket(currentSocket);
+        if (sock === currentSocket) sock = null;
         isConnected = false;
         isStarting = false;
-        const code = (lastDisconnect?.error as any)?.output?.statusCode;
-        sock = null;
-        io.emit('whatsapp:disconnected', code === DisconnectReason.loggedOut ? 'Sessão encerrada no WhatsApp.' : 'Conexão fechada. Tente conectar novamente.');
+        latestQr = '';
+
+        if (statusCode === DisconnectReason.loggedOut) {
+          try {
+            fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+            console.log('[Baileys] Sessão encerrada (loggedOut). Diretório .baileys_auth limpo.');
+          } catch (error) {
+            console.error('[Baileys] Não foi possível limpar as credenciais locais:', error);
+          }
+        }
+
+        const reasonDetail = [
+          statusCode !== undefined ? `statusCode=${statusCode} (${DisconnectReason[statusCode] || 'unknown'})` : null,
+          errorMessage ? `detalhe="${errorMessage}"` : null
+        ]
+          .filter(Boolean)
+          .join(' | ');
+
+        const reason = reasonDetail
+          ? `Conexão fechada [${reasonDetail}]`
+          : 'Conexão fechada sem código de encerramento adicional.';
+
+        console.warn('[Baileys][connection.close] Encerrado:', reason);
+        io.emit('whatsapp:disconnected', reason);
         emitStatus();
       }
     });
-    sock.ev.on('messages.upsert', ({ messages }) => {
+
+    currentSocket.ev.on('messages.upsert', ({ messages }) => {
       for (const item of messages) {
-        if (!item.message || !item.key.remoteJid || item.key.remoteJid === 'status@broadcast') continue;
         const jid = item.key.remoteJid;
+        if (!item.message || !jid || jid === 'status@broadcast' || jid.endsWith('@g.us')) continue;
+
         const phone = phoneFromJid(jid);
         const id = jid;
-        const text = textFromMessage(item);
+        const text = extractText(item);
         const time = formatTime(Number(item.messageTimestamp) * 1000);
         const message: StoredMessage = {
           id: item.key.id || String(Date.now()),
@@ -106,29 +338,56 @@ async function startWhatsApp() {
           text,
           time
         };
+
         const existing = conversations.get(id);
-        const next: StoredConversation = existing || {
-          id, name: phone, phone, lastMessage: text, time, unread: 0, messages: []
+        const conversation: StoredConversation = existing || {
+          id,
+          name: item.pushName || phone,
+          phone,
+          lastMessage: text,
+          time,
+          unread: 0,
+          messages: []
         };
-        next.lastMessage = text;
-        next.time = time;
-        next.unread = item.key.fromMe ? next.unread : next.unread + 1;
-        next.messages.push(message);
-        conversations.set(id, next);
-        io.emit('whatsapp:message', { chatId: id, phone, name: next.name, ...message });
+
+        // Evita duplicar o eco de mensagens enviadas pelo próprio CRM.
+        if (conversation.messages.some((saved) => saved.id === message.id)) continue;
+
+        conversation.name = item.pushName || conversation.name || phone;
+        conversation.lastMessage = text;
+        conversation.time = time;
+        if (!message.fromMe) conversation.unread += 1;
+        conversation.messages.push(message);
+        conversations.set(id, conversation);
+
+        io.emit('whatsapp:message', {
+          chatId: id,
+          phone,
+          name: conversation.name,
+          ...message
+        });
       }
     });
-    return { status: 'Aguardando QR Code...' };
+
+    return { status: 'Aguardando QR Code ou confirmação de sessão...' };
   } catch (error) {
-    isStarting = false;
     sock = null;
+    isStarting = false;
     emitStatus();
+    console.error('[Baileys][startWhatsApp] Erro fatal ao iniciar:', error);
     throw error;
   }
 }
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, connected: isConnected, connecting: isStarting });
+  res.json({
+    ok: true,
+    connected: isConnected,
+    connecting: isStarting,
+    hasQr: Boolean(latestQr),
+    socketAvailable: typeof makeWASocket === 'function',
+    lastConnectionDiagnosis
+  });
 });
 
 app.post('/api/whatsapp/connect', async (_req, res) => {
@@ -142,18 +401,21 @@ app.post('/api/whatsapp/connect', async (_req, res) => {
 });
 
 app.post('/api/whatsapp/disconnect', async (_req, res) => {
-  try {
-    if (sock) {
-      await sock.logout();
-      sock.end(undefined);
-    }
-  } catch (error) {
-    console.error('Erro ao desconectar:', error);
-  }
+  const current = sock;
   sock = null;
   isConnected = false;
   isStarting = false;
   latestQr = '';
+
+  try {
+    if (current) {
+      await current.logout();
+      current.end(undefined);
+    }
+  } catch (error) {
+    console.error('Erro ao desconectar:', error);
+  }
+
   io.emit('whatsapp:disconnected', '');
   emitStatus();
   res.json({ ok: true });
@@ -164,13 +426,20 @@ app.get('/api/conversations', (_req, res) => {
 });
 
 app.post('/api/messages/send', async (req, res) => {
-  if (!sock || !isConnected) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
+  if (!sock || !isConnected) {
+    return res.status(409).json({ error: 'WhatsApp não está conectado.' });
+  }
+
   const { to, text } = req.body || {};
   if (typeof to !== 'string' || typeof text !== 'string' || !text.trim()) {
     return res.status(400).json({ error: 'Informe o telefone e o texto da mensagem.' });
   }
+
   const digits = to.replace(/\D/g, '');
-  if (digits.length < 10 || digits.length > 15) return res.status(400).json({ error: 'Número de telefone inválido.' });
+  if (digits.length < 10 || digits.length > 15) {
+    return res.status(400).json({ error: 'Número de telefone inválido.' });
+  }
+
   try {
     const jid = digits + '@s.whatsapp.net';
     const sent = await sock.sendMessage(jid, { text: text.trim() });
@@ -182,17 +451,50 @@ app.post('/api/messages/send', async (req, res) => {
 });
 
 io.on('connection', (socket) => {
-  socket.emit('whatsapp:status', { connected: isConnected, connecting: isStarting });
+  socket.emit('whatsapp:status', {
+    connected: isConnected,
+    connecting: isStarting,
+    status: isConnected ? 'connected' : isStarting ? 'connecting' : 'disconnected'
+  });
+
   if (latestQr) socket.emit('whatsapp:qr', latestQr);
   socket.emit('whatsapp:history', [...conversations.values()]);
 });
 
-const distPath = path.join(__dirname, 'dist');
-if (fs.existsSync(distPath)) {
-  app.use(express.static(distPath));
-  app.get('*', (_req, res) => res.sendFile(path.join(distPath, 'index.html')));
+async function startServer() {
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      configFile: path.join(__dirname, 'vite.config.ts'),
+      server: { middlewareMode: true, hmr: { server } },
+      appType: 'spa'
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`WhatsApp CRM disponível na porta ${PORT}`);
+    try {
+      const credsFile = path.join(AUTH_DIR, 'creds.json');
+      if (fs.existsSync(credsFile)) {
+        const saved = JSON.parse(fs.readFileSync(credsFile, 'utf-8'));
+        if (saved?.me?.id) {
+          console.log('[Baileys] Sessão pareada encontrada em .baileys_auth. Reconectando automaticamente...');
+          startWhatsApp().catch((err) => {
+            console.warn('[Baileys] Não foi possível retomar sessão automaticamente:', err?.message || err);
+          });
+        }
+      }
+    } catch {}
+  });
 }
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log('WhatsApp CRM server listening on port ' + PORT);
+startServer().catch((error) => {
+  console.error('Falha ao iniciar o servidor:', error);
+  process.exit(1);
 });
