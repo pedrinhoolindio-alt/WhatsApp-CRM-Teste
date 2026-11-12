@@ -117,7 +117,7 @@ async function startWhatsApp() {
         if (!item.message || !jid) continue;
         if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast')) continue;
         const id = jid;
-        const alternateJid = item.key?.remoteJidAlt;
+        const alternateJid = (item.key as any)?.remoteJidAlt;
         const phone = phoneFromJid(jid) || (typeof alternateJid === 'string' ? phoneFromJid(alternateJid) : '');
         const incomingName = typeof item.pushName === 'string' ? item.pushName.trim() : '';
         const text = textFromMessage(item);
