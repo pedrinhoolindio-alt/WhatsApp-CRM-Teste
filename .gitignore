@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.baileys_auth/
+.env
+.env.*
+*.log
+.DS_Store
