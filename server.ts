@@ -637,7 +637,9 @@ app.put('/api/contacts/:id', async (req, res) => {
 
   try {
     let resolvedJid = existing?.jid || (id.includes('@') ? id : '');
-    if (phone && phone !== (existing?.phone || '')) {
+    const knownCurrentPhone = existing?.phone || phoneFromJid(id) || '';
+    const phoneUnchanged = req.body?.phoneUnchanged === true && Boolean(phone);
+    if (phone && phone !== knownCurrentPhone && !phoneUnchanged) {
       if (!sock || !isConnected) {
         return res.status(409).json({ error: 'Conecte o WhatsApp para validar um telefone novo.' });
       }
