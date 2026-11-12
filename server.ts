@@ -497,26 +497,40 @@ app.get('/api/contacts', (_req, res) => {
   res.json([...contacts.values()]);
 });
 
-app.put('/api/contacts/:id', (req, res) => {
+app.put('/api/contacts/:id', async (req, res) => {
   const id = decodeURIComponent(req.params.id);
   const current = contacts.get(id) || [...contacts.values()].find(c => c.jid === id || (c.phone && c.phone === id));
   if (!current) return res.status(404).json({ error: 'Contato não encontrado.' });
-  const crmName = typeof req.body?.crmName === 'string' ? req.body.crmName.trim().slice(0, 100) : '';
-  const updated: StoredContact = { ...current, crmName, updatedAt: new Date().toISOString() };
-  contacts.set(id, updated);
+  const crmName = typeof req.body?.crmName === 'string' ? req.body.crmName.trim().slice(0, 100) : current.crmName;
+  const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone : current.phone;
+  const phone = rawPhone.replace(/\D/g, '');
+  if (phone && (phone.length < 10 || phone.length > 15)) {
+    return res.status(400).json({ error: 'Informe o telefone com código do país e DDD. Exemplo: 5511999999999.' });
+  }
   try {
+    if (phone && (!current.phone || phone !== current.phone)) {
+      if (!sock || !isConnected) return res.status(409).json({ error: 'WhatsApp não está conectado para validar o telefone.' });
+      const pnJid = phone + '@s.whatsapp.net';
+      const matches = await sock.onWhatsApp(pnJid);
+      const exists = Array.isArray(matches) && matches.some((entry: any) => entry?.exists && entry?.jid);
+      if (!exists) return res.status(422).json({ error: 'O WhatsApp não confirmou esse número. Confira o código do país, DDD e número.' });
+    }
+    const updated: StoredContact = { ...current, crmName, phone, updatedAt: new Date().toISOString() };
+    contacts.set(current.id, updated);
     persistContacts();
     const displayName = updated.crmName || updated.whatsappName || updated.phone || 'Contato do WhatsApp';
     for (const [conversationId, conversation] of conversations) {
-      if (conversation.phone === updated.phone || conversation.id === updated.jid || conversation.id === updated.id) {
+      if (conversation.phone === current.phone || conversation.id === updated.jid || conversation.id === updated.id) {
         conversation.name = displayName;
+        conversation.phone = updated.phone;
         conversations.set(conversationId, conversation);
-        io.emit('whatsapp:contact-updated', { chatId: conversationId, contact: updated, name: displayName });
+        io.emit('whatsapp:contact-updated', { chatId: conversationId, contact: updated, name: displayName, phone: updated.phone });
       }
     }
-    res.json({ ok: true, contact: updated, name: displayName });
-  } catch {
-    res.status(500).json({ error: 'Não foi possível salvar o cadastro do contato.' });
+    res.json({ ok: true, contact: updated, name: displayName, phone: updated.phone });
+  } catch (error) {
+    console.error('[CRM][contacts] Falha ao validar/salvar contato:', error);
+    res.status(500).json({ error: 'Não foi possível validar ou salvar o cadastro do contato.' });
   }
 });
 
