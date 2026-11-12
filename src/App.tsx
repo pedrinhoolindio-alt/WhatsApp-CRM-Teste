@@ -136,7 +136,7 @@ export default function App() {
   }
 
   async function startNewConversation() {
-    const phone = newContactPhone.replace(/\\D/g, '');
+    const phone = newContactPhone.replace(/\D/g, '');
     if (phone.length < 10 || phone.length > 15) {
       setError('Informe o telefone com código do país e DDD. Exemplo: 5585999999999.');
       return;
