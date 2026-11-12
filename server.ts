@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
 import baileysDefault, {
   makeWASocket as baileysMakeWASocket,
-  makeCacheableSignalKeyStore as baileysMakeCacheableSignalKeyStore,
   DisconnectReason,
   useMultiFileAuthState,
   fetchLatestBaileysVersion
@@ -22,11 +21,6 @@ const makeWASocket: typeof baileysMakeWASocket =
     : typeof baileysDefault === 'function'
       ? baileysDefault
       : (baileysDefault as any)?.default || (baileysDefault as any)?.makeWASocket;
-
-const makeCacheableSignalKeyStore: typeof baileysMakeCacheableSignalKeyStore =
-  typeof baileysMakeCacheableSignalKeyStore === 'function'
-    ? baileysMakeCacheableSignalKeyStore
-    : (baileysDefault as any)?.makeCacheableSignalKeyStore;
 
 const baileysLogger = P({ level: 'silent' });
 
@@ -205,12 +199,60 @@ function emitStatus() {
 }
 
 function phoneFromJid(jid: string) {
-  return jid.endsWith('@s.whatsapp.net') ? jid.split('@')[0].split(':')[0] : '';
+  return (jid.endsWith('@s.whatsapp.net') || jid.endsWith('@hosted'))
+    ? jid.split('@')[0].split(':')[0]
+    : '';
 }
 
 function validRecipientJid(jid: string) {
-  // JIDs podem conter sufixo de dispositivo (ex.: 5511999999999:3@s.whatsapp.net).
-  return /^\d{5,20}(?::\d{1,3})?@(s\.whatsapp\.net|lid)$/.test(jid);
+  // Inclui PN, LID e domínios hosted da linha atual do WhatsApp.
+  return /^\d{5,20}(?::\d{1,3})?@(s\.whatsapp\.net|hosted|lid|hosted\.lid)$/.test(jid);
+}
+
+/**
+ * WhatsApp passou a identificar muitos contatos por LID. Na linha 7 do Baileys,
+ * o mapeamento PN -> LID é mantido no SignalRepository e deve ser preferido
+ * quando estiver disponível; o número continua sendo mantido no cadastro do CRM.
+ */
+async function resolveRecipientJidFromPhone(phone: string): Promise<string | null> {
+  if (!sock || !isConnected) throw new Error('WhatsApp não está conectado.');
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 10 || digits.length > 15) {
+    throw new Error('Informe um telefone válido com código do país e DDD.');
+  }
+
+  const pnJid = digits + '@s.whatsapp.net';
+  const matches = await sock.onWhatsApp(pnJid);
+  const match = Array.isArray(matches)
+    ? matches.find((entry: any) => entry?.exists && typeof entry?.jid === 'string')
+    : undefined;
+
+  if (!match?.jid) return null;
+
+  const signalRepository = (sock as any).signalRepository;
+  const lidMapping = signalRepository?.lidMapping;
+  if (typeof lidMapping?.getLIDForPN === 'function') {
+    try {
+      const lidJid = await lidMapping.getLIDForPN(match.jid || pnJid);
+      if (typeof lidJid === 'string' && (lidJid.endsWith('@lid') || lidJid.endsWith('@hosted.lid'))) {
+        console.log('[WhatsApp][jid-resolution]', {
+          inputType: 'phone',
+          resolvedType: 'lid',
+          mappingAvailable: true
+        });
+        return lidJid;
+      }
+    } catch (error) {
+      console.warn('[WhatsApp][jid-resolution] Não foi possível resolver LID; usando PN:', error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  console.log('[WhatsApp][jid-resolution]', {
+    inputType: 'phone',
+    resolvedType: 's.whatsapp.net',
+    mappingAvailable: false
+  });
+  return match.jid;
 }
 
 function formatTime(timestamp?: number) {
@@ -251,7 +293,7 @@ async function getBaileysVersion(): Promise<[number, number, number]> {
     return result.version;
   } catch (error) {
     console.warn('Não foi possível consultar a versão mais recente do WhatsApp Web; usando fallback.', error);
-    return [2, 3000, 1015901307];
+    return [2, 3000, 1043857760];
   }
 }
 
@@ -314,16 +356,9 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       identityKeyFp: identFp
     });
 
-    const authConfig = {
-      creds: state.creds,
-      keys: typeof makeCacheableSignalKeyStore === 'function'
-        ? makeCacheableSignalKeyStore(state.keys, baileysLogger)
-        : state.keys
-    };
-
     const currentSocket = makeWASocket({
       version,
-      auth: authConfig,
+      auth: state,
       logger: baileysLogger,
       printQRInTerminal: false,
       browser: ['Conversa CRM', 'Chrome', '1.0.0'],
@@ -331,6 +366,8 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       syncFullHistory: false,
       msgRetryCounterCache,
       maxMsgRetryCount: 5,
+      enableRecentMessageCache: true,
+      enableAutoSessionRecreation: true,
       getMessage: async (key: any) => getCachedMessageForRetry(key)
     });
 
@@ -584,11 +621,8 @@ app.post('/api/contacts/start', async (req, res) => {
     return res.status(400).json({ error: 'Informe o telefone com código do país e DDD.' });
   }
   try {
-    const pnJid = phone + '@s.whatsapp.net';
-    const matches = await sock.onWhatsApp(pnJid);
-    const match = Array.isArray(matches) ? matches.find((entry: any) => entry?.exists && typeof entry?.jid === 'string') : undefined;
-    if (!match?.jid) return res.status(422).json({ error: 'Este número não foi encontrado no WhatsApp. Confira o número e tente novamente.' });
-    const jid = match.jid;
+    const jid = await resolveRecipientJidFromPhone(phone);
+    if (!jid) return res.status(422).json({ error: 'Este número não foi encontrado no WhatsApp. Confira o número e tente novamente.' });
     const contact = upsertContact({ jid, phone, whatsappName: '' });
     if (name) {
       const updated = { ...contact, crmName: name, updatedAt: new Date().toISOString() };
@@ -643,15 +677,11 @@ app.put('/api/contacts/:id', async (req, res) => {
       if (!sock || !isConnected) {
         return res.status(409).json({ error: 'Conecte o WhatsApp para validar um telefone novo.' });
       }
-      const pnJid = phone + '@s.whatsapp.net';
-      const matches = await sock.onWhatsApp(pnJid);
-      const match = Array.isArray(matches)
-        ? matches.find((entry: any) => entry?.exists && typeof entry?.jid === 'string')
-        : undefined;
-      if (!match?.jid) {
+      const targetJid = await resolveRecipientJidFromPhone(phone);
+      if (!targetJid) {
         return res.status(422).json({ error: 'O WhatsApp não confirmou esse número. Confira o código do país, DDD e número.' });
       }
-      resolvedJid = match.jid;
+      resolvedJid = targetJid;
     }
 
     // Chats antigos/LID sem registro interno também podem ser editados.
@@ -708,25 +738,23 @@ app.post('/api/messages/send', async (req, res) => {
     // Sempre que houver telefone real, resolvemos o endereço PN no WhatsApp.
     // Isso evita enviar diretamente para um LID, que pode não ser roteável como destinatário.
     if (digits.length >= 10 && digits.length <= 15) {
-      const pnJid = digits + '@s.whatsapp.net';
-      const matches = await sock.onWhatsApp(pnJid);
-      const match = Array.isArray(matches) ? matches.find((entry: any) => entry?.exists && typeof entry?.jid === 'string') : undefined;
-      if (match?.jid) {
-        recipientJid = match.jid;
-      } else if (requested.endsWith('@s.whatsapp.net') && validRecipientJid(requested)) {
-        // Fallback somente quando a conversa já possui um PN válido.
+      const resolved = await resolveRecipientJidFromPhone(digits);
+      if (resolved) {
+        recipientJid = resolved;
+      } else if (validRecipientJid(requested)) {
+        // Se a verificação por telefone falhar, aproveita somente um JID salvo e válido.
         recipientJid = requested;
       } else {
         return res.status(422).json({ error: 'O WhatsApp não confirmou esse número como destinatário. Atualize o telefone do contato antes de enviar.' });
       }
-    } else if (requested.endsWith('@s.whatsapp.net') && validRecipientJid(requested)) {
+    } else if (validRecipientJid(requested)) {
       recipientJid = requested;
     } else {
       return res.status(422).json({ error: 'Esta conversa não possui um número de telefone confirmado para envio. Atualize o cadastro do cliente.' });
     }
 
     console.log('[WhatsApp][send] Resolved recipient', {
-      source: requested.endsWith('@lid') ? 'lid-resolved-by-phone' : 'phone',
+      source: requested.endsWith('@lid') ? 'saved-lid' : digits.length > 0 ? 'phone-mapping' : 'saved-jid',
       destinationType: recipientJid.split('@')[1] || 'unknown',
       hasPhone: digits.length > 0
     });
