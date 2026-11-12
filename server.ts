@@ -497,7 +497,7 @@ app.get('/api/contacts', (_req, res) => {
   res.json([...contacts.values()]);
 });
 
-app.put('/api/contacts/:id', (req, res) => {
+app.put('/api/contacts/:id', async (req, res) => {
   const id = decodeURIComponent(req.params.id);
   const current = contacts.get(id) || [...contacts.values()].find(c => c.jid === id || (c.phone && c.phone === id));
   if (!current) return res.status(404).json({ error: 'Contato não encontrado.' });
