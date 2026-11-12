@@ -142,7 +142,7 @@ export default function App() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Não foi possível salvar o contato.');
-      setConversations(prev => prev.map(c => c.id === active.id ? { ...c, name: data.name } : c));
+      setConversations(prev => prev.map(c => c.id === active.id ? { ...c, name: data.name, phone: data.phone || '' } : c));
       setContactName(data.name);
       setContactPhone(data.phone || '');
       setEditingContact(false);
