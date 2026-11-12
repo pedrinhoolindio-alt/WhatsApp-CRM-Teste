@@ -20,7 +20,7 @@
     "react-dom": "^18.3.1",
     "socket.io": "^4.8.1",
     "socket.io-client": "^4.8.1",
-    "@whiskeysockets/baileys": "6.7.18"
+    "@whiskeysockets/baileys": "6.7.22"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
