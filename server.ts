@@ -68,6 +68,41 @@ type StoredConversation = {
 
 const conversations = new Map<string, StoredConversation>();
 
+const retryMessageCache = new Map<string, any>();
+const RETRY_MESSAGE_CACHE_LIMIT = 500;
+
+function cacheMessageForRetry(message: any) {
+  const id = message?.key?.id;
+  const jid = message?.key?.remoteJid;
+  if (!id || !jid || !message?.message) return;
+  const entry = { message: message.message, timestamp: Date.now() };
+  const keys = [`${jid}:${id}`];
+  const alternateJid = message?.key?.remoteJidAlt;
+  if (typeof alternateJid === 'string' && alternateJid) keys.push(`${alternateJid}:${id}`);
+  for (const key of keys) {
+    retryMessageCache.delete(key);
+    retryMessageCache.set(key, entry);
+  }
+  while (retryMessageCache.size > RETRY_MESSAGE_CACHE_LIMIT) {
+    const oldestKey = retryMessageCache.keys().next().value;
+    if (!oldestKey) break;
+    retryMessageCache.delete(oldestKey);
+  }
+}
+
+function getCachedMessageForRetry(key: any) {
+  const id = key?.id;
+  const jid = key?.remoteJid;
+  if (!id || !jid) return undefined;
+  const cached = retryMessageCache.get(`${jid}:${id}`);
+  if (cached) return cached.message;
+  for (const [cacheKey, entry] of retryMessageCache) {
+    if (cacheKey.endsWith(`:${id}`)) return entry.message;
+  }
+  return undefined;
+}
+
+
 type StoredContact = {
   id: string;
   jid: string;
@@ -266,7 +301,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       browser: ['Conversa CRM', 'Chrome', '1.0.0'],
       markOnlineOnConnect: false,
       syncFullHistory: false,
-      getMessage: async () => undefined
+      getMessage: async (key: any) => getCachedMessageForRetry(key)
     });
 
     sock = currentSocket;
@@ -407,6 +442,8 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
 
     currentSocket.ev.on('messages.upsert', ({ messages, type }) => {
       console.log('[WhatsApp][messages.upsert]', { type, count: messages?.length || 0 });
+      // Preservar payloads originais antes dos filtros para permitir retry de descriptografia.
+      for (const item of messages || []) cacheMessageForRetry(item);
       if (type !== 'notify' && type !== 'append') return;
       for (const item of messages) {
         // Eventos append podem incluir histórico sincronizado; importar apenas itens recentes.
@@ -437,6 +474,19 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
         conversation.messages.push(message);
         conversations.set(id, conversation);
         io.emit('whatsapp:message', { chatId: id, phone: conversation.phone, name: conversation.name, contact, ...message });
+      }
+    });
+
+    currentSocket.ev.on('messages.update', (updates) => {
+      for (const item of updates || []) {
+        const update = item.update || {};
+        if (typeof update.status === 'number') {
+          console.log('[WhatsApp][message-status]', {
+            id: item.key?.id || null,
+            status: update.status,
+            hasReceipt: Array.isArray((update as any).userReceipt) && (update as any).userReceipt.length > 0
+          });
+        }
       }
     });
 
@@ -611,6 +661,7 @@ app.post('/api/messages/send', async (req, res) => {
       hasPhone: digits.length > 0
     });
     const sent = await sock.sendMessage(recipientJid, { text: text.trim() });
+    if (sent) cacheMessageForRetry(sent); // Disponibiliza a mensagem enviada para retries de outros dispositivos.
     if (!sent?.key?.id) return res.status(502).json({ error: 'O WhatsApp não confirmou o envio da mensagem.' });
     res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp' });
   } catch (error) {
