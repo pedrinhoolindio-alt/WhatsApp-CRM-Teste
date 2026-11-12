@@ -379,8 +379,8 @@ export default function App() {
               <div className="messages-area">
                 <div className="date-chip">HOJE</div>
                 {active.messages.map(m => <div key={m.id} className={'message-row ' + (m.fromMe ? 'mine' : 'theirs')}><div className="message-bubble"><p>{m.text}</p><span>{m.time} {m.fromMe && (() => {
-                  const deliveryStatus = m.deliveryStatus || messageStatusById[m.id]?.status || 'sent';
-                  const errorCode = m.deliveryErrorCode || messageStatusById[m.id]?.errorCode;
+                  const deliveryStatus = messageStatusById[m.id]?.status || m.deliveryStatus || 'sent';
+                  const errorCode = messageStatusById[m.id]?.errorCode || m.deliveryErrorCode;
                   if (deliveryStatus === 'failed') return <AlertCircle size={14} title={errorCode ? 'Falha no WhatsApp (código ' + errorCode + ')' : 'O WhatsApp informou falha no envio'} />;
                   if (deliveryStatus === 'delivered' || deliveryStatus === 'read' || deliveryStatus === 'played') return <CheckCheck size={14} title={deliveryStatus === 'read' || deliveryStatus === 'played' ? 'Lida' : 'Entregue'} />;
                   return <Check size={14} title={deliveryStatus === 'pending' ? 'Aguardando confirmação do WhatsApp' : 'Enviada ao WhatsApp'} />;
