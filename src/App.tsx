@@ -92,7 +92,7 @@ export default function App() {
     try {
       const response = await fetch('/api/messages/send', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: active.phone, text })
+        body: JSON.stringify({ jid: active.id, to: active.phone, text })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Falha ao enviar mensagem.');
