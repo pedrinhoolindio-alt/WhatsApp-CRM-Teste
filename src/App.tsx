@@ -48,6 +48,7 @@ export default function App() {
   const [loadingContacts, setLoadingContacts] = useState(false);
   const [contactName, setContactName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
+  const [originalContactPhone, setOriginalContactPhone] = useState('');
   const [savingContact, setSavingContact] = useState(false);
   const [newContactOpen, setNewContactOpen] = useState(false);
   const [newContactName, setNewContactName] = useState('');
@@ -246,6 +247,7 @@ export default function App() {
     setEditingContactId(targetId);
     setContactName(('crmName' in contact && contact.crmName) || contact.name || contact.whatsappName || contact.phone || '');
     setContactPhone(contact.phone || '');
+    setOriginalContactPhone(contact.phone || '');
     setEditingContact(true);
     setError('');
   }
@@ -259,7 +261,7 @@ export default function App() {
       const response = await fetch('/api/contacts/' + encodeURIComponent(idBeingEdited), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ crmName: contactName.trim(), phone: requestedPhone })
+        body: JSON.stringify({ crmName: contactName.trim(), phone: requestedPhone, phoneUnchanged: requestedPhone === originalContactPhone.trim() })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Não foi possível salvar o contato.');
