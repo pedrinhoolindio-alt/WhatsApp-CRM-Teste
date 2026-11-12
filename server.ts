@@ -524,19 +524,44 @@ app.post('/api/messages/send', async (req, res) => {
   if (!sock || !isConnected) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
   const { jid: requestedJid, to, text } = req.body || {};
   if (typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'Informe o texto da mensagem.' });
-  let recipientJid = typeof requestedJid === 'string' ? requestedJid.trim() : '';
-  if (!recipientJid && typeof to === 'string') {
-    const digits = to.replace(/\D/g, '');
-    if (digits.length >= 10 && digits.length <= 15) recipientJid = digits + '@s.whatsapp.net';
-  }
-  if (!validRecipientJid(recipientJid)) return res.status(400).json({ error: 'Identificador do destinatário inválido. Selecione uma conversa real do WhatsApp.' });
+
+  const requested = typeof requestedJid === 'string' ? requestedJid.trim() : '';
+  const digits = typeof to === 'string' ? to.replace(/\D/g, '') : '';
+  let recipientJid = '';
+
   try {
+    // Sempre que houver telefone real, resolvemos o endereço PN no WhatsApp.
+    // Isso evita enviar diretamente para um LID, que pode não ser roteável como destinatário.
+    if (digits.length >= 10 && digits.length <= 15) {
+      const pnJid = digits + '@s.whatsapp.net';
+      const matches = await sock.onWhatsApp(pnJid);
+      const match = Array.isArray(matches) ? matches.find((entry: any) => entry?.exists && typeof entry?.jid === 'string') : undefined;
+      if (match?.jid) {
+        recipientJid = match.jid;
+      } else if (requested.endsWith('@s.whatsapp.net') && validRecipientJid(requested)) {
+        // Fallback somente quando a conversa já possui um PN válido.
+        recipientJid = requested;
+      } else {
+        return res.status(422).json({ error: 'O WhatsApp não confirmou esse número como destinatário. Atualize o telefone do contato antes de enviar.' });
+      }
+    } else if (requested.endsWith('@s.whatsapp.net') && validRecipientJid(requested)) {
+      recipientJid = requested;
+    } else {
+      return res.status(422).json({ error: 'Esta conversa não possui um número de telefone confirmado para envio. Atualize o cadastro do cliente.' });
+    }
+
+    console.log('[WhatsApp][send] Resolved recipient', {
+      source: requested.endsWith('@lid') ? 'lid-resolved-by-phone' : 'phone',
+      destinationType: recipientJid.split('@')[1] || 'unknown',
+      hasPhone: digits.length > 0
+    });
     const sent = await sock.sendMessage(recipientJid, { text: text.trim() });
-    res.json({ ok: true, id: sent?.key.id || String(Date.now()), jid: recipientJid });
+    if (!sent?.key?.id) return res.status(502).json({ error: 'O WhatsApp não confirmou o envio da mensagem.' });
+    res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp' });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Não foi possível enviar a mensagem.';
-    console.error('[WhatsApp][send] Falha para', recipientJid, error);
-    res.status(500).json({ error: message });
+    console.error('[WhatsApp][send] Falha ao resolver ou enviar destinatário:', error);
+    res.status(502).json({ error: message });
   }
 });
 
