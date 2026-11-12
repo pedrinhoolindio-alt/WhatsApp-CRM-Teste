@@ -2,11 +2,19 @@ import { useEffect, useMemo, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import {
   MessageCircle, Search, Send, Paperclip, MoreVertical, Phone, Video,
-  CheckCheck, Wifi, WifiOff, Smartphone, RefreshCw, LogOut, Plus,
+  Check, CheckCheck, Wifi, WifiOff, Smartphone, RefreshCw, LogOut, Plus,
   PanelLeftClose, UserRound, QrCode, AlertCircle
 } from 'lucide-react';
 
-type Message = { id: string; fromMe: boolean; text: string; time: string };
+type MessageDeliveryStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'played' | 'failed' | 'unknown';
+type Message = {
+  id: string;
+  fromMe: boolean;
+  text: string;
+  time: string;
+  deliveryStatus?: MessageDeliveryStatus;
+  deliveryErrorCode?: string;
+};
 type Contact = {
   id: string;
   jid: string;
@@ -54,6 +62,7 @@ export default function App() {
   const [newContactName, setNewContactName] = useState('');
   const [newContactPhone, setNewContactPhone] = useState('');
   const [creatingConversation, setCreatingConversation] = useState(false);
+  const [messageStatusById, setMessageStatusById] = useState<Record<string, { status: MessageDeliveryStatus; errorCode?: string }>>({});
 
   const active = conversations.find(c => c.id === activeId);
   useEffect(() => { setContactName(active?.name || ''); setContactPhone(active?.phone || ''); setEditingContact(false); }, [activeId]);
@@ -104,6 +113,18 @@ export default function App() {
     socket.on('whatsapp:contact-updated', (update: any) => {
       setConversations(prev => prev.map(c => c.id === update.chatId ? { ...c, name: update.name, phone: update.phone ?? c.phone } : c));
     });
+    socket.on('whatsapp:message-status', (update: any) => {
+      if (!update?.id) return;
+      const status = (update.statusName || 'unknown') as MessageDeliveryStatus;
+      const errorCode = update.errorCode ? String(update.errorCode) : undefined;
+      setMessageStatusById(prev => ({ ...prev, [update.id]: { status, errorCode } }));
+      setConversations(prev => prev.map(conversation => ({
+        ...conversation,
+        messages: conversation.messages.map(msg => msg.id === update.id
+          ? { ...msg, deliveryStatus: status, deliveryErrorCode: errorCode }
+          : msg)
+      })));
+    });
     socket.on('whatsapp:history', (items: any[]) => {
       if (Array.isArray(items) && items.length > 0) setConversations(prev => {
         const map = new Map(prev.map(c => [c.id, c]));
@@ -114,7 +135,7 @@ export default function App() {
     return () => {
       socket.off('whatsapp:status');
       socket.off('whatsapp:qr'); socket.off('whatsapp:connected'); socket.off('whatsapp:disconnected');
-      socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:contact-updated'); socket.off('whatsapp:history');
+      socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:contact-updated'); socket.off('whatsapp:message-status'); socket.off('whatsapp:history');
     };
   }, []);
 
@@ -145,7 +166,7 @@ export default function App() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Falha ao enviar mensagem.');
-      const msg: Message = { id: data.id || String(Date.now()), fromMe: true, text, time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) };
+      const msg: Message = { id: data.id || String(Date.now()), fromMe: true, text, time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), deliveryStatus: 'pending' };
       setConversations(prev => prev.map(c => c.id === active.id ? { ...c, lastMessage: text, time: msg.time, messages: [...c.messages, msg] } : c));
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao enviar.'); setMessage(text); }
   }
@@ -357,7 +378,13 @@ export default function App() {
               <div className="chat-header"><div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div><div className="chat-person"><b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions"><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
               <div className="messages-area">
                 <div className="date-chip">HOJE</div>
-                {active.messages.map(m => <div key={m.id} className={'message-row ' + (m.fromMe ? 'mine' : 'theirs')}><div className="message-bubble"><p>{m.text}</p><span>{m.time} {m.fromMe && <CheckCheck size={14}/>}</span></div></div>)}
+                {active.messages.map(m => <div key={m.id} className={'message-row ' + (m.fromMe ? 'mine' : 'theirs')}><div className="message-bubble"><p>{m.text}</p><span>{m.time} {m.fromMe && (() => {
+                  const deliveryStatus = m.deliveryStatus || messageStatusById[m.id]?.status || 'sent';
+                  const errorCode = m.deliveryErrorCode || messageStatusById[m.id]?.errorCode;
+                  if (deliveryStatus === 'failed') return <AlertCircle size={14} title={errorCode ? 'Falha no WhatsApp (código ' + errorCode + ')' : 'O WhatsApp informou falha no envio'} />;
+                  if (deliveryStatus === 'delivered' || deliveryStatus === 'read' || deliveryStatus === 'played') return <CheckCheck size={14} title={deliveryStatus === 'read' || deliveryStatus === 'played' ? 'Lida' : 'Entregue'} />;
+                  return <Check size={14} title={deliveryStatus === 'pending' ? 'Aguardando confirmação do WhatsApp' : 'Enviada ao WhatsApp'} />;
+                })()}</span></div></div>)}
               </div>
               <div className="composer"><button className="attach" title="Anexar arquivo"><Paperclip size={20}/></button><input value={message} onChange={e => setMessage(e.target.value)} onKeyDown={e => e.key === 'Enter' && sendMessage()} placeholder={connected ? 'Digite sua mensagem...' : 'Conecte o WhatsApp para enviar mensagens'} disabled={!connected}/><button className="send-button" onClick={sendMessage} disabled={!connected || !message.trim()} title="Enviar mensagem"><Send size={18}/></button></div>
               {!connected && <div className="connect-hint"><WifiOff size={13}/> Conecte o WhatsApp para enviar e receber mensagens reais.</div>}
