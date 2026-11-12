@@ -68,6 +68,34 @@ type StoredConversation = {
 
 const conversations = new Map<string, StoredConversation>();
 
+// Retry counters are kept outside the socket so they survive Baileys socket restarts.
+const retryCounterEntries = new Map<string, { value: number; expiresAt: number }>();
+const RETRY_COUNTER_TTL_MS = 60 * 60 * 1000;
+const RETRY_COUNTER_LIMIT = 2000;
+const msgRetryCounterCache = {
+  get<T>(key: string): T | undefined {
+    const entry = retryCounterEntries.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAt <= Date.now()) {
+      retryCounterEntries.delete(key);
+      return undefined;
+    }
+    return entry.value as T;
+  },
+  set<T>(key: string, value: T): boolean {
+    retryCounterEntries.delete(key);
+    retryCounterEntries.set(key, { value: Number(value) || 0, expiresAt: Date.now() + RETRY_COUNTER_TTL_MS });
+    while (retryCounterEntries.size > RETRY_COUNTER_LIMIT) {
+      const oldestKey = retryCounterEntries.keys().next().value;
+      if (!oldestKey) break;
+      retryCounterEntries.delete(oldestKey);
+    }
+    return true;
+  },
+  del(key: string): boolean { return retryCounterEntries.delete(key); },
+  flushAll(): void { retryCounterEntries.clear(); }
+};
+
 const retryMessageCache = new Map<string, any>();
 const RETRY_MESSAGE_CACHE_LIMIT = 500;
 
@@ -301,6 +329,8 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       browser: ['Conversa CRM', 'Chrome', '1.0.0'],
       markOnlineOnConnect: false,
       syncFullHistory: false,
+      msgRetryCounterCache,
+      maxMsgRetryCount: 5,
       getMessage: async (key: any) => getCachedMessageForRetry(key)
     });
 
@@ -589,39 +619,77 @@ app.get('/api/contacts', (_req, res) => {
 });
 
 app.put('/api/contacts/:id', async (req, res) => {
-  const id = decodeURIComponent(req.params.id);
-  const current = contacts.get(id) || [...contacts.values()].find(c => c.jid === id || (c.phone && c.phone === id));
-  if (!current) return res.status(404).json({ error: 'Contato não encontrado.' });
-  const crmName = typeof req.body?.crmName === 'string' ? req.body.crmName.trim().slice(0, 100) : current.crmName;
-  const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone : current.phone;
-  const phone = rawPhone.replace(/\D/g, '');
+  const id = req.params.id;
+  const existing = contacts.get(id) || [...contacts.values()].find(contact =>
+    contact.jid === id || (contact.phone && contact.phone === id)
+  );
+
+  const submittedPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+  const fallbackPhone = existing?.phone || (id.endsWith('@s.whatsapp.net') ? phoneFromJid(id) : '');
+  const phone = (submittedPhone || fallbackPhone).replace(/\D/g, '');
+  const crmName = typeof req.body?.crmName === 'string'
+    ? req.body.crmName.trim().slice(0, 100)
+    : (existing?.crmName || '');
+
   if (phone && (phone.length < 10 || phone.length > 15)) {
     return res.status(400).json({ error: 'Informe o telefone com código do país e DDD. Exemplo: 5511999999999.' });
   }
+
   try {
-    if (phone && (!current.phone || phone !== current.phone)) {
-      if (!sock || !isConnected) return res.status(409).json({ error: 'WhatsApp não está conectado para validar o telefone.' });
+    let resolvedJid = existing?.jid || (id.includes('@') ? id : '');
+    if (phone && phone !== (existing?.phone || '')) {
+      if (!sock || !isConnected) {
+        return res.status(409).json({ error: 'Conecte o WhatsApp para validar um telefone novo.' });
+      }
       const pnJid = phone + '@s.whatsapp.net';
       const matches = await sock.onWhatsApp(pnJid);
-      const exists = Array.isArray(matches) && matches.some((entry: any) => entry?.exists && entry?.jid);
-      if (!exists) return res.status(422).json({ error: 'O WhatsApp não confirmou esse número. Confira o código do país, DDD e número.' });
+      const match = Array.isArray(matches)
+        ? matches.find((entry: any) => entry?.exists && typeof entry?.jid === 'string')
+        : undefined;
+      if (!match?.jid) {
+        return res.status(422).json({ error: 'O WhatsApp não confirmou esse número. Confira o código do país, DDD e número.' });
+      }
+      resolvedJid = match.jid;
     }
-    const updated: StoredContact = { ...current, crmName, phone, updatedAt: new Date().toISOString() };
-    contacts.set(current.id, updated);
+
+    // Chats antigos/LID sem registro interno também podem ser editados.
+    const contactId = existing?.id || contactKey(phone, resolvedJid || id);
+    const updated: StoredContact = {
+      id: contactId,
+      jid: resolvedJid || id,
+      phone: phone || existing?.phone || '',
+      whatsappName: existing?.whatsappName || '',
+      crmName,
+      updatedAt: new Date().toISOString()
+    };
+    contacts.set(updated.id, updated);
     persistContacts();
+
     const displayName = updated.crmName || updated.whatsappName || updated.phone || 'Contato do WhatsApp';
     for (const [conversationId, conversation] of conversations) {
-      if (conversation.phone === current.phone || conversation.id === updated.jid || conversation.id === updated.id) {
-        conversation.name = displayName;
-        conversation.phone = updated.phone;
-        conversations.set(conversationId, conversation);
-        io.emit('whatsapp:contact-updated', { chatId: conversationId, contact: updated, name: displayName, phone: updated.phone });
-      }
+      const matchesContact =
+        conversation.id === id ||
+        conversation.id === updated.jid ||
+        conversation.id === existing?.jid ||
+        Boolean(existing?.phone && conversation.phone === existing.phone) ||
+        Boolean(updated.phone && conversation.phone === updated.phone);
+      if (!matchesContact) continue;
+
+      conversation.name = displayName;
+      conversation.phone = updated.phone;
+      conversations.set(conversationId, conversation);
+      io.emit('whatsapp:contact-updated', {
+        chatId: conversationId,
+        contact: updated,
+        name: displayName,
+        phone: updated.phone
+      });
     }
+
     res.json({ ok: true, contact: updated, name: displayName, phone: updated.phone });
   } catch (error) {
-    console.error('[CRM][contacts] Falha ao validar/salvar contato:', error);
-    res.status(500).json({ error: 'Não foi possível validar ou salvar o cadastro do contato.' });
+    console.error('[CRM][contacts] Falha ao validar/salvar cadastro:', error);
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Não foi possível salvar o contato.' });
   }
 });
 
