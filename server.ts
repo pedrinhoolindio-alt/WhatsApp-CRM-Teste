@@ -547,11 +547,40 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
     currentSocket.ev.on('messages.update', (updates) => {
       for (const item of updates || []) {
         const update = item.update || {};
-        if (typeof update.status === 'number') {
-          console.log('[WhatsApp][message-status]', {
-            id: item.key?.id || null,
+        if (typeof update.status !== 'number') continue;
+
+        const statusNames: Record<number, string> = {
+          0: 'failed',
+          1: 'pending',
+          2: 'sent',
+          3: 'delivered',
+          4: 'read',
+          5: 'played'
+        };
+        const statusName = statusNames[update.status] || 'unknown';
+        const stubCodes = Array.isArray((update as any).messageStubParameters)
+          ? (update as any).messageStubParameters.map((value: unknown) => String(value)).slice(0, 5)
+          : [];
+        const messageId = item.key?.id || null;
+
+        // O retorno de sendMessage() confirma apenas a aceitação inicial.
+        // Este evento posterior informa se o WhatsApp marcou como enviado,
+        // entregue, lido ou se houve falha (ex.: stub 463).
+        console.log('[WhatsApp][message-status]', {
+          id: messageId,
+          status: update.status,
+          statusName,
+          stubCodes,
+          messageStubType: (update as any).messageStubType ?? null,
+          hasReceipt: Array.isArray((update as any).userReceipt) && (update as any).userReceipt.length > 0
+        });
+
+        if (messageId) {
+          io.emit('whatsapp:message-status', {
+            id: messageId,
             status: update.status,
-            hasReceipt: Array.isArray((update as any).userReceipt) && (update as any).userReceipt.length > 0
+            statusName,
+            errorCode: statusName === 'failed' && stubCodes.length ? stubCodes.join(',') : null
           });
         }
       }
