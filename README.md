@@ -1,0 +1,59 @@
+# WhatsApp CRM Teste — MVP 0.1
+
+Protótipo de painel de atendimento WhatsApp com interface web, QR Code, recebimento e envio de mensagens.
+
+## O que existe neste MVP
+
+- Interface de caixa de entrada e conversa.
+- Conexão de um aparelho WhatsApp por QR Code, via Baileys.
+- Recebimento de novas mensagens e atualização da caixa de entrada em tempo real.
+- Envio de mensagens de texto.
+- Sessão local em `.baileys_auth/`.
+- Armazenamento temporário das conversas em memória.
+
+## Requisitos
+
+- Node.js 20 ou superior.
+- npm.
+- Um ambiente de servidor que permita conexões de saída e mantenha arquivos locais.
+
+## Executar localmente
+
+Terminal 1 — interface:
+
+```bash
+npm install
+npm run dev
+```
+
+Terminal 2 — backend:
+
+```bash
+npm run server
+```
+
+Para desenvolvimento, configure o proxy do Vite ou sirva o frontend pelo mesmo servidor. O caminho mais simples para execução integrada é compilar e iniciar o servidor:
+
+```bash
+npm run build
+npm start
+```
+
+Abra `http://localhost:3001`.
+
+## Observações sobre Google AI Studio
+
+O projeto foi estruturado para importação de código, mas a conexão Baileys precisa de um processo Node.js persistente, armazenamento de sessão e conectividade de rede compatível. Um preview de frontend não garante que esse backend fique ativo ou que a sessão sobreviva a reinicializações. Em ambientes com frontend e backend em portas diferentes, configure um proxy/reverse proxy para as rotas `/api` e Socket.IO.
+
+## Limitações conhecidas do MVP
+
+- Apenas uma sessão/aparelho WhatsApp.
+- Sem banco de dados: conversas em memória são perdidas ao reiniciar.
+- Sem upload de mídia, atribuição de atendentes, etiquetas persistentes ou autenticação de usuários.
+- O QR Code e a sessão dependem do tempo de vida do servidor.
+
+## Atenção
+
+Baileys é uma biblioteca não oficial que se conecta ao WhatsApp Web. O uso pode estar sujeito a alterações técnicas e às regras do WhatsApp. Use apenas um número de teste e respeite os termos aplicáveis. Não coloque dados reais de clientes neste protótipo.
+
+Nunca faça commit da pasta `.baileys_auth` nem compartilhe os arquivos de sessão.
