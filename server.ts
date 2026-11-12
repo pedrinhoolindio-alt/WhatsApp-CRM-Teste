@@ -81,7 +81,8 @@ function phoneFromJid(jid: string) {
 }
 
 function validRecipientJid(jid: string) {
-  return /^\\d{5,20}@(s\\.whatsapp\\.net|lid)$/.test(jid);
+  // JIDs podem conter sufixo de dispositivo (ex.: 5511999999999:3@s.whatsapp.net).
+  return /^\d{5,20}(?::\d{1,3})?@(s\.whatsapp\.net|lid)$/.test(jid);
 }
 
 function formatTime(timestamp?: number) {
@@ -340,6 +341,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
     });
 
     currentSocket.ev.on('messages.upsert', ({ messages, type }) => {
+      console.log('[WhatsApp][messages.upsert]', { type, count: messages?.length || 0 });
       if (type !== 'notify') return;
       for (const item of messages) {
         const jid = item.key?.remoteJid;
@@ -348,6 +350,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
         if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast') || jid.endsWith('@g.us')) continue;
         const alternateJid = (item.key as any)?.remoteJidAlt;
         const phone = phoneFromJid(jid) || (typeof alternateJid === 'string' ? phoneFromJid(alternateJid) : '');
+        console.log('[WhatsApp][incoming-chat]', { jidDomain: jid.split('@')[1] || 'unknown', hasPhoneJid: Boolean(phoneFromJid(jid)), hasAlternatePhone: Boolean(phone), hasPushName: Boolean(item.pushName?.trim()), fromMe: Boolean(item.key.fromMe) });
         const id = jid;
         const text = extractText(item);
         const time = formatTime(Number(item.messageTimestamp) * 1000);
@@ -429,7 +432,7 @@ app.post('/api/messages/send', async (req, res) => {
   if (typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'Informe o texto da mensagem.' });
   let recipientJid = typeof requestedJid === 'string' ? requestedJid.trim() : '';
   if (!recipientJid && typeof to === 'string') {
-    const digits = to.replace(/\\D/g, '');
+    const digits = to.replace(/\D/g, '');
     if (digits.length >= 10 && digits.length <= 15) recipientJid = digits + '@s.whatsapp.net';
   }
   if (!validRecipientJid(recipientJid)) return res.status(400).json({ error: 'Identificador do destinatário inválido. Selecione uma conversa real do WhatsApp.' });

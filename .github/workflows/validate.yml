@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [fix/contatos-canais-envio]
+    branches: [fix/contatos-canais-envio, fix/validacao-jid-e-contatos]
 
 jobs:
   build:

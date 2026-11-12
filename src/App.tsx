@@ -55,7 +55,7 @@ export default function App() {
     socket.on('whatsapp:error', (value: string) => { setError(value); setConnecting(false); });
     socket.on('whatsapp:message', (incoming: any) => {
       setConversations(prev => {
-        const idx = prev.findIndex(c => c.id === incoming.chatId || c.phone === incoming.phone);
+        const idx = prev.findIndex(c => c.id === incoming.chatId || (Boolean(incoming.phone) && Boolean(c.phone) && c.phone === incoming.phone));
         const msg: Message = { id: incoming.id, fromMe: incoming.fromMe, text: incoming.text || '[Mensagem não textual]', time: incoming.time };
         if (idx >= 0) {
           const copy = [...prev];
@@ -64,7 +64,7 @@ export default function App() {
           copy[idx] = {
             ...old,
             id: incoming.chatId || old.id,
-            name: incoming.name && old.name === old.phone ? incoming.name : old.name,
+            name: incoming.name && (!old.name || old.name === old.phone || old.name === 'Contato do WhatsApp') ? incoming.name : old.name,
             lastMessage: msg.text,
             time: msg.time,
             unread: incoming.fromMe ? old.unread : old.unread + 1,
