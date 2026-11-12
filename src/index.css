@@ -5,3 +5,27 @@
 .contact-edit-hint{display:block;margin-top:5px;color:#81958d;font-size:9px;line-height:1.4}
 
 .new-contact-modal{text-align:left}.new-contact-modal h2{text-align:left}.new-contact-modal>p{text-align:left;margin-left:0;margin-right:0}.new-contact-label{display:block;margin:13px 0 3px;color:#a8b8b0;font-size:10px;font-weight:600}.new-contact-modal .contact-edit-input{margin-top:4px;font-size:11px}.new-contact-submit{width:100%;margin-top:17px;padding:11px;border:0;border-radius:7px;background:#16a77d;color:white;font-size:11px;font-weight:700}.new-contact-submit:disabled{opacity:.55;cursor:wait}
+
+
+.contacts-page{background:#121c18;border:1px solid #273a31;border-radius:12px;min-height:520px;padding:22px;color:#e8efeb}
+.contacts-page-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px}
+.contacts-page-head h2{font-size:18px;margin:0;color:#edf5f0}
+.contacts-page-head p{font-size:11px;color:#82958c;margin:6px 0 0}
+.contacts-page-head>button,.contact-row>button{border:1px solid #365146;background:#1b2b24;color:#b4c9bf;border-radius:7px;padding:9px 12px;font-size:11px;cursor:pointer}
+.contacts-table{display:flex;flex-direction:column}
+.contact-row{display:flex;align-items:center;gap:12px;padding:13px 4px;border-top:1px solid #26382f}
+.contact-row-avatar{width:36px;height:36px;flex:0 0 36px;display:grid;place-items:center;border-radius:50%;background:#254438;color:#9cddbc;font-size:14px;font-weight:700}
+.contact-row-main{display:flex;flex-direction:column;gap:5px;min-width:0;flex:1}
+.contact-row-main b{font-size:12px;color:#e7efea}
+.contact-row-main small{font-size:10px;color:#81968c;overflow-wrap:anywhere}
+.contact-row>button{font-size:10px;white-space:nowrap}
+.contacts-empty{padding:60px 15px;text-align:center;color:#82958c;font-size:12px}
+.contact-editor-modal{text-align:left}
+.contact-editor-modal h2{text-align:left;margin-top:16px}
+.contact-editor-modal>p{text-align:left;margin:7px 0 18px}
+.contact-editor-modal .contact-edit-input{font-size:12px;padding:11px;margin-top:4px}
+.contact-editor-actions{display:flex;gap:9px;margin-top:20px}
+.contact-editor-actions button{flex:1;border:1px solid #385047;border-radius:7px;padding:11px;background:#1a2923;color:#b7c8c0;font-size:11px;cursor:pointer}
+.contact-editor-actions button:last-child{background:#16a77d;border-color:#16a77d;color:#fff;font-weight:700}
+.contact-editor-actions button:disabled{opacity:.55;cursor:wait}
+@media(max-width:760px){.contacts-page{padding:15px}.contacts-page-head{align-items:flex-start;flex-direction:column}.contact-row{gap:8px}.contact-row>button{padding:8px}.contact-row-main small{font-size:9px}}
