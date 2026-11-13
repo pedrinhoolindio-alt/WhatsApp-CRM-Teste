@@ -1412,6 +1412,7 @@ app.post('/api/messages/send', async (req, res) => {
 
   const requested = typeof requestedJid === 'string' ? requestedJid.trim() : '';
   const digits = typeof to === 'string' ? to.replace(/\D/g, '') : '';
+  const actor = currentUser(req);
   let recipientJid = '';
 
   try {
