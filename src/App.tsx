@@ -101,7 +101,7 @@ export default function App() {
       const raw = JSON.parse(localStorage.getItem(kanbanStorageKey) || '{}');
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
       return Object.fromEntries(Object.entries(raw).filter(([key, value]) =>
-        /^\\d{10,15}$/.test(key) && kanbanStages.some(stage => stage.id === value)
+        /^\d{10,15}$/.test(key) && kanbanStages.some(stage => stage.id === value)
       )) as Record<string, KanbanStage>;
     } catch { return {}; }
   });
@@ -121,7 +121,7 @@ export default function App() {
     try { localStorage.setItem(kanbanStorageKey, JSON.stringify(kanbanByPhone)); } catch { /* Browser storage may be unavailable */ }
   }, [kanbanByPhone]);
 
-  const kanbanPhone = (phone: string) => phone.replace(/\\D/g, '');
+  const kanbanPhone = (phone: string) => phone.replace(/\D/g, '');
   function moveKanbanCard(phone: string, stage: KanbanStage) {
     const key = kanbanPhone(phone);
     if (key) setKanbanByPhone(prev => ({ ...prev, [key]: stage }));
