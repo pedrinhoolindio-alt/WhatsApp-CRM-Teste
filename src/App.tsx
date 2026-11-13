@@ -3,10 +3,20 @@ import { io, Socket } from 'socket.io-client';
 import {
   MessageCircle, Search, Send, Paperclip, MoreVertical, Phone, Video,
   Check, CheckCheck, Wifi, WifiOff, Smartphone, RefreshCw, LogOut, Plus,
-  PanelLeftClose, UserRound, QrCode, AlertCircle
+  PanelLeftClose, UserRound, QrCode, AlertCircle, FileText, Download
 } from 'lucide-react';
 
 type MessageDeliveryStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'played' | 'failed' | 'unknown';
+type MediaKind = 'image' | 'video' | 'audio' | 'document' | 'sticker';
+type MessageAttachment = {
+  id: string;
+  kind: MediaKind;
+  originalName: string;
+  mimetype: string;
+  size: number;
+  url: string;
+  createdAt: string;
+};
 type Message = {
   id: string;
   fromMe: boolean;
@@ -14,7 +24,28 @@ type Message = {
   time: string;
   deliveryStatus?: MessageDeliveryStatus;
   deliveryErrorCode?: string;
+  attachment?: MessageAttachment;
+  attachmentError?: string;
 };
+
+function formatAttachmentSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return 'Tamanho desconhecido';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function canPreviewAttachment(attachment: MessageAttachment): boolean {
+  const previewableMimeTypes: Record<MediaKind, string[]> = {
+    image: ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'],
+    video: ['video/mp4', 'video/3gpp', 'video/webm'],
+    audio: ['audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/wav', 'audio/webm'],
+    document: [],
+    sticker: ['image/webp']
+  };
+
+  return previewableMimeTypes[attachment.kind].includes(attachment.mimetype);
+}
 type Contact = {
   id: string;
   jid: string;
@@ -90,25 +121,64 @@ export default function App() {
     socket.on('whatsapp:message', (incoming: any) => {
       setConversations(prev => {
         const idx = prev.findIndex(c => c.id === incoming.chatId || (Boolean(incoming.phone) && Boolean(c.phone) && c.phone === incoming.phone));
-        const msg: Message = { id: incoming.id, fromMe: incoming.fromMe, text: incoming.text || '[Mensagem não textual]', time: incoming.time };
+        const msg: Message = {
+          id: incoming.id,
+          fromMe: incoming.fromMe,
+          text: incoming.text || '[Mensagem não textual]',
+          time: incoming.time,
+          attachment: incoming.attachment,
+          attachmentError: incoming.attachmentError
+        };
         if (idx >= 0) {
           const copy = [...prev];
           const old = copy[idx];
-          if (old.messages.some(m => m.id === msg.id)) return prev;
+          const existingMessage = old.messages.find(m => m.id === msg.id);
+          if (existingMessage) {
+            if (!msg.attachment && !msg.attachmentError) return prev;
+            copy[idx] = {
+              ...old,
+              messages: old.messages.map(m => m.id === msg.id
+                ? { ...m, attachment: msg.attachment || m.attachment, attachmentError: msg.attachmentError || m.attachmentError }
+                : m)
+            };
+            return copy;
+          }
           copy[idx] = {
             ...old,
             id: incoming.chatId || old.id,
             name: incoming.name && (!old.name || old.name === old.phone || old.name === 'Contato do WhatsApp') ? incoming.name : old.name,
             whatsappName: incoming.contact?.whatsappName || old.whatsappName || '',
-            lastMessage: msg.text,
+            lastMessage: incoming.attachment
+              ? `[${incoming.attachment.kind === 'image' ? 'Imagem' : incoming.attachment.kind === 'video' ? 'Vídeo' : incoming.attachment.kind === 'audio' ? 'Áudio' : incoming.attachment.kind === 'sticker' ? 'Figurinha' : 'Documento'}]`
+              : msg.text,
             time: msg.time,
             unread: incoming.fromMe ? old.unread : old.unread + 1,
             messages: [...old.messages, msg]
           };
           return copy;
         }
-        return [{ id: incoming.chatId, name: incoming.name || incoming.phone, phone: incoming.phone, whatsappName: incoming.contact?.whatsappName || '', lastMessage: msg.text, time: msg.time, unread: incoming.fromMe ? 0 : 1, messages: [msg] }, ...prev];
+        return [{
+          id: incoming.chatId,
+          name: incoming.name || incoming.phone,
+          phone: incoming.phone,
+          whatsappName: incoming.contact?.whatsappName || '',
+          lastMessage: incoming.attachment ? `[${incoming.attachment.kind}]` : msg.text,
+          time: msg.time,
+          unread: incoming.fromMe ? 0 : 1,
+          messages: [msg]
+        }, ...prev];
       });
+    });
+    socket.on('whatsapp:message-updated', (update: any) => {
+      if (!update?.id || !update?.chatId) return;
+      setConversations(prev => prev.map(conversation => conversation.id !== update.chatId
+        ? conversation
+        : {
+            ...conversation,
+            messages: conversation.messages.map(msg => msg.id === update.id
+              ? { ...msg, attachment: update.attachment || msg.attachment, attachmentError: update.attachmentError || msg.attachmentError }
+              : msg)
+          }));
     });
     socket.on('whatsapp:contact-updated', (update: any) => {
       setConversations(prev => prev.map(c => c.id === update.chatId ? { ...c, name: update.name, phone: update.phone ?? c.phone } : c));
@@ -135,7 +205,7 @@ export default function App() {
     return () => {
       socket.off('whatsapp:status');
       socket.off('whatsapp:qr'); socket.off('whatsapp:connected'); socket.off('whatsapp:disconnected');
-      socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:contact-updated'); socket.off('whatsapp:message-status'); socket.off('whatsapp:history');
+      socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:message-updated'); socket.off('whatsapp:contact-updated'); socket.off('whatsapp:message-status'); socket.off('whatsapp:history');
     };
   }, []);
 
@@ -378,13 +448,40 @@ export default function App() {
               <div className="chat-header"><div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div><div className="chat-person"><b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions"><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
               <div className="messages-area">
                 <div className="date-chip">HOJE</div>
-                {active.messages.map(m => <div key={m.id} className={'message-row ' + (m.fromMe ? 'mine' : 'theirs')}><div className="message-bubble"><p>{m.text}</p><span>{m.time} {m.fromMe && (() => {
-                  const deliveryStatus = messageStatusById[m.id]?.status || m.deliveryStatus || 'sent';
-                  const errorCode = messageStatusById[m.id]?.errorCode || m.deliveryErrorCode;
-                  if (deliveryStatus === 'failed') return <span title={errorCode ? 'Falha no WhatsApp (código ' + errorCode + ')' : 'O WhatsApp informou falha no envio'}><AlertCircle size={14} /></span>;
-                  if (deliveryStatus === 'delivered' || deliveryStatus === 'read' || deliveryStatus === 'played') return <span title={deliveryStatus === 'read' || deliveryStatus === 'played' ? 'Lida' : 'Entregue'}><CheckCheck size={14} /></span>;
-                  return <span title={deliveryStatus === 'pending' ? 'Aguardando confirmação do WhatsApp' : 'Enviada ao WhatsApp'}><Check size={14} /></span>;
-                })()}</span></div></div>)}
+                {active.messages.map(m => <div key={m.id} className={'message-row ' + (m.fromMe ? 'mine' : 'theirs')}>
+                  <div className="message-bubble">
+                    {m.attachment && <div className={`message-attachment ${m.attachment.kind}`}>
+                      {(m.attachment.kind === 'image' || m.attachment.kind === 'sticker') && canPreviewAttachment(m.attachment) && <a href={m.attachment.url} target="_blank" rel="noreferrer">
+                        <img className={m.attachment.kind === 'sticker' ? 'message-sticker' : 'message-image'} src={m.attachment.url} alt={m.attachment.originalName} loading="lazy" />
+                      </a>}
+                      {m.attachment.kind === 'video' && canPreviewAttachment(m.attachment) && <video className="message-video" controls preload="metadata">
+                        <source src={m.attachment.url} type={m.attachment.mimetype} />
+                        Seu navegador não consegue reproduzir este vídeo.
+                      </video>}
+                      {m.attachment.kind === 'audio' && canPreviewAttachment(m.attachment) && <div className="message-audio">
+                        <audio controls preload="metadata">
+                          <source src={m.attachment.url} type={m.attachment.mimetype} />
+                          Seu navegador não consegue reproduzir este áudio.
+                        </audio>
+                        <small>{m.attachment.originalName}</small>
+                      </div>}
+                      {(m.attachment.kind === 'document' || !canPreviewAttachment(m.attachment)) && <a className="message-document" href={m.attachment.url} target="_blank" rel="noreferrer" download={m.attachment.originalName}>
+                        <span className="document-icon"><FileText size={21}/></span>
+                        <span className="document-copy"><b>{m.attachment.originalName}</b><small>{formatAttachmentSize(m.attachment.size)}</small></span>
+                        <Download size={17}/>
+                      </a>}
+                    </div>}
+                    {m.attachmentError && <div className="message-attachment-error"><AlertCircle size={14}/>{m.attachmentError}</div>}
+                    {m.text && !(m.attachment && /^\[(Imagem|Vídeo|Áudio|Figurinha|Documento) recebida\]$/.test(m.text)) && <p>{m.text}</p>}
+                    <span>{m.time} {m.fromMe && (() => {
+                      const deliveryStatus = messageStatusById[m.id]?.status || m.deliveryStatus || 'sent';
+                      const errorCode = messageStatusById[m.id]?.errorCode || m.deliveryErrorCode;
+                      if (deliveryStatus === 'failed') return <span title={errorCode ? 'Falha no WhatsApp (código ' + errorCode + ')' : 'O WhatsApp informou falha no envio'}><AlertCircle size={14} /></span>;
+                      if (deliveryStatus === 'delivered' || deliveryStatus === 'read' || deliveryStatus === 'played') return <span title={deliveryStatus === 'read' || deliveryStatus === 'played' ? 'Lida' : 'Entregue'}><CheckCheck size={14} /></span>;
+                      return <span title={deliveryStatus === 'pending' ? 'Aguardando confirmação do WhatsApp' : 'Enviada ao WhatsApp'}><Check size={14} /></span>;
+                    })()}</span>
+                  </div>
+                </div>)}
               </div>
               <div className="composer"><button className="attach" title="Anexar arquivo"><Paperclip size={20}/></button><input value={message} onChange={e => setMessage(e.target.value)} onKeyDown={e => e.key === 'Enter' && sendMessage()} placeholder={connected ? 'Digite sua mensagem...' : 'Conecte o WhatsApp para enviar mensagens'} disabled={!connected}/><button className="send-button" onClick={sendMessage} disabled={!connected || !message.trim()} title="Enviar mensagem"><Send size={18}/></button></div>
               {!connected && <div className="connect-hint"><WifiOff size={13}/> Conecte o WhatsApp para enviar e receber mensagens reais.</div>}

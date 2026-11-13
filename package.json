@@ -7,7 +7,8 @@
     "dev": "tsx server.ts",
     "start": "tsx server.ts",
     "build": "tsc -b && vite build",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "postinstall": "node scripts/patch-baileys-media-stream.mjs"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.3.4",

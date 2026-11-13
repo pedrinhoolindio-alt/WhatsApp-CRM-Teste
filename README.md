@@ -7,6 +7,8 @@ Protótipo de painel de atendimento WhatsApp com interface web, QR Code, recebim
 - Interface de caixa de entrada e conversa.
 - Conexão de um aparelho WhatsApp por QR Code, via Baileys.
 - Recebimento de novas mensagens e atualização da caixa de entrada em tempo real.
+- Recebimento e exibição de imagens, vídeos, áudios, documentos e figurinhas.
+- Armazenamento local dos anexos recebidos, separado da sessão do WhatsApp.
 - Envio de mensagens de texto.
 - Sessão local em `.baileys_auth/`.
 - Armazenamento temporário das conversas em memória.
@@ -49,11 +51,18 @@ O projeto foi estruturado para importação de código, mas a conexão Baileys p
 
 - Apenas uma sessão/aparelho WhatsApp.
 - Sem banco de dados: conversas em memória são perdidas ao reiniciar.
-- Sem upload de mídia, atribuição de atendentes, etiquetas persistentes ou autenticação de usuários.
+- A etapa atual recebe anexos, mas ainda não envia arquivos pelo CRM.
+- Limite padrão de recebimento: 50 MB por anexo (configurável por WHATSAPP_MAX_INCOMING_MEDIA_MB).
+- O MVP recebe anexos em conversas individuais; mensagens de grupos não são processadas.
+- Conteúdos enviados como visualização única ou como mídia temporária/desaparecida não são baixados nem armazenados pelo CRM.
+- Formatos de mídia reconhecidos são pré-visualizados; formatos desconhecidos ou não suportados aparecem como arquivo para download.
+- A rota de anexos e as demais APIs ainda não possuem autenticação/autorização. O servidor escuta em todas as interfaces de rede; mantenha-o em ambiente local/rede confiável e não exponha o endereço/porta à internet ou a redes não confiáveis.
+- O `postinstall` aplica uma correção local de propagação de erros no stream de download do Baileys `7.0.0-rc14`; ao atualizar o Baileys, revise esse patch e a execução do script.
+- Sem atribuição de atendentes, etiquetas persistentes ou autenticação de usuários.
 - O QR Code e a sessão dependem do tempo de vida do servidor.
 
 ## Atenção
 
 Baileys é uma biblioteca não oficial que se conecta ao WhatsApp Web. O uso pode estar sujeito a alterações técnicas e às regras do WhatsApp. Use apenas um número de teste e respeite os termos aplicáveis. Não coloque dados reais de clientes neste protótipo.
 
-Nunca faça commit da pasta `.baileys_auth` nem compartilhe os arquivos de sessão.
+Nunca faça commit da pasta `.baileys_auth`, do diretório `data/` nem compartilhe os arquivos de sessão ou anexos recebidos.
