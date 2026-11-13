@@ -332,11 +332,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
       })));
     });
     socket.on('whatsapp:history', (items: any[]) => {
-      if (Array.isArray(items) && items.length > 0) setConversations(prev => {
-        const map = new Map(prev.map(c => [c.id, c]));
-        items.forEach(item => map.set(item.id, { ...map.get(item.id), ...item }));
-        return [...map.values()];
-      });
+      if (Array.isArray(items)) setConversations(items);
     });
     socket.connect();
     return () => {
