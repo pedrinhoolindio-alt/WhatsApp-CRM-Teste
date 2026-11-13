@@ -313,7 +313,7 @@ export default function App() {
   }
 
   async function startConversationWithContact(contact: Contact) {
-    const phone = (contact.phone || '').replace(/\\D/g, '');
+    const phone = (contact.phone || '').replace(/\D/g, '');
     const contactNameToUse = contact.crmName || contact.name || contact.whatsappName || phone;
 
     if (phone.length < 10 || phone.length > 15) {
@@ -325,7 +325,7 @@ export default function App() {
       return;
     }
 
-    const existing = conversations.find(item => item.phone.replace(/\\D/g, '') === phone);
+    const existing = conversations.find(item => item.phone.replace(/\D/g, '') === phone);
     if (existing) {
       setActiveId(existing.id);
       setConversations(prev => prev.map(item => item.id === existing.id ? { ...item, unread: 0 } : item));
@@ -354,7 +354,7 @@ export default function App() {
         unread: 0,
         messages: []
       };
-      setConversations(prev => [conversation, ...prev.filter(item => item.id !== conversation.id && item.phone.replace(/\\D/g, '') !== phone)]);
+      setConversations(prev => [conversation, ...prev.filter(item => item.id !== conversation.id && item.phone.replace(/\D/g, '') !== phone)]);
       setActiveId(conversation.id);
       setShowContacts(false);
       setMessage('');
