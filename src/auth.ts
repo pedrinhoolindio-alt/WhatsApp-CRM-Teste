@@ -120,3 +120,8 @@ export function createUser(req: Request, res: Response) {
   store.users.push(user); saveStore();
   return res.status(201).json({ user: publicUser(user) });
 }
+
+export function activeUserById(id: string): CrmUser | null {
+  const user = store.users.find(item => item.id === id && item.active);
+  return user ? publicUser(user) : null;
+}
