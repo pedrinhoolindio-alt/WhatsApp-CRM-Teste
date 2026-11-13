@@ -1107,7 +1107,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
 
 function requireCampaignApiToken(req: express.Request, res: express.Response, next: express.NextFunction) {
   const expected = process.env.CRM_CAMPAIGNS_API_TOKEN || '';
-  const supplied = String(req.headers.authorization || '').replace(/^Bearer\\s+/i, '') || String(req.headers['x-crm-campaign-token'] || '');
+  const supplied = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '') || String(req.headers['x-crm-campaign-token'] || '');
   const expectedBuffer = Buffer.from(expected);
   const suppliedBuffer = Buffer.from(supplied);
   if (!expected) return res.status(503).json({ error: 'Configure CRM_CAMPAIGNS_API_TOKEN antes de habilitar as rotas de campanha.' });
