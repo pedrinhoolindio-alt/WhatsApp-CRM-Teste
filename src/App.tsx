@@ -458,7 +458,7 @@ export default function App() {
                       </a>}
                     </div>}
                     {m.attachmentError && <div className="message-attachment-error"><AlertCircle size={14}/>{m.attachmentError}</div>}
-                    {m.text && !(m.attachment && /^\\[(Imagem|Vídeo|Áudio|Figurinha|Documento) recebida\\]$/.test(m.text)) && <p>{m.text}</p>}
+                    {m.text && !(m.attachment && /^\[(Imagem|Vídeo|Áudio|Figurinha|Documento) recebida\]$/.test(m.text)) && <p>{m.text}</p>}
                     <span>{m.time} {m.fromMe && (() => {
                       const deliveryStatus = messageStatusById[m.id]?.status || m.deliveryStatus || 'sent';
                       const errorCode = messageStatusById[m.id]?.errorCode || m.deliveryErrorCode;
