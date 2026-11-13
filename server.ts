@@ -590,7 +590,7 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
       fromMe: Boolean(item.key.fromMe)
     });
 
-    const contact = upsertContact({ jid, phone, whatsappName: item.pushName || '' });
+    const contact = upsertContact({ jid, phone, whatsappName: '' });
     const displayName = contact.crmName || contact.whatsappName || phone || 'Contato do WhatsApp';
     const text = viewOnce
       ? '[Mídia de visualização única — não armazenada]'
@@ -785,13 +785,10 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       let changed = false;
       for (const item of items) {
         const jid = typeof item?.id === 'string' ? item.id : typeof item?.jid === 'string' ? item.jid : '';
-        const whatsappName = typeof item?.name === 'string' && item.name.trim()
-          ? item.name.trim()
-          : typeof item?.notify === 'string' && item.notify.trim()
-            ? item.notify.trim()
-            : typeof item?.verifiedName === 'string' && item.verifiedName.trim()
-              ? item.verifiedName.trim()
-              : '';
+        // "name" é o nome salvo na agenda sincronizada. "notify" é o pushName
+        // do perfil e pode ser o nome da própria conta conectada; não usar como agenda.
+        const whatsappName = typeof item?.name === 'string' ? item.name.trim() : '';
+        if (!whatsappName) continue;
         if (!jid || !whatsappName) continue;
 
         const phone = phoneFromJid(jid) || (typeof item?.phoneNumber === 'string' ? item.phoneNumber.replace(/\D/g, '') : '');
