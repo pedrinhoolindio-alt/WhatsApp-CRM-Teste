@@ -105,3 +105,9 @@
     flex-shrink: 0;
   }
 }
+
+.contact-row-actions{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+.contact-row-actions button{display:flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap}
+.contact-row-actions .contact-chat-button{border:1px solid #286b50;background:#174333;color:#a9e8c9;border-radius:7px;padding:9px 12px;font-size:10px;cursor:pointer}
+.contact-row-actions .contact-chat-button:disabled{opacity:.4;cursor:not-allowed}
+@media(max-width:760px){.contact-row-actions{flex-direction:column;align-items:stretch;gap:5px}.contact-row-actions button{padding:7px 8px}}
