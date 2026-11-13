@@ -58,7 +58,7 @@ Antes do primeiro início do servidor, configure as variáveis de ambiente:
 
 Na primeira inicialização sem usuários cadastrados, o servidor cria o administrador e grava usuários/sessões em `data/crm-auth.json`. Preserve esse arquivo em armazenamento persistente e inclua-o nos backups. Não o versione nem o compartilhe. Senhas são armazenadas com hash scrypt e salt individual; o cookie de sessão é HttpOnly.
 
-O administrador autenticado pode consultar e cadastrar usuários pelas rotas `GET /api/users` e `POST /api/users`. O cadastro exige `name`, `email`, `password` (mínimo 12 caracteres) e `role` (`admin`, `supervisor` ou `agent`). A interface de gestão de equipe e as regras de atribuição de conversas serão entregues na próxima etapa.
+O administrador autenticado pode consultar e cadastrar usuários pelas rotas `GET /api/users` e `POST /api/users`. O cadastro exige `name`, `email`, `password` (mínimo 12 caracteres) e `role` (`admin`, `supervisor` ou `agent`). A tela Configurações permite ao administrador cadastrar usuários. Supervisores e administradores consultam a lista de atendentes ativos.
 
 ## Limitações conhecidas do MVP
 
@@ -71,7 +71,8 @@ O administrador autenticado pode consultar e cadastrar usuários pelas rotas `GE
 - Formatos de mídia reconhecidos são pré-visualizados; formatos desconhecidos ou não suportados aparecem como arquivo para download.
 - As rotas `/api` e o Socket.IO exigem sessão autenticada. O endpoint `/api/health` permanece público. O servidor ainda precisa ser publicado somente atrás de HTTPS e controles de rede adequados.
 - O `postinstall` aplica uma correção local de propagação de erros no stream de download do Baileys `7.0.0-rc14`; ao atualizar o Baileys, revise esse patch e a execução do script.
-- A autenticação individual e os perfis iniciais (administrador, supervisor e atendente) foram adicionados. A atribuição de conversas e a filtragem de acesso por responsável ainda estão em desenvolvimento.
+- Atribuição de conversas, ação de assumir atendimento, transferência por supervisores/administradores, status do atendimento e filtragem da caixa de entrada por responsável estão disponíveis nesta etapa. As atribuições são salvas em `data/conversation-assignments.json`.
+- O histórico completo de conversas e mensagens ainda permanece em memória e se perde ao reiniciar o servidor. Portanto, este incremento não deve ser considerado pronto para operação produtiva até a migração para banco de dados persistente e a validação de concorrência/segurança.
 - O QR Code e a sessão dependem do tempo de vida do servidor.
 
 ## Atenção
