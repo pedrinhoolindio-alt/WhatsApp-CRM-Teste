@@ -321,7 +321,7 @@ function formatTime(timestamp?: number) {
 function unwrapMessage(message: any): any {
   let content = message?.message;
   for (let i = 0; i < 5 && content; i++) {
-    const wrapped = content.ephemeralMessage?.message || content.viewOnceMessage?.message || content.viewOnceMessageV2?.message || content.documentWithCaptionMessage?.message;
+    const wrapped = content.ephemeralMessage?.message || content.viewOnceMessage?.message || content.viewOnceMessageV2?.message || content.viewOnceMessageV2Extension?.message || content.documentWithCaptionMessage?.message;
     if (!wrapped) break;
     content = wrapped;
   }
@@ -330,10 +330,10 @@ function unwrapMessage(message: any): any {
 
 function extractText(message: any): string {
   const content = unwrapMessage(message);
-  const text = content.conversation || content.extendedTextMessage?.text || content.imageMessage?.caption || content.videoMessage?.caption || content.documentMessage?.caption || content.documentMessage?.fileName || content.buttonsResponseMessage?.selectedDisplayText || content.listResponseMessage?.title || content.listResponseMessage?.singleSelectReply?.selectedRowId || content.templateButtonReplyMessage?.selectedDisplayText || content.interactiveResponseMessage?.body?.text;
+  const text = content.conversation || content.extendedTextMessage?.text || content.imageMessage?.caption || content.videoMessage?.caption || content.documentMessage?.caption || content.buttonsResponseMessage?.selectedDisplayText || content.listResponseMessage?.title || content.listResponseMessage?.singleSelectReply?.selectedRowId || content.templateButtonReplyMessage?.selectedDisplayText || content.interactiveResponseMessage?.body?.text;
   if (typeof text === 'string' && text.trim()) return text.trim();
   if (content.imageMessage) return '[Imagem recebida]';
-  if (content.videoMessage) return '[Vídeo recebido]';
+  if (content.videoMessage || content.ptvMessage) return '[Vídeo recebido]';
   if (content.audioMessage) return '[Áudio recebido]';
   if (content.stickerMessage) return '[Figurinha recebida]';
   if (content.documentMessage) return '[Documento recebido]';
@@ -962,7 +962,7 @@ app.get('/api/media/:id', (req, res) => {
     return res.status(400).json({ error: 'Caminho de anexo inválido.' });
   }
 
-  if (!fs.existsSync(filePath)) {
+  if (!fs.existsSync(filePath) || !fs.lstatSync(filePath).isFile()) {
     return res.status(404).json({ error: 'Arquivo do anexo não está disponível no armazenamento.' });
   }
 
