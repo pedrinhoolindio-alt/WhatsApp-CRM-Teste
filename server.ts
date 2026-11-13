@@ -99,6 +99,44 @@ type StoredConversation = {
 };
 
 const conversations = new Map<string, StoredConversation>();
+const CONVERSATIONS_FILE = path.join(process.env.CRM_DATA_DIR || path.join(__dirname, 'data'), 'conversations.json');
+
+function loadConversations() {
+  try {
+    fs.mkdirSync(path.dirname(CONVERSATIONS_FILE), { recursive: true });
+    if (!fs.existsSync(CONVERSATIONS_FILE)) return;
+    const rows = JSON.parse(fs.readFileSync(CONVERSATIONS_FILE, 'utf8'));
+    if (!Array.isArray(rows)) throw new Error('Formato inválido no arquivo de conversas.');
+    for (const row of rows) {
+      if (!row || typeof row.id !== 'string' || !row.id || !Array.isArray(row.messages)) continue;
+      const messages = row.messages.filter((message: any) =>
+        message && typeof message.id === 'string' && typeof message.text === 'string'
+      );
+      conversations.set(row.id, {
+        id: row.id,
+        name: typeof row.name === 'string' ? row.name : 'Contato do WhatsApp',
+        phone: typeof row.phone === 'string' ? row.phone : '',
+        lastMessage: typeof row.lastMessage === 'string' ? row.lastMessage : '',
+        time: typeof row.time === 'string' ? row.time : '',
+        unread: Number.isFinite(Number(row.unread)) ? Math.max(0, Number(row.unread)) : 0,
+        messages
+      });
+    }
+    console.log(`[CRM][history] ${conversations.size} conversas restauradas do armazenamento local.`);
+  } catch (error) {
+    console.error('[CRM][history] Falha ao carregar histórico persistido; arquivo preservado:', error);
+  }
+}
+
+function persistConversations() {
+  fs.mkdirSync(path.dirname(CONVERSATIONS_FILE), { recursive: true });
+  const tempFile = CONVERSATIONS_FILE + '.tmp';
+  fs.writeFileSync(tempFile, JSON.stringify([...conversations.values()], null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tempFile, CONVERSATIONS_FILE);
+}
+
+loadConversations();
+
 const ASSIGNMENTS_FILE = path.join(process.env.CRM_DATA_DIR || path.join(__dirname, 'data'), 'conversation-assignments.json');
 type AssignmentRecord = { assignedTo: string | null; assignedName: string | null; assignedAt: string | null; status: 'queue' | 'in_progress' | 'waiting' | 'closed' };
 const assignments = new Map<string, AssignmentRecord>();
@@ -693,6 +731,7 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
       if (!message.fromMe) conversation.unread += 1;
       conversation.messages.push(message);
       conversations.set(jid, conversation);
+      persistConversations();
 
       // Registra a mensagem imediatamente para preservar a ordem da conversa,
       // mesmo quando o download do anexo demorar.
@@ -719,6 +758,7 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
 
       savedMessage.attachment = attachment;
       delete savedMessage.attachmentError;
+      persistConversations();
 
       emitConversationEvent('whatsapp:message-updated', {
         chatId: jid,
@@ -733,6 +773,7 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
       if (!savedMessage) return;
 
       savedMessage.attachmentError = 'Não foi possível baixar este anexo. Peça ao contato para reenviar.';
+      persistConversations();
       emitConversationEvent('whatsapp:message-updated', {
         chatId: jid,
         id: messageId,
@@ -1260,6 +1301,7 @@ app.post('/api/contacts/start', async (req, res) => {
       existing.name = displayName;
       conversations.set(jid, existing);
     }
+    persistConversations();
     emitConversationHistory();
     res.json({ ok: true, jid, phone, name: displayName, whatsappName: saved.whatsappName });
   } catch (error) {
@@ -1338,6 +1380,7 @@ app.put('/api/contacts/:id', async (req, res) => {
       conversation.name = displayName;
       conversation.phone = updated.phone;
       conversations.set(conversationId, conversation);
+      persistConversations();
       emitConversationEvent('whatsapp:contact-updated', {
         chatId: conversationId,
         contact: updated,
