@@ -52,6 +52,7 @@ Se o token não estiver configurado, as rotas retornam HTTP 503.
 {
   "name": "Cursos de novembro",
   "message": "Olá {{nome}}, temos novidades sobre nossos cursos.",
+  "cost": 1200,
   "recipients": [
     {
       "phone": "85999990000",
@@ -78,7 +79,7 @@ Retorna:
 - taxa de entrega, leitura e resposta;
 - contatos que responderam e texto da primeira resposta associada;
 - descadastramentos;
-- conversões, receita e ticket médio;
+- conversões, receita, ticket médio, custo por conversão e ROI quando o custo for informado;
 - status individual de cada destinatário.
 
 Entrega e leitura só são contabilizadas quando o Baileys fornecer os respectivos eventos. Ausência de confirmação não é tratada como leitura ou entrega.
