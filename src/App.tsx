@@ -395,12 +395,12 @@ export default function App() {
           if (saved) {
             merged.set(saved.jid || saved.id, {
               ...saved, phone: saved.phone || chat.phone,
-              name: saved.whatsappName || saved.crmName || chat.name
+              name: saved.whatsappName || chat.phone || saved.phone || 'Contato sem nome'
             });
           } else if (key) {
             merged.set(key, {
               id: key, jid: key, phone: chat.phone || '',
-              name: chat.name || chat.phone, whatsappName: chat.whatsappName || ''
+              name: chat.phone || 'Contato sem nome', whatsappName: ''
             });
           }
         });
@@ -506,9 +506,9 @@ export default function App() {
             contactsList.length === 0 ? <div className="contacts-empty">Nenhum contato encontrado. As conversas recebidas aparecerão nesta lista.</div> :
             <div className="contacts-table">
               {contactsList.map(contact => <div className="contact-row" key={contact.jid || contact.id}>
-                <div className="contact-row-avatar">{(contact.whatsappName || contact.crmName || contact.name || contact.phone || '?').slice(0,1).toUpperCase()}</div>
+                <div className="contact-row-avatar">{(contact.whatsappName || contact.phone || '?').slice(0,1).toUpperCase()}</div>
                 <div className="contact-row-main">
-                  <b>{contact.whatsappName || contact.crmName || contact.name || 'Contato sem nome'}</b>
+                  <b>{contact.whatsappName || contact.phone || 'Contato sem nome'}</b>
                   <small>{contact.phone || 'Telefone não identificado'}{contact.whatsappName ? ' · WhatsApp: ' + contact.whatsappName : ''}</small>
                 </div>
                 <div className="contact-row-actions">
