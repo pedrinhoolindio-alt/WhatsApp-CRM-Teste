@@ -727,7 +727,7 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
       if (!savedMessage) return;
 
       savedMessage.attachmentError = 'Não foi possível baixar este anexo. Peça ao contato para reenviar.';
-      io.emit('whatsapp:message-updated', {
+      emitConversationEvent('whatsapp:message-updated', {
         chatId: jid,
         id: messageId,
         attachmentError: savedMessage.attachmentError
@@ -865,12 +865,12 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
           const matches = conversation.id === jid || (phone && conversation.phone.replace(/\D/g, '') === phone);
           if (matches) {
             conversation.name = whatsappName;
-            io.emit('whatsapp:contact-updated', {
+            emitConversationEvent('whatsapp:contact-updated', {
               chatId: conversation.id,
               name: whatsappName,
               whatsappName,
               phone: updated.phone
-            });
+            }, conversation.id);
           }
         }
       }
@@ -888,13 +888,13 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
           for (const conversation of conversations.values()) {
             if (conversation.phone && contact.phone && conversation.phone.replace(/\\D/g, '') === contact.phone.replace(/\\D/g, '')) {
               conversation.name = contact.crmName || contact.phone;
-              io.emit('whatsapp:contact-updated', {
+              emitConversationEvent('whatsapp:contact-updated', {
                 chatId: conversation.id,
                 name: conversation.name,
                 whatsappName: '',
                 clearWhatsappName: true,
                 phone: contact.phone
-              });
+              }, conversation.id);
             }
           }
         }
@@ -1076,12 +1076,13 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
         });
 
         if (messageId) {
-          io.emit('whatsapp:message-status', {
+          const owningConversation = [...conversations.values()].find(conversation => conversation.messages.some(message => message.id === messageId));
+          if (owningConversation) emitConversationEvent('whatsapp:message-status', {
             id: messageId,
             status: update.status,
             statusName,
             errorCode: statusName === 'failed' && stubCodes.length ? stubCodes.join(',') : null
-          });
+          }, owningConversation.id);
         }
       }
     });
@@ -1315,12 +1316,12 @@ app.put('/api/contacts/:id', async (req, res) => {
       conversation.name = displayName;
       conversation.phone = updated.phone;
       conversations.set(conversationId, conversation);
-      io.emit('whatsapp:contact-updated', {
+      emitConversationEvent('whatsapp:contact-updated', {
         chatId: conversationId,
         contact: updated,
         name: displayName,
         phone: updated.phone
-      });
+      }, conversationId);
     }
 
     res.json({ ok: true, contact: updated, name: displayName, phone: updated.phone });
