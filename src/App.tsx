@@ -97,6 +97,8 @@ export default function App() {
   const [showContacts, setShowContacts] = useState(false);
   const [showKanban, setShowKanban] = useState(false);
   const [activeModule, setActiveModule] = useState<'conversations' | 'contacts' | 'kanban' | 'dashboard' | 'tasks' | 'reports' | 'businesses' | 'settings'>('conversations');
+  const [draggedKanbanPhone, setDraggedKanbanPhone] = useState('');
+  const [kanbanDropTarget, setKanbanDropTarget] = useState<KanbanStage | null>(null);
   const [kanbanByPhone, setKanbanByPhone] = useState<Record<string, KanbanStage>>(() => {
     try {
       const raw = JSON.parse(localStorage.getItem(kanbanStorageKey) || '{}');
@@ -126,6 +128,11 @@ export default function App() {
   function moveKanbanCard(phone: string, stage: KanbanStage) {
     const key = kanbanPhone(phone);
     if (key) setKanbanByPhone(prev => ({ ...prev, [key]: stage }));
+  }
+  function handleKanbanDrop(stage: KanbanStage) {
+    if (draggedKanbanPhone) moveKanbanCard(draggedKanbanPhone, stage);
+    setDraggedKanbanPhone('');
+    setKanbanDropTarget(null);
   }
   function navigateModule(module: typeof activeModule) {
     setActiveModule(module);
@@ -566,14 +573,14 @@ export default function App() {
           </div></div>
           <div className="module-section"><div><h3>Atendimentos recentes</h3><p>Clique em um contato para abrir diretamente a conversa.</p></div><div className="module-recent">{conversations.filter(c => c.id !== 'demo-1').slice(0,6).map(c => <button key={c.id} onClick={() => openFromKanban(c.id)}><span><b>{c.name}</b><small>{c.phone}</small></span><span>{c.lastMessage}</span><ChevronRight size={16}/></button>)}</div></div>
         </section> : activeModule === 'tasks' ? <section className="module-page"><div className="module-section"><h2>Tarefas</h2><p>As tarefas vinculadas aos atendimentos serão organizadas aqui.</p><div className="module-empty"><ListTodo size={28}/><b>Central de tarefas</b><span>Próxima etapa: criação de tarefas, responsáveis, prazos e vínculo com clientes e negócios.</span></div></div></section> : activeModule === 'reports' ? <section className="module-page"><div className="module-section"><h2>Relatórios</h2><p>Visão gerencial da operação.</p><div className="module-kpi-grid"><div className="module-kpi"><small>Total de conversas carregadas</small><strong>{conversations.length}</strong></div><div className="module-kpi"><small>Não lidas</small><strong>{conversations.reduce((sum,c)=>sum+c.unread,0)}</strong></div><div className="module-kpi"><small>Contatos cadastrados</small><strong>{contactsList.length}</strong></div><div className="module-kpi"><small>WhatsApp</small><strong>{connected ? 'Online' : 'Offline'}</strong></div></div><div className="module-empty"><ChartNoAxesCombined size={28}/><b>Relatórios analíticos</b><span>Os indicadores apresentados nesta fase usam apenas os dados carregados no CRM.</span></div></div></section> : activeModule === 'settings' ? <section className="module-page"><div className="module-section"><h2>Configurações</h2><p>Preferências e conexão do ConversaCRM.</p><div className="module-setting-row"><span><b>Conexão WhatsApp</b><small>Estado atual da sessão</small></span><strong>{connected ? 'Conectado' : 'Desconectado'}</strong><button onClick={connected ? disconnect : connect}>{connected ? 'Desconectar' : 'Conectar'}</button></div><div className="module-empty"><Settings size={28}/><b>Configurações do workspace</b><span>As configurações de usuários, permissões, etiquetas e integrações serão adicionadas em módulos próprios.</span></div></div></section> : activeModule === 'kanban' || activeModule === 'businesses' ? <section className="kanban-page">
-          <div className="kanban-heading"><div><h2>Kanban de atendimentos</h2><p>Clique no cartão para abrir a conversa. Altere a etapa pelo seletor.</p></div><span>{conversations.filter(c => c.id !== 'demo-1').length} atendimentos</span></div>
+          <div className="kanban-heading"><div><h2>Kanban de atendimentos</h2><p>Arraste os cartões entre as etapas. Clique no cartão para abrir a conversa.</p></div><span>{conversations.filter(c => c.id !== 'demo-1').length} atendimentos</span></div>
           <div className="kanban-board">
             {kanbanStages.map(stage => {
               const cards = conversations.filter(c => c.id !== 'demo-1' && (kanbanByPhone[kanbanPhone(c.phone)] || 'novo') === stage.id);
-              return <div className="kanban-column" key={stage.id}>
+              return <div className={"kanban-column " + (kanbanDropTarget === stage.id ? "kanban-column-drop-active" : "")} key={stage.id} onDragOver={e => { e.preventDefault(); setKanbanDropTarget(stage.id); }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setKanbanDropTarget(null); }} onDrop={e => { e.preventDefault(); handleKanbanDrop(stage.id); }}>
                 <div className="kanban-column-title"><strong>{stage.label}</strong><span>{cards.length}</span></div>
                 <div className="kanban-column-cards">
-                  {cards.map(c => <div className="kanban-card" key={c.id}>
+                  {cards.map(c => <div className={"kanban-card " + (draggedKanbanPhone === kanbanPhone(c.phone) ? "kanban-card-dragging" : "")} key={c.id} draggable onDragStart={e => { setDraggedKanbanPhone(kanbanPhone(c.phone)); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", kanbanPhone(c.phone)); }} onDragEnd={() => { setDraggedKanbanPhone(""); setKanbanDropTarget(null); }}>
                     <button type="button" className="kanban-card-open" onClick={() => openFromKanban(c.id)} title={'Abrir conversa com ' + c.name}>
                       <span className="kanban-card-person"><span className="avatar contact-avatar">{(c.name || '?').slice(0,1).toUpperCase()}</span><span><b>{c.name || c.phone}</b><small>{c.phone}</small></span></span>
                       <span className="kanban-card-preview">{c.lastMessage || 'Sem mensagens'}</span>
