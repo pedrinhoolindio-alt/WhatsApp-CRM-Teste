@@ -101,8 +101,12 @@ export function loadAssignments(): Array<[string, PersistedAssignment]> {
   }]);
 }
 
-export function saveAssignment(id: string, assignment: PersistedAssignment): void {
-  upsertAssignment.run({ id, ...assignment, updatedAt: new Date().toISOString() });
+export function saveAssignments(records: Array<[string, PersistedAssignment]>): void {
+  const writeAll = database.transaction(() => {
+    const updatedAt = new Date().toISOString();
+    for (const [id, assignment] of records) upsertAssignment.run({ id, ...assignment, updatedAt });
+  });
+  writeAll();
 }
 
 export function migrateLegacyJson(): void {
