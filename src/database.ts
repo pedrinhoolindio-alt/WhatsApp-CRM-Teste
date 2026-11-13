@@ -98,7 +98,7 @@ export function loadAssignments(): Array<[string, PersistedAssignment]> {
     assignedName: row.assigned_name,
     assignedAt: row.assigned_at,
     status: row.status
-  }]);
+  }] as [string, PersistedAssignment]);
 }
 
 export function saveAssignments(records: Array<[string, PersistedAssignment]>): void {
