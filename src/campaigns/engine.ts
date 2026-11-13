@@ -319,11 +319,12 @@ export class CampaignEngine {
       const dayRef = firestore.collection('crmCampaignDailyCounters').doc(currentDayKey());
       const daySnap = await tx.get(dayRef);
       for (const ref of optedOutRefs) tx.update(ref, { status: 'cancelled_optout', updatedAt: new Date().toISOString() });
-      const count = Number(daySnap.data()?.sentCount || 0);
+      const count = Number(daySnap.data()?.attemptCount || 0);
       if (count >= DAILY_LIMIT) {
         tx.update(campaigns().doc(chosen.data.campaignId), { status: 'paused', pauseReason: 'daily_limit_reached', updatedAt: new Date().toISOString() });
         return null;
       }
+      tx.set(dayRef, { attemptCount: FieldValue.increment(1), updatedAt: new Date().toISOString() }, { merge: true });
       tx.set(lockRef, { owner, leaseUntil: now + 10 * 60_000, updatedAt: new Date().toISOString() }, { merge: true });
       tx.update(chosen.ref, { status: 'processing', processingStartedAt: new Date().toISOString(), attempts: Number(chosen.data.attempts || 0) + 1 });
       return { owner, recipientId: chosen.id, data: chosen.data, campaign: chosen.campaign };
@@ -378,8 +379,6 @@ export class CampaignEngine {
           messageId: result.messageId, recipientId: claimed.recipientId,
           campaignId: claimed.data.campaignId, phone
         });
-        const dayRef = db!.collection('crmCampaignDailyCounters').doc(currentDayKey());
-        await dayRef.set({ sentCount: FieldValue.increment(1), updatedAt: now }, { merge: true });
         await campaigns().doc(claimed.data.campaignId).update({ consecutiveErrors: 0, updatedAt: now });
         const remaining = await recipients().where('campaignId', '==', claimed.data.campaignId).limit(5000).get();
         if (!remaining.docs.some(doc => ['pending', 'processing'].includes(String(doc.data().status)))) {
