@@ -235,10 +235,11 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   ), [conversations, search]);
 
   useEffect(() => {
+    // Falha no handshake do Socket.IO não deve encerrar uma sessão HTTP válida.
+    // A sessão só é encerrada quando uma chamada autenticada da API retorna HTTP 401.
     const handleSocketConnectError = (error: Error) => {
-      if (/não autenticado|unauthorized|unauthorized/i.test(error.message || '')) {
-        window.dispatchEvent(new Event('crm:session-expired'));
-      }
+      console.warn('[ConversaCRM] Falha na conexão em tempo real:', error.message);
+      setError('A conexão em tempo real falhou. Atualize a página ou tente novamente.');
     };
     socket.on('connect_error', handleSocketConnectError);
     socket.on('whatsapp:status', (state: { connected: boolean; connecting: boolean }) => {
