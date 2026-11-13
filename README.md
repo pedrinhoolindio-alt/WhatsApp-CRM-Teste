@@ -71,10 +71,11 @@ O administrador autenticado pode consultar e cadastrar usuários pelas rotas `GE
 - Formatos de mídia reconhecidos são pré-visualizados; formatos desconhecidos ou não suportados aparecem como arquivo para download.
 - As rotas `/api` e o Socket.IO exigem sessão autenticada. O endpoint `/api/health` permanece público. O servidor ainda precisa ser publicado somente atrás de HTTPS e controles de rede adequados.
 - O `postinstall` aplica uma correção local de propagação de erros no stream de download do Baileys `7.0.0-rc14`; ao atualizar o Baileys, revise esse patch e a execução do script.
-- Atribuição de conversas, ação de assumir atendimento, transferência por supervisores/administradores, status do atendimento e filtragem da caixa de entrada por responsável estão disponíveis nesta etapa. As atribuições são salvas em `data/conversation-assignments.json`.
-- Conversas e mensagens são restauradas de `data/conversations.json` após reinício. O arquivo é atualizado quando novas mensagens chegam, anexos são concluídos e dados de contato da conversa mudam. Anexos binários ficam em `data/media/`; o índice fica em `data/media-index.json`.
-- Faça backup consistente de todo o diretório `data/` (incluindo `crm-auth.json`, `contacts.json`, `conversation-assignments.json`, `conversations.json`, `media-index.json` e `media/`). Proteja os backups como dados pessoais e não os versione.
-- Esta persistência em JSON é uma etapa intermediária. Antes de produção, migrar para SQLite ou PostgreSQL com transações, política de retenção, backups testados e testes de concorrência/isolamento. Não execute múltiplas instâncias do CRM compartilhando estes arquivos.
+- Atribuição de conversas, ação de assumir atendimento, transferência por supervisores/administradores, status do atendimento e filtragem da caixa de entrada por responsável estão disponíveis. As atribuições ficam na tabela `conversation_assignments` do SQLite.
+- Na primeira inicialização após a atualização, os arquivos legados `conversations.json` e `conversation-assignments.json` são importados automaticamente para o SQLite quando as tabelas ainda estão vazias. Os arquivos antigos são preservados; não os apague até confirmar a migração e realizar backup.
+- Faça backup consistente de todo o diretório `data/` (incluindo `conversacrm.sqlite`, `conversacrm.sqlite-wal`/`conversacrm.sqlite-shm` quando presentes, `crm-auth.json`, `contacts.json`, `media-index.json` e `media/`). Para backup online, prefira o mecanismo de backup do SQLite ou pare o servidor antes de copiar os arquivos. Proteja os backups como dados pessoais e não os versione.
+- A aplicação mantém um único processo/worker do CRM e uma única sessão Baileys. SQLite suporta concorrência de leitura/escrita, mas não sincroniza os mapas em memória entre múltiplas instâncias do CRM. Não rode múltiplos workers com o mesmo banco nesta versão.
+- Ainda é necessário validar restauração real de backup, concorrência entre atendentes e isolamento de sessões antes de produção. Os dados de autenticação, contatos e anexos continuam em arquivos separados.
 - O QR Code e a sessão dependem do tempo de vida do servidor.
 
 ## Atenção
