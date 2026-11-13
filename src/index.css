@@ -29,3 +29,21 @@
 .contact-editor-actions button:last-child{background:#16a77d;border-color:#16a77d;color:#fff;font-weight:700}
 .contact-editor-actions button:disabled{opacity:.55;cursor:wait}
 @media(max-width:760px){.contacts-page{padding:15px}.contacts-page-head{align-items:flex-start;flex-direction:column}.contact-row{gap:8px}.contact-row>button{padding:8px}.contact-row-main small{font-size:9px}}
+
+
+/* Anexos recebidos do WhatsApp */
+.message-attachment{margin:0 0 6px;max-width:100%;overflow:hidden}
+.message-image{display:block;width:auto;max-width:100%;max-height:340px;object-fit:contain;border-radius:8px}
+.message-sticker{display:block;width:auto;max-width:190px;max-height:220px;object-fit:contain}
+.message-video{display:block;width:100%;max-width:380px;max-height:340px;border-radius:8px;background:#000}
+.message-audio{display:flex;flex-direction:column;gap:5px;min-width:min(270px,100%)}
+.message-audio audio{display:block;width:100%;max-width:320px;height:38px}
+.message-audio small{color:#a8c2b4;font-size:9px;overflow-wrap:anywhere}
+.message-document{display:flex;align-items:center;gap:10px;min-width:210px;max-width:360px;padding:9px 10px;border:1px solid #ffffff20;border-radius:8px;color:#e1eee7;text-decoration:none;background:#0e3428}
+.document-icon{width:35px;height:35px;flex:0 0 35px;display:grid;place-items:center;border-radius:7px;background:#ffffff14;color:#a8e5ca}
+.document-copy{display:flex!important;flex:1;min-width:0;flex-direction:column!important;align-items:flex-start!important;justify-content:center!important;gap:4px!important;margin:0!important}
+.document-copy b{font-size:10px;line-height:1.35;overflow-wrap:anywhere}
+.document-copy small{font-size:9px;color:#a8c2b4}
+.message-document>svg{flex:0 0 auto;color:#b4d9c5}
+.message-attachment-error{display:flex;align-items:center;gap:6px;margin:3px 0;color:#ffd1c7;font-size:9px;line-height:1.4}
+@media(max-width:600px){.message-image{max-height:260px}.message-video{max-height:260px}.message-document{min-width:min(210px,100%)}}
