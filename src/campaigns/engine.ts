@@ -44,7 +44,8 @@ function phoneDocId(phone: string): string {
 }
 function isOptOut(text: string): boolean {
   const normalized = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLocaleUpperCase('pt-BR');
-  return /^(SAIR|PARAR|STOP|CANCELAR|REMOVER|NAO QUERO|NAO ME ENVIE)[.!\s]*$/.test(normalized);
+  return /^(SAIR|PARAR|STOP|CANCELAR|REMOVER)(?:\b|[.! ,\s])/.test(normalized)
+    || /^(NAO QUERO|NAO ME ENVIE|NAO QUERO RECEBER)(?:\b|[.! ,\s])/.test(normalized);
 }
 function fortalezaWindowOpen(now = new Date()): boolean {
   const parts = new Intl.DateTimeFormat('en-US', {
