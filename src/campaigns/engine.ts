@@ -6,7 +6,8 @@ type RecipientInput = {
   name?: string;
   variables?: Record<string, string | number | boolean | null>;
   consent: boolean;
-  consentAt: string;\n  consentSource?: string;
+  consentAt: string;
+  consentSource?: string;
 };
 type CampaignStatus = 'queued' | 'active' | 'paused' | 'completed' | 'cancelled';
 type DeliveryStatus = 'pending' | 'processing' | 'sent' | 'delivered' | 'read' | 'failed' | 'unknown' | 'cancelled_optout';
@@ -154,8 +155,8 @@ export class CampaignEngine {
     const phone = normalizePhone(input.phone);
     const amount = Number(input.amount);
     if (!validPhone(phone) || !Number.isFinite(amount) || amount < 0) throw new Error('Informe telefone válido e valor de conversão não negativo.');
-    const match = await recipients().where('campaignId', '==', campaignId).where('phone', '==', phone).limit(1).get();
-    if (match.empty) throw new Error('Este contato não pertence à campanha informada.');
+    const match = await recipients().where('campaignId', '==', campaignId).limit(5000).get();
+    if (!match.docs.some(doc => doc.data().phone === phone)) throw new Error('Este contato não pertence à campanha informada.');
     const id = randomUUID();
     const record = {
       id, campaignId, phone, amount,
@@ -291,10 +292,13 @@ export class CampaignEngine {
         chosen = { ref: candidate.ref, id: candidate.id, data, campaign: campaignSnap.data()! };
         break;
       }
-      for (const ref of optedOutRefs) tx.update(ref, { status: 'cancelled_optout', updatedAt: new Date().toISOString() });
-      if (!chosen) return null;
+      if (!chosen) {
+        for (const ref of optedOutRefs) tx.update(ref, { status: 'cancelled_optout', updatedAt: new Date().toISOString() });
+        return null;
+      }
       const dayRef = firestore.collection('crmCampaignDailyCounters').doc(currentDayKey());
       const daySnap = await tx.get(dayRef);
+      for (const ref of optedOutRefs) tx.update(ref, { status: 'cancelled_optout', updatedAt: new Date().toISOString() });
       const count = Number(daySnap.data()?.sentCount || 0);
       if (count >= DAILY_LIMIT) {
         tx.update(campaigns().doc(chosen.data.campaignId), { status: 'paused', pauseReason: 'daily_limit_reached', updatedAt: new Date().toISOString() });
@@ -372,10 +376,6 @@ export class CampaignEngine {
     workerTimer.unref();
     console.log('[Campaigns] Worker iniciado com persistência Firestore.');
   }
-}
-
-function FieldIncrement(value: number) {
-  return Firestore.FieldValue.increment(value);
 }
 
 export const campaignEngine = new CampaignEngine();
