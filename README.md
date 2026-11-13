@@ -8,6 +8,7 @@ Protótipo de painel de atendimento WhatsApp com interface web, QR Code, recebim
 - Conexão de um aparelho WhatsApp por QR Code, via Baileys.
 - Recebimento de novas mensagens e atualização da caixa de entrada em tempo real.
 - Recebimento e exibição de imagens, vídeos, áudios, documentos e figurinhas.
+- Envio de imagens, vídeos, áudios e documentos pelo seletor de arquivos do CRM, com legenda opcional e limite de 50 MB.
 - Armazenamento local dos anexos recebidos, separado da sessão do WhatsApp.
 - Envio de mensagens de texto.
 - Sessão local em `.baileys_auth/`.
@@ -51,7 +52,7 @@ O projeto foi estruturado para importação de código, mas a conexão Baileys p
 
 - Apenas uma sessão/aparelho WhatsApp.
 - Sem banco de dados: conversas em memória são perdidas ao reiniciar.
-- A etapa atual recebe anexos, mas ainda não envia arquivos pelo CRM.
+- Envio de anexos pelo CRM limitado a 50 MB por arquivo; depende de backend Node.js persistente e WhatsApp conectado.
 - Limite padrão de recebimento: 50 MB por anexo (configurável por WHATSAPP_MAX_INCOMING_MEDIA_MB).
 - O MVP recebe anexos em conversas individuais; mensagens de grupos não são processadas.
 - Conteúdos enviados como visualização única ou como mídia temporária/desaparecida não são baixados nem armazenados pelo CRM.
