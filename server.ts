@@ -591,7 +591,7 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
     });
 
     const contact = upsertContact({ jid, phone, whatsappName: '' });
-    const displayName = contact.crmName || contact.whatsappName || phone || 'Contato do WhatsApp';
+    const displayName = contact.whatsappName || contact.crmName || phone || 'Contato do WhatsApp';
     const text = viewOnce
       ? '[Mídia de visualização única — não armazenada]'
       : ephemeral && detectedMedia
@@ -626,7 +626,7 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
               : mediaDescriptor.kind === 'sticker' ? 'Figurinha' : 'Documento'
         : '';
 
-      conversation.name = displayName || conversation.name;
+      conversation.name = contact.whatsappName || displayName || conversation.name;
       conversation.phone = phone || conversation.phone;
       conversation.lastMessage = mediaDescriptor ? '[' + mediaLabel + ']' : text;
       conversation.time = time;
@@ -809,7 +809,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
 
         for (const conversation of conversations.values()) {
           const matches = conversation.id === jid || (phone && conversation.phone.replace(/\D/g, '') === phone);
-          if (matches && !updated.crmName) {
+          if (matches) {
             conversation.name = whatsappName;
             io.emit('whatsapp:contact-updated', {
               chatId: conversation.id,
@@ -1141,7 +1141,7 @@ app.post('/api/contacts/start', async (req, res) => {
       persistContacts();
     }
     const saved = contacts.get(contact.id) || contact;
-    const displayName = saved.crmName || saved.whatsappName || phone;
+    const displayName = saved.whatsappName || saved.crmName || phone;
     const existing = conversations.get(jid);
     if (!existing) {
       const conversation: StoredConversation = { id: jid, name: displayName, phone, lastMessage: 'Conversa iniciada pelo CRM', time: formatTime(), unread: 0, messages: [] };
@@ -1208,7 +1208,7 @@ app.put('/api/contacts/:id', async (req, res) => {
     contacts.set(updated.id, updated);
     persistContacts();
 
-    const displayName = updated.crmName || updated.whatsappName || updated.phone || 'Contato do WhatsApp';
+    const displayName = updated.whatsappName || updated.crmName || updated.phone || 'Contato do WhatsApp';
     for (const [conversationId, conversation] of conversations) {
       const matchesContact =
         conversation.id === id ||
