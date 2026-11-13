@@ -30,7 +30,7 @@ if (source.includes(patchMarker)) {
   process.exit(0);
 }
 
-const targetStatement = /return fetched\\.pipe\\(output, \\{\\s*end:\\s*true\\s*\\}\\);?/g;
+const targetStatement = /return fetched\.pipe\(output, \{\s*end:\s*true\s*\}\);?/g;
 const matches = [...source.matchAll(targetStatement)];
 
 if (matches.length !== 1) {
@@ -41,7 +41,7 @@ if (matches.length !== 1) {
 
 source = source.replace(
   targetStatement,
-  `${patchMarker};\\n\\treturn fetched.pipe(output, { end: true });`
+  `${patchMarker};\n\treturn fetched.pipe(output, { end: true });`
 );
 
 await fs.writeFile(target, source, 'utf8');
