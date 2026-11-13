@@ -47,3 +47,13 @@
 .message-document>svg{flex:0 0 auto;color:#b4d9c5}
 .message-attachment-error{display:flex;align-items:center;gap:6px;margin:3px 0;color:#ffd1c7;font-size:9px;line-height:1.4}
 @media(max-width:600px){.message-image{max-height:260px}.message-video{max-height:260px}.message-document{min-width:min(210px,100%)}}
+
+/* Envio de anexos */
+.attachment-input{display:none!important}
+.attachment-pending{display:flex;align-items:center;gap:9px;margin:8px 15px 0;padding:9px 11px;border:1px solid #355446;border-radius:8px;background:#14251e;color:#dcebe3}
+.attachment-pending>svg{flex:0 0 auto;color:#65d6a7}
+.attachment-pending>div{display:flex;flex:1;min-width:0;flex-direction:column;gap:3px}
+.attachment-pending b{font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.attachment-pending small{font-size:9px;color:#8da99a}
+.attachment-pending button{border:0;background:none;color:#c1d2c8;font-size:20px;padding:0 5px}
+.attach:disabled{opacity:.4;cursor:not-allowed}

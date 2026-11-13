@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import {
   MessageCircle, Search, Send, Paperclip, MoreVertical, Phone, Video,
@@ -74,6 +74,9 @@ export default function App() {
   const [conversations, setConversations] = useState<Conversation[]>(initialConversations);
   const [activeId, setActiveId] = useState('demo-1');
   const [message, setMessage] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [sendingAttachment, setSendingAttachment] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState('');
   const [qr, setQr] = useState('');
   const [connected, setConnected] = useState(false);
@@ -239,6 +242,31 @@ export default function App() {
       const msg: Message = { id: data.id || String(Date.now()), fromMe: true, text, time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), deliveryStatus: 'pending' };
       setConversations(prev => prev.map(c => c.id === active.id ? { ...c, lastMessage: text, time: msg.time, messages: [...c.messages, msg] } : c));
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao enviar.'); setMessage(text); }
+  }
+
+  async function sendAttachment() {
+    if (!selectedFile || !active || !connected || sendingAttachment) return;
+    if (selectedFile.size > 50 * 1024 * 1024) { setError('O arquivo excede o limite de 50 MB.'); return; }
+    const file = selectedFile;
+    const caption = message.trim();
+    setSendingAttachment(true); setError('');
+    try {
+      const params = new URLSearchParams({ jid: active.id, to: active.phone || '' });
+      const response = await fetch('/api/messages/send-media?' + params.toString(), {
+        method: 'POST',
+        headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), 'X-Caption': encodeURIComponent(caption) },
+        body: file
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Não foi possível enviar o arquivo.');
+      const kindLabel = data.attachment?.kind === 'image' ? 'Imagem' : data.attachment?.kind === 'video' ? 'Vídeo' : data.attachment?.kind === 'audio' ? 'Áudio' : 'Documento';
+      const time = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      const sentMessage: Message = { id: data.id || String(Date.now()), fromMe: true, text: caption, time, deliveryStatus: 'pending', attachment: data.attachment };
+      setConversations(prev => prev.map(conversation => conversation.id === active.id ? { ...conversation, lastMessage: caption || '[' + kindLabel + ' enviado]', time, messages: [...conversation.messages, sentMessage] } : conversation));
+      setSelectedFile(null); setMessage('');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao enviar o arquivo.'); }
+    finally { setSendingAttachment(false); }
   }
 
   async function startNewConversation() {
@@ -483,7 +511,13 @@ export default function App() {
                   </div>
                 </div>)}
               </div>
-              <div className="composer"><button className="attach" title="Anexar arquivo"><Paperclip size={20}/></button><input value={message} onChange={e => setMessage(e.target.value)} onKeyDown={e => e.key === 'Enter' && sendMessage()} placeholder={connected ? 'Digite sua mensagem...' : 'Conecte o WhatsApp para enviar mensagens'} disabled={!connected}/><button className="send-button" onClick={sendMessage} disabled={!connected || !message.trim()} title="Enviar mensagem"><Send size={18}/></button></div>
+              {selectedFile && <div className="attachment-pending"><FileText size={17}/><div><b>{selectedFile.name}</b><small>{formatAttachmentSize(selectedFile.size)} · Pré-visualização do envio</small></div><button type="button" onClick={() => { setSelectedFile(null); if (fileInputRef.current) fileInputRef.current.value = ''; }} aria-label="Remover arquivo selecionado">×</button></div>}
+              <div className="composer">
+                <input ref={fileInputRef} type="file" className="attachment-input" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" onChange={event => setSelectedFile(event.target.files?.[0] || null)} />
+                <button className="attach" type="button" title="Anexar arquivo" onClick={() => fileInputRef.current?.click()} disabled={!connected || sendingAttachment}><Paperclip size={20}/></button>
+                <input value={message} onChange={e => setMessage(e.target.value)} onKeyDown={e => e.key === 'Enter' && (selectedFile ? sendAttachment() : sendMessage())} placeholder={connected ? (selectedFile ? 'Legenda opcional do arquivo...' : 'Digite sua mensagem...') : 'Conecte o WhatsApp para enviar mensagens'} disabled={!connected || sendingAttachment}/>
+                <button className="send-button" onClick={selectedFile ? sendAttachment : sendMessage} disabled={!connected || sendingAttachment || (selectedFile ? false : !message.trim())} title={selectedFile ? 'Enviar arquivo' : 'Enviar mensagem'}>{sendingAttachment ? <RefreshCw size={17} className="spin"/> : <Send size={18}/>}</button>
+              </div>
               {!connected && <div className="connect-hint"><WifiOff size={13}/> Conecte o WhatsApp para enviar e receber mensagens reais.</div>}
             </> : <div className="no-chat"><MessageCircle size={44}/><h3>Selecione uma conversa</h3><p>Escolha uma conversa na lista para visualizar as mensagens.</p></div>}
           </div>
