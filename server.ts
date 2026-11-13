@@ -18,7 +18,7 @@ import P from 'pino';
 import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
 import { authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
-import { migrateLegacyJson, loadConversations as loadStoredConversations, saveConversation, loadAssignments as loadStoredAssignments, saveAssignment } from './src/database.js';
+import { migrateLegacyJson, loadConversations as loadStoredConversations, saveConversation, loadAssignments as loadStoredAssignments, saveAssignments as persistStoredAssignments } from './src/database.js';
 
 const makeWASocket: typeof baileysMakeWASocket =
   typeof baileysMakeWASocket === 'function'
@@ -118,7 +118,7 @@ function persistConversations(conversation?: StoredConversation) {
   else for (const item of conversations.values()) saveConversation(item);
 }
 function saveAssignments() {
-  for (const [id, assignment] of assignments) saveAssignment(id, assignment);
+  persistStoredAssignments([...assignments.entries()]);
 }
 function withAssignment(conversation: StoredConversation): StoredConversation {
   const a = assignments.get(conversation.id);
