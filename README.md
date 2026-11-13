@@ -57,6 +57,7 @@ O projeto foi estruturado para importação de código, mas a conexão Baileys p
 - Conteúdos enviados como visualização única ou como mídia temporária/desaparecida não são baixados nem armazenados pelo CRM.
 - Formatos de mídia reconhecidos são pré-visualizados; formatos desconhecidos ou não suportados aparecem como arquivo para download.
 - A rota de anexos e as demais APIs ainda não possuem autenticação/autorização. O servidor escuta em todas as interfaces de rede; mantenha-o em ambiente local/rede confiável e não exponha o endereço/porta à internet ou a redes não confiáveis.
+- O `postinstall` aplica uma correção local de propagação de erros no stream de download do Baileys `7.0.0-rc14`; ao atualizar o Baileys, revise esse patch e a execução do script.
 - Sem atribuição de atendentes, etiquetas persistentes ou autenticação de usuários.
 - O QR Code e a sessão dependem do tempo de vida do servidor.
 
