@@ -22,7 +22,7 @@ const messageIndex = () => db!.collection('crmCampaignMessageIndex');
 const workerLock = () => db!.collection('crmCampaignSystem').doc('dispatchWorker');
 
 const DAILY_LIMIT = Math.max(1, Number(process.env.CAMPAIGN_DAILY_LIMIT || 25));
-const SEND_INTERVAL_MS = Math.max(60_000, Number(process.env.CAMPAIGN_SEND_INTERVAL_MS || 90_000));
+const SEND_INTERVAL_MS = Math.min(4 * 60_000, Math.max(60_000, Number(process.env.CAMPAIGN_SEND_INTERVAL_MS || 90_000)));
 const MAX_CONSECUTIVE_ERRORS = 3;
 const PROCESSING_STALE_MS = 5 * 60_000;
 let workerBusy = false;
@@ -143,7 +143,7 @@ export class CampaignEngine {
     const ref = campaigns().doc(id);
     const snap = await ref.get();
     if (!snap.exists) throw new Error('Campanha não encontrada.');
-    if (snap.data()?.status === 'completed') throw new Error('A campanha já foi concluída.');
+    if (['completed', 'cancelled'].includes(String(snap.data()?.status))) throw new Error('A campanha já foi concluída ou cancelada.');
     await ref.update({ status, pauseReason: null, updatedAt: new Date().toISOString() });
     if (status === 'cancelled') {
       const pending = await recipients().where('campaignId', '==', id).limit(5000).get();
@@ -316,7 +316,7 @@ export class CampaignEngine {
         tx.update(campaigns().doc(chosen.data.campaignId), { status: 'paused', pauseReason: 'daily_limit_reached', updatedAt: new Date().toISOString() });
         return null;
       }
-      tx.set(lockRef, { owner, leaseUntil: now + 5 * 60_000, updatedAt: new Date().toISOString() }, { merge: true });
+      tx.set(lockRef, { owner, leaseUntil: now + 10 * 60_000, updatedAt: new Date().toISOString() }, { merge: true });
       tx.update(chosen.ref, { status: 'processing', processingStartedAt: new Date().toISOString(), attempts: Number(chosen.data.attempts || 0) + 1 });
       return { owner, recipientId: chosen.id, data: chosen.data, campaign: chosen.campaign };
     });
@@ -344,6 +344,18 @@ export class CampaignEngine {
       });
       if (!message) {
         await recipients().doc(claimed.recipientId).update({ status: 'failed', error: 'Mensagem ficou vazia após substituir variáveis.', updatedAt: new Date().toISOString() });
+        return;
+      }
+      const [freshCampaign, freshOptOut] = await Promise.all([
+        campaigns().doc(claimed.data.campaignId).get(),
+        optOuts().doc(phoneDocId(phone)).get()
+      ]);
+      if (!freshCampaign.exists || freshCampaign.data()?.status !== 'active') {
+        await recipients().doc(claimed.recipientId).update({ status: 'cancelled', updatedAt: new Date().toISOString() });
+        return;
+      }
+      if (freshOptOut.exists) {
+        await recipients().doc(claimed.recipientId).update({ status: 'cancelled_optout', updatedAt: new Date().toISOString() });
         return;
       }
       try {
