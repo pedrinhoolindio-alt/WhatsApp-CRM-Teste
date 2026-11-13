@@ -12,7 +12,7 @@ Protótipo de painel de atendimento WhatsApp com interface web, QR Code, recebim
 - Armazenamento local dos anexos recebidos, separado da sessão do WhatsApp.
 - Envio de mensagens de texto.
 - Sessão local em `.baileys_auth/`.
-- Armazenamento temporário das conversas em memória.
+- Persistência local em arquivo JSON das conversas e mensagens, com restauração na inicialização do servidor.
 
 ## Requisitos
 
@@ -63,7 +63,7 @@ O administrador autenticado pode consultar e cadastrar usuários pelas rotas `GE
 ## Limitações conhecidas do MVP
 
 - Apenas uma sessão/aparelho WhatsApp.
-- Sem banco de dados: conversas em memória são perdidas ao reiniciar.
+- O histórico é persistido em `data/conversations.json` e as atribuições em `data/conversation-assignments.json`. É persistência local em arquivo, não um banco de dados; gravações frequentes reescrevem o arquivo inteiro e não são adequadas para alto volume ou múltiplas instâncias.
 - Envio de anexos pelo CRM limitado a 50 MB por arquivo; depende de backend Node.js persistente e WhatsApp conectado.
 - Limite padrão de recebimento: 50 MB por anexo (configurável por WHATSAPP_MAX_INCOMING_MEDIA_MB).
 - O MVP recebe anexos em conversas individuais; mensagens de grupos não são processadas.
@@ -72,7 +72,9 @@ O administrador autenticado pode consultar e cadastrar usuários pelas rotas `GE
 - As rotas `/api` e o Socket.IO exigem sessão autenticada. O endpoint `/api/health` permanece público. O servidor ainda precisa ser publicado somente atrás de HTTPS e controles de rede adequados.
 - O `postinstall` aplica uma correção local de propagação de erros no stream de download do Baileys `7.0.0-rc14`; ao atualizar o Baileys, revise esse patch e a execução do script.
 - Atribuição de conversas, ação de assumir atendimento, transferência por supervisores/administradores, status do atendimento e filtragem da caixa de entrada por responsável estão disponíveis nesta etapa. As atribuições são salvas em `data/conversation-assignments.json`.
-- O histórico completo de conversas e mensagens ainda permanece em memória e se perde ao reiniciar o servidor. Portanto, este incremento não deve ser considerado pronto para operação produtiva até a migração para banco de dados persistente e a validação de concorrência/segurança.
+- Conversas e mensagens são restauradas de `data/conversations.json` após reinício. O arquivo é atualizado quando novas mensagens chegam, anexos são concluídos e dados de contato da conversa mudam. Anexos binários ficam em `data/media/`; o índice fica em `data/media-index.json`.
+- Faça backup consistente de todo o diretório `data/` (incluindo `crm-auth.json`, `contacts.json`, `conversation-assignments.json`, `conversations.json`, `media-index.json` e `media/`). Proteja os backups como dados pessoais e não os versione.
+- Esta persistência em JSON é uma etapa intermediária. Antes de produção, migrar para SQLite ou PostgreSQL com transações, política de retenção, backups testados e testes de concorrência/isolamento. Não execute múltiplas instâncias do CRM compartilhando estes arquivos.
 - O QR Code e a sessão dependem do tempo de vida do servidor.
 
 ## Atenção
