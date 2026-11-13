@@ -659,7 +659,7 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
         ? '[Mídia temporária — não armazenada]'
         : extractText(item);
     const time = formatTime(messageTimestamp);
-    if (!item.key?.fromMe && phone && text && !text.startsWith('[')) {
+    if (!item.key?.fromMe && phone && text) {
       void campaignEngine.recordInbound(phone, text).catch(error => {
         console.error('[Campaigns] Falha ao registrar resposta/opt-out:', error instanceof Error ? error.message : error);
       });
@@ -1133,7 +1133,8 @@ app.post('/api/campaigns', requireCampaignApiToken, async (req, res) => {
     const result = await campaignEngine.createCampaign({
       name: req.body?.name,
       message: req.body?.message,
-      recipients: req.body?.recipients
+      recipients: req.body?.recipients,
+      cost: req.body?.cost
     });
     return res.status(201).json({ ok: true, campaign: result });
   } catch (error) {
