@@ -101,8 +101,8 @@ export function whoAmI(req: Request, res: Response) {
 
 export function listUsers(req: Request, res: Response) {
   const actor = currentUser(req);
-  if (actor.role !== 'admin') return res.status(403).json({ error: 'Apenas administradores podem gerenciar usuários.' });
-  return res.json({ users: store.users.map(publicUser) });
+  if (actor.role === 'agent') return res.status(403).json({ error: 'Apenas supervisores e administradores podem consultar a equipe.' });
+  return res.json({ users: store.users.filter(user => user.active && user.role === 'agent').map(publicUser) });
 }
 export function createUser(req: Request, res: Response) {
   const actor = currentUser(req);
@@ -119,4 +119,9 @@ export function createUser(req: Request, res: Response) {
   const user: UserRecord = { id: randomBytes(16).toString('hex'), name, email, role, active: true, salt, passwordHash: hashPassword(password, salt), createdAt: new Date().toISOString() };
   store.users.push(user); saveStore();
   return res.status(201).json({ user: publicUser(user) });
+}
+
+export function activeUserById(id: string): CrmUser | null {
+  const user = store.users.find(item => item.id === id && item.active);
+  return user ? publicUser(user) : null;
 }
