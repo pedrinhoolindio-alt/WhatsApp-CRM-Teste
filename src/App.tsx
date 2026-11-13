@@ -3,7 +3,7 @@ import { io, Socket } from 'socket.io-client';
 import {
   MessageCircle, Search, Send, Paperclip, MoreVertical, Phone, Video,
   Check, CheckCheck, Wifi, WifiOff, Smartphone, RefreshCw, LogOut, Plus,
-  PanelLeftClose, UserRound, QrCode, AlertCircle, FileText, Download, Columns3
+  PanelLeftClose, UserRound, QrCode, AlertCircle, FileText, Download, Columns3, LayoutDashboard, ListTodo, ChartNoAxesCombined, BriefcaseBusiness, Settings, Users, ChevronRight
 } from 'lucide-react';
 
 type MessageDeliveryStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'played' | 'failed' | 'unknown';
@@ -96,6 +96,7 @@ export default function App() {
   const [editingContactId, setEditingContactId] = useState('');
   const [showContacts, setShowContacts] = useState(false);
   const [showKanban, setShowKanban] = useState(false);
+  const [activeModule, setActiveModule] = useState<'conversations' | 'contacts' | 'kanban' | 'dashboard' | 'tasks' | 'reports' | 'businesses' | 'settings'>('conversations');
   const [kanbanByPhone, setKanbanByPhone] = useState<Record<string, KanbanStage>>(() => {
     try {
       const raw = JSON.parse(localStorage.getItem(kanbanStorageKey) || '{}');
@@ -126,9 +127,15 @@ export default function App() {
     const key = kanbanPhone(phone);
     if (key) setKanbanByPhone(prev => ({ ...prev, [key]: stage }));
   }
+  function navigateModule(module: typeof activeModule) {
+    setActiveModule(module);
+    setShowContacts(module === 'contacts');
+    setShowKanban(module === 'kanban' || module === 'businesses');
+  }
   function openFromKanban(id: string) {
     setShowKanban(false);
     setShowContacts(false);
+    setActiveModule('conversations');
     openConversation(id);
   }
 
@@ -522,9 +529,14 @@ export default function App() {
         <div className="brand"><div className="brand-icon"><MessageCircle size={22}/></div><div><strong>Conversa<span>CRM</span></strong><small>PAINEL DE ATENDIMENTO</small></div></div>
         <div className="profile-row"><div className="avatar user-avatar"><UserRound size={20}/></div><div className="profile-copy"><b>Central de atendimento</b><small>Workspace de teste</small></div><MoreVertical size={18} className="muted"/></div>
         <div className="side-label">MENU PRINCIPAL</div>
-        <button className={"nav-item " + (!showContacts && !showKanban ? "selected" : "")} onClick={() => { setShowContacts(false); setShowKanban(false); }}><MessageCircle size={18}/> Conversas <span className="nav-count">{conversations.length}</span></button>
-        <button className={"nav-item " + (showContacts ? "selected" : "")} onClick={() => { setShowKanban(false); openContacts(); }}><UserRound size={18}/> Contatos</button>
-        <button className={"nav-item " + (showKanban ? "selected" : "")} onClick={() => { setShowKanban(true); setShowContacts(false); }}><Columns3 size={18}/> Kanban <span className="nav-count">{conversations.filter(c => c.id !== 'demo-1').length}</span></button>
+        <button className={"nav-item " + (activeModule === 'dashboard' ? "selected" : "")} onClick={() => navigateModule('dashboard')}><LayoutDashboard size={18}/> Dashboard</button>
+        <button className={"nav-item " + (activeModule === 'conversations' ? "selected" : "")} onClick={() => navigateModule('conversations')}><MessageCircle size={18}/> Tempo real <span className="nav-count">{conversations.length}</span></button>
+        <button className={"nav-item " + (activeModule === 'businesses' || activeModule === 'kanban' ? "selected" : "")} onClick={() => navigateModule('businesses')}><BriefcaseBusiness size={18}/> Negócios / Kanban</button>
+        <button className={"nav-item " + (activeModule === 'tasks' ? "selected" : "")} onClick={() => navigateModule('tasks')}><ListTodo size={18}/> Tarefas</button>
+        <button className={"nav-item " + (activeModule === 'contacts' ? "selected" : "")} onClick={() => { navigateModule('contacts'); openContacts(); }}><Users size={18}/> Clientes / Contatos</button>
+        <button className={"nav-item " + (activeModule === 'reports' ? "selected" : "")} onClick={() => navigateModule('reports')}><ChartNoAxesCombined size={18}/> Relatórios</button>
+        <div className="side-label side-label-secondary">ADMINISTRAÇÃO</div>
+        <button className={"nav-item " + (activeModule === 'settings' ? "selected" : "")} onClick={() => navigateModule('settings')}><Settings size={18}/> Configurações</button>
         <div className="side-bottom">
           <div className="connection-card">
             <div className="connection-title"><span className={connected ? 'dot green' : 'dot'}></span><b>WhatsApp</b><span className="connection-state">{connected ? 'Online' : 'Offline'}</span></div>
@@ -539,9 +551,21 @@ export default function App() {
       </aside>
 
       <main className="main-panel">
-        <header className="topbar"><div><div className="breadcrumb">Workspace <span>/</span> <b>{showKanban ? 'Kanban' : showContacts ? 'Contatos' : 'Conversas'}</b></div><h1>Central de conversas</h1><p>Gerencie seus atendimentos em um só lugar.</p></div><div className="top-status"><span className={connected ? 'dot green' : 'dot'}></span>{status}</div></header>
+        <header className="topbar"><div><div className="breadcrumb">Workspace <span>/</span> <b>{{dashboard:'Dashboard',conversations:'Tempo real',contacts:'Clientes',kanban:'Kanban',businesses:'Negócios',tasks:'Tarefas',reports:'Relatórios',settings:'Configurações'}[activeModule]}</b></div><h1>{{dashboard:'Dashboard',conversations:'Central de conversas',contacts:'Clientes e contatos',kanban:'Kanban de atendimentos',businesses:'Negócios',tasks:'Tarefas',reports:'Relatórios',settings:'Configurações'}[activeModule]}</h1><p>Gerencie seus atendimentos em um só lugar.</p></div><div className="top-status"><span className={connected ? 'dot green' : 'dot'}></span>{status}</div></header>
         {error && <div className="error-banner"><AlertCircle size={17}/>{error}<button onClick={() => setError('')}>Fechar</button></div>}
-        {showKanban ? <section className="kanban-page">
+        {activeModule === 'dashboard' ? <section className="module-page">
+          <div className="module-welcome"><div><h2>Visão geral</h2><p>Acompanhe os atendimentos e a operação em um só lugar.</p></div><span className="module-live"><i className={connected ? 'dot green' : 'dot'}></i>{connected ? 'WhatsApp conectado' : 'WhatsApp desconectado'}</span></div>
+          <div className="module-kpi-grid">
+            <button className="module-kpi" onClick={() => navigateModule('conversations')}><small>Conversas</small><strong>{conversations.length}</strong><span>Ver atendimentos <ChevronRight size={14}/></span></button>
+            <button className="module-kpi" onClick={() => navigateModule('kanban')}><small>Em andamento</small><strong>{conversations.filter(c => (kanbanByPhone[kanbanPhone(c.phone)] || 'novo') === 'andamento').length}</strong><span>Abrir Kanban <ChevronRight size={14}/></span></button>
+            <button className="module-kpi" onClick={() => navigateModule('tasks')}><small>Aguardando cliente</small><strong>{conversations.filter(c => kanbanByPhone[kanbanPhone(c.phone)] === 'aguardando').length}</strong><span>Ver pendências <ChevronRight size={14}/></span></button>
+            <button className="module-kpi" onClick={() => navigateModule('contacts')}><small>Contatos cadastrados</small><strong>{contactsList.length}</strong><span>Ver clientes <ChevronRight size={14}/></span></button>
+          </div>
+          <div className="module-section"><div><h3>Acesso rápido</h3><p>Escolha um módulo para continuar seu trabalho.</p></div><div className="module-shortcuts">
+            <button onClick={() => navigateModule('conversations')}><MessageCircle/>Atendimentos em tempo real</button><button onClick={() => navigateModule('businesses')}><BriefcaseBusiness/>Negócios e Kanban</button><button onClick={() => navigateModule('contacts')}><Users/>Base de clientes</button><button onClick={() => navigateModule('reports')}><ChartNoAxesCombined/>Relatórios gerenciais</button>
+          </div></div>
+          <div className="module-section"><div><h3>Atendimentos recentes</h3><p>Clique em um contato para abrir diretamente a conversa.</p></div><div className="module-recent">{conversations.filter(c => c.id !== 'demo-1').slice(0,6).map(c => <button key={c.id} onClick={() => openFromKanban(c.id)}><span><b>{c.name}</b><small>{c.phone}</small></span><span>{c.lastMessage}</span><ChevronRight size={16}/></button>)}</div></div>
+        </section> : activeModule === 'tasks' ? <section className="module-page"><div className="module-section"><h2>Tarefas</h2><p>As tarefas vinculadas aos atendimentos serão organizadas aqui.</p><div className="module-empty"><ListTodo size={28}/><b>Central de tarefas</b><span>Próxima etapa: criação de tarefas, responsáveis, prazos e vínculo com clientes e negócios.</span></div></div></section> : activeModule === 'reports' ? <section className="module-page"><div className="module-section"><h2>Relatórios</h2><p>Visão gerencial da operação.</p><div className="module-kpi-grid"><div className="module-kpi"><small>Total de conversas carregadas</small><strong>{conversations.length}</strong></div><div className="module-kpi"><small>Não lidas</small><strong>{conversations.reduce((sum,c)=>sum+c.unread,0)}</strong></div><div className="module-kpi"><small>Contatos cadastrados</small><strong>{contactsList.length}</strong></div><div className="module-kpi"><small>WhatsApp</small><strong>{connected ? 'Online' : 'Offline'}</strong></div></div><div className="module-empty"><ChartNoAxesCombined size={28}/><b>Relatórios analíticos</b><span>Os indicadores apresentados nesta fase usam apenas os dados carregados no CRM.</span></div></div></section> : activeModule === 'settings' ? <section className="module-page"><div className="module-section"><h2>Configurações</h2><p>Preferências e conexão do ConversaCRM.</p><div className="module-setting-row"><span><b>Conexão WhatsApp</b><small>Estado atual da sessão</small></span><strong>{connected ? 'Conectado' : 'Desconectado'}</strong><button onClick={connected ? disconnect : connect}>{connected ? 'Desconectar' : 'Conectar'}</button></div><div className="module-empty"><Settings size={28}/><b>Configurações do workspace</b><span>As configurações de usuários, permissões, etiquetas e integrações serão adicionadas em módulos próprios.</span></div></div></section> : activeModule === 'kanban' || activeModule === 'businesses' ? <section className="kanban-page">
           <div className="kanban-heading"><div><h2>Kanban de atendimentos</h2><p>Clique no cartão para abrir a conversa. Altere a etapa pelo seletor.</p></div><span>{conversations.filter(c => c.id !== 'demo-1').length} atendimentos</span></div>
           <div className="kanban-board">
             {kanbanStages.map(stage => {
@@ -566,7 +590,7 @@ export default function App() {
               </div>;
             })}
           </div>
-        </section> : showContacts ? <section className="contacts-page">
+        </section> : activeModule === 'contacts' || showContacts ? <section className="contacts-page">
           <div className="contacts-page-head">
             <div><h2>Contatos cadastrados</h2><p>Edite o nome e o telefone dos clientes salvos no CRM.</p></div>
             <button type="button" onClick={() => setShowContacts(false)}>Voltar às conversas</button>
