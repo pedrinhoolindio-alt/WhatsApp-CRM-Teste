@@ -778,6 +778,55 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       });
     }
 
+    const syncWhatsAppContacts = (items: any[]) => {
+      if (!Array.isArray(items) || items.length === 0) return;
+      let changed = false;
+      for (const item of items) {
+        const jid = typeof item?.id === 'string' ? item.id : typeof item?.jid === 'string' ? item.jid : '';
+        const whatsappName = typeof item?.name === 'string' && item.name.trim()
+          ? item.name.trim()
+          : typeof item?.notify === 'string' && item.notify.trim()
+            ? item.notify.trim()
+            : typeof item?.verifiedName === 'string' && item.verifiedName.trim()
+              ? item.verifiedName.trim()
+              : '';
+        if (!jid || !whatsappName) continue;
+
+        const phone = phoneFromJid(jid) || (typeof item?.phoneNumber === 'string' ? item.phoneNumber.replace(/\\D/g, '') : '');
+        const existing = [...contacts.values()].find(contact =>
+          contact.jid === jid || (phone && contact.phone === phone)
+        );
+        const id = existing?.id || contactKey(phone, jid);
+        const updated: StoredContact = {
+          id,
+          jid,
+          phone: phone || existing?.phone || '',
+          whatsappName,
+          crmName: existing?.crmName || '',
+          updatedAt: new Date().toISOString()
+        };
+        contacts.set(id, updated);
+        changed = true;
+
+        for (const conversation of conversations.values()) {
+          const matches = conversation.id === jid || (phone && conversation.phone.replace(/\\D/g, '') === phone);
+          if (matches && !updated.crmName) {
+            conversation.name = whatsappName;
+            io.emit('whatsapp:contact-updated', {
+              chatId: conversation.id,
+              name: whatsappName,
+              whatsappName,
+              phone: updated.phone
+            });
+          }
+        }
+      }
+      if (changed) persistContacts();
+    };
+
+    currentSocket.ev.on('contacts.upsert', (items: any[]) => syncWhatsAppContacts(items));
+    currentSocket.ev.on('contacts.update', (items: any[]) => syncWhatsAppContacts(items));
+
     currentSocket.ev.on('creds.update', () => {
       saveCredsQueue = saveCredsQueue
         .then(async () => {
