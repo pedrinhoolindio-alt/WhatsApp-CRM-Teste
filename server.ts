@@ -365,12 +365,7 @@ function normalizeIncomingMimeType(value: unknown, kind: MediaKind): string {
   };
 
   if (kind === 'document') return mime === 'application/pdf' ? 'application/pdf' : 'application/octet-stream';
-  return allowed[kind].includes(mime) ? mime : ({
-    image: 'image/jpeg',
-    video: 'video/mp4',
-    audio: 'audio/ogg',
-    sticker: 'image/webp'
-  } as const)[kind];
+  return allowed[kind].includes(mime) ? mime : 'application/octet-stream';
 }
 
 function extensionForIncomingMedia(kind: MediaKind, mimetype: string, originalName: string): string {
@@ -522,6 +517,22 @@ async function downloadIncomingAttachment(message: any, currentSocket: any): Pro
   }
 }
 
+function isViewOnceMessage(message: any): boolean {
+  let content = message?.message;
+
+  for (let depth = 0; depth < 5 && content; depth++) {
+    if (content.viewOnceMessage || content.viewOnceMessageV2 || content.viewOnceMessageV2Extension) {
+      return true;
+    }
+
+    const wrapped = content.ephemeralMessage?.message || content.documentWithCaptionMessage?.message;
+    if (!wrapped) break;
+    content = wrapped;
+  }
+
+  return false;
+}
+
 async function processIncomingMessage(item: any, type: string, currentSocket: any): Promise<void> {
   const messageTimestamp = Number(item?.messageTimestamp || 0) * 1000;
   if (type === 'append' && (!messageTimestamp || Date.now() - messageTimestamp > 2 * 60 * 1000)) return;
@@ -536,6 +547,15 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
   processingIncomingMessageIds.add(processingKey);
 
   try {
+    const viewOnce = isViewOnceMessage(item);
+    const mediaDescriptor = viewOnce ? null : getIncomingMediaDescriptor(item);
+    const existingConversation = conversations.get(jid);
+    const existingMessage = existingConversation?.messages.find(saved => saved.id === messageId);
+
+    // Eventos notify/append podem repetir uma mensagem já processada. Não baixe novamente
+    // um arquivo que já foi salvo; permita nova tentativa apenas quando a mídia não foi salva.
+    if (existingMessage?.attachment || viewOnce || (existingMessage && !mediaDescriptor)) return;
+
     const alternateJid = item.key?.remoteJidAlt;
     const phone = phoneFromJid(jid) || (typeof alternateJid === 'string' ? phoneFromJid(alternateJid) : '');
     console.log('[WhatsApp][incoming-chat]', {
@@ -548,69 +568,91 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
 
     const contact = upsertContact({ jid, phone, whatsappName: item.pushName || '' });
     const displayName = contact.crmName || contact.whatsappName || phone || 'Contato do WhatsApp';
-    let text = extractText(item);
-    let attachment: PublicMediaAttachment | undefined;
-    let attachmentError: string | undefined;
-
-    if (getIncomingMediaDescriptor(item)) {
-      try {
-        attachment = await downloadIncomingAttachment(item, currentSocket);
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        console.error('[CRM][media] Falha ao baixar anexo da mensagem:', { messageId, detail });
-        attachmentError = 'Não foi possível baixar este anexo. Peça ao contato para reenviar.';
-      }
-    }
-
+    const text = viewOnce
+      ? '[Mídia de visualização única — não armazenada]'
+      : extractText(item);
     const time = formatTime(messageTimestamp);
-    const message: StoredMessage = {
-      id: messageId,
-      fromMe: Boolean(item.key.fromMe),
-      text,
-      time,
-      ...(attachment ? { attachment } : {}),
-      ...(attachmentError ? { attachmentError } : {})
-    };
 
-    const existing = conversations.get(jid);
-    const fallbackName = phone || 'Contato do WhatsApp';
-    const conversation: StoredConversation = existing || {
+    const conversation: StoredConversation = existingConversation || {
       id: jid,
-      name: displayName || fallbackName,
+      name: displayName || phone || 'Contato do WhatsApp',
       phone,
       lastMessage: text,
       time,
       unread: 0,
       messages: []
     };
-    const existingMessageIndex = conversation.messages.findIndex(saved => saved.id === message.id);
 
-    if (existingMessageIndex >= 0) {
-      if (attachment || attachmentError) {
-        conversation.messages[existingMessageIndex] = {
-          ...conversation.messages[existingMessageIndex],
-          ...(attachment ? { attachment } : {}),
-          ...(attachmentError ? { attachmentError } : {})
-        };
-        conversations.set(jid, conversation);
-        io.emit('whatsapp:message-updated', {
-          chatId: jid,
-          id: message.id,
-          attachment,
-          attachmentError
-        });
-      }
-      return;
+    let message = conversation.messages.find(saved => saved.id === messageId);
+
+    if (!message) {
+      message = {
+        id: messageId,
+        fromMe: Boolean(item.key.fromMe),
+        text,
+        time
+      };
+
+      const mediaLabel = mediaDescriptor
+        ? mediaDescriptor.kind === 'image' ? 'Imagem'
+          : mediaDescriptor.kind === 'video' ? 'Vídeo'
+            : mediaDescriptor.kind === 'audio' ? 'Áudio'
+              : mediaDescriptor.kind === 'sticker' ? 'Figurinha' : 'Documento'
+        : '';
+
+      conversation.name = displayName || conversation.name;
+      conversation.phone = phone || conversation.phone;
+      conversation.lastMessage = mediaDescriptor ? '[' + mediaLabel + ']' : text;
+      conversation.time = time;
+      if (!message.fromMe) conversation.unread += 1;
+      conversation.messages.push(message);
+      conversations.set(jid, conversation);
+
+      // Registra a mensagem imediatamente para preservar a ordem da conversa,
+      // mesmo quando o download do anexo demorar.
+      io.emit('whatsapp:message', {
+        chatId: jid,
+        phone: conversation.phone,
+        name: conversation.name,
+        contact,
+        ...message
+      });
+    } else {
+      // Mensagem previamente recebida sem anexo: pode ser reprocessada para recuperar a mídia.
+      conversations.set(jid, conversation);
     }
 
-    conversation.name = displayName || conversation.name;
-    conversation.phone = phone || conversation.phone;
-    conversation.lastMessage = attachment ? `[${attachment.kind === 'image' ? 'Imagem' : attachment.kind === 'video' ? 'Vídeo' : attachment.kind === 'audio' ? 'Áudio' : attachment.kind === 'sticker' ? 'Figurinha' : 'Documento'}]` : text;
-    conversation.time = time;
-    if (!message.fromMe) conversation.unread += 1;
-    conversation.messages.push(message);
-    conversations.set(jid, conversation);
-    io.emit('whatsapp:message', { chatId: jid, phone: conversation.phone, name: conversation.name, contact, ...message });
+    if (!mediaDescriptor) return;
+
+    try {
+      const attachment = await downloadIncomingAttachment(item, currentSocket);
+      if (!attachment) return;
+
+      const savedMessage = conversation.messages.find(saved => saved.id === messageId);
+      if (!savedMessage) return;
+
+      savedMessage.attachment = attachment;
+      delete savedMessage.attachmentError;
+
+      io.emit('whatsapp:message-updated', {
+        chatId: jid,
+        id: messageId,
+        attachment
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error('[CRM][media] Falha ao baixar anexo da mensagem:', { messageId, detail });
+
+      const savedMessage = conversation.messages.find(saved => saved.id === messageId);
+      if (!savedMessage) return;
+
+      savedMessage.attachmentError = 'Não foi possível baixar este anexo. Peça ao contato para reenviar.';
+      io.emit('whatsapp:message-updated', {
+        chatId: jid,
+        id: messageId,
+        attachmentError: savedMessage.attachmentError
+      });
+    }
   } finally {
     processingIncomingMessageIds.delete(processingKey);
   }
