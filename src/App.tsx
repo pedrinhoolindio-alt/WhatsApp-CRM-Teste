@@ -312,6 +312,59 @@ export default function App() {
     }
   }
 
+  async function startConversationWithContact(contact: Contact) {
+    const phone = (contact.phone || '').replace(/\\D/g, '');
+    const contactNameToUse = contact.crmName || contact.name || contact.whatsappName || phone;
+
+    if (phone.length < 10 || phone.length > 15) {
+      setError('Este contato não possui um telefone válido com código do país e DDD. Edite o cadastro antes de iniciar a conversa.');
+      return;
+    }
+    if (!connected) {
+      setError('Conecte o WhatsApp antes de iniciar uma conversa.');
+      return;
+    }
+
+    const existing = conversations.find(item => item.phone.replace(/\\D/g, '') === phone);
+    if (existing) {
+      setActiveId(existing.id);
+      setConversations(prev => prev.map(item => item.id === existing.id ? { ...item, unread: 0 } : item));
+      setShowContacts(false);
+      setError('');
+      return;
+    }
+
+    setCreatingConversation(true);
+    setError('');
+    try {
+      const response = await fetch('/api/contacts/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone, name: contactNameToUse })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Não foi possível iniciar a conversa.');
+      const conversation: Conversation = {
+        id: data.jid,
+        name: data.name || contactNameToUse || phone,
+        phone,
+        whatsappName: data.whatsappName || contact.whatsappName || '',
+        lastMessage: 'Conversa iniciada pelo CRM',
+        time: 'Agora',
+        unread: 0,
+        messages: []
+      };
+      setConversations(prev => [conversation, ...prev.filter(item => item.id !== conversation.id && item.phone.replace(/\\D/g, '') !== phone)]);
+      setActiveId(conversation.id);
+      setShowContacts(false);
+      setMessage('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Falha ao iniciar conversa.');
+    } finally {
+      setCreatingConversation(false);
+    }
+  }
+
   async function openContacts() {
     setShowContacts(true);
     setLoadingContacts(true);
@@ -455,7 +508,10 @@ export default function App() {
                   <b>{contact.crmName || contact.name || contact.whatsappName || 'Contato sem nome'}</b>
                   <small>{contact.phone || 'Telefone não identificado'}{contact.whatsappName ? ' · WhatsApp: ' + contact.whatsappName : ''}</small>
                 </div>
-                <button type="button" onClick={() => beginEditContact(contact)}>Editar contato</button>
+                <div className="contact-row-actions">
+                  <button type="button" className="contact-chat-button" onClick={() => startConversationWithContact(contact)} disabled={creatingConversation || !connected} title={!connected ? 'Conecte o WhatsApp para conversar' : 'Abrir conversa com este contato'}><MessageCircle size={14}/> Conversar</button>
+                  <button type="button" onClick={() => beginEditContact(contact)}>Editar contato</button>
+                </div>
               </div>)}
             </div>}
         </section> : <section className="inbox">
