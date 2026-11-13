@@ -17,7 +17,7 @@ import baileysDefault, {
 import P from 'pino';
 import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
-import { authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, type CrmUser } from './src/auth.js';
+import { authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
 
 const makeWASocket: typeof baileysMakeWASocket =
   typeof baileysMakeWASocket === 'function'
@@ -1163,8 +1163,9 @@ app.post('/api/conversations/:id/assign', (req, res) => {
   const targetName = typeof req.body?.userName === 'string' ? req.body.userName.trim().slice(0, 100) : '';
   if (!targetId) assignments.set(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
   else {
-    if (!targetName) return res.status(400).json({ error: 'Nome do atendente não informado.' });
-    assignments.set(conversation.id, { assignedTo: targetId, assignedName: targetName, assignedAt: new Date().toISOString(), status: 'in_progress' });
+    const target = activeUserById(targetId);
+    if (!target || target.role !== 'agent') return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
+    assignments.set(conversation.id, { assignedTo: target.id, assignedName: target.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
   }
   saveAssignments(); emitConversationHistory();
   return res.json({ ok: true, conversation: withAssignment(conversation) });
