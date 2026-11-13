@@ -4,9 +4,10 @@ import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { Server } from 'socket.io';
+import { campaignEngine } from './src/campaigns/engine.js';
 import baileysDefault, {
   makeWASocket as baileysMakeWASocket,
   DisconnectReason,
@@ -648,6 +649,11 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
         ? '[Mídia temporária — não armazenada]'
         : extractText(item);
     const time = formatTime(messageTimestamp);
+    if (!item.key?.fromMe && phone && text && !text.startsWith('[')) {
+      void campaignEngine.recordInbound(phone, text).catch(error => {
+        console.error('[Campaigns] Falha ao registrar resposta/opt-out:', error instanceof Error ? error.message : error);
+      });
+    }
 
     const conversation: StoredConversation = existingConversation || {
       id: jid,
@@ -1071,6 +1077,12 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
           hasReceipt: Array.isArray((update as any).userReceipt) && (update as any).userReceipt.length > 0
         });
 
+        if (messageId && ['sent', 'delivered', 'read', 'failed', 'unknown'].includes(statusName)) {
+          void campaignEngine.updateDeliveryStatus(messageId, statusName as 'sent' | 'delivered' | 'read' | 'failed' | 'unknown').catch(error => {
+            console.error('[Campaigns] Falha ao atualizar KPI de entrega:', error instanceof Error ? error.message : error);
+          });
+        }
+
         if (messageId) {
           const owningConversation = [...conversations.values()].find(conversation => conversation.messages.some(message => message.id === messageId));
           if (owningConversation) emitConversationEvent('whatsapp:message-status', {
@@ -1092,6 +1104,64 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
     throw error;
   }
 }
+
+function requireCampaignApiToken(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const expected = process.env.CRM_CAMPAIGNS_API_TOKEN || '';
+  const supplied = String(req.headers.authorization || '').replace(/^Bearer\\s+/i, '') || String(req.headers['x-crm-campaign-token'] || '');
+  const expectedBuffer = Buffer.from(expected);
+  const suppliedBuffer = Buffer.from(supplied);
+  if (!expected) return res.status(503).json({ error: 'Configure CRM_CAMPAIGNS_API_TOKEN antes de habilitar as rotas de campanha.' });
+  if (expectedBuffer.length !== suppliedBuffer.length || !timingSafeEqual(expectedBuffer, suppliedBuffer)) {
+    return res.status(401).json({ error: 'Token de integração inválido.' });
+  }
+  next();
+}
+
+app.post('/api/campaigns', requireCampaignApiToken, async (req, res) => {
+  try {
+    if (!campaignEngine.isAvailable()) return res.status(503).json({ error: 'Configure FIRESTORE_PROJECT_ID e as permissões do Firestore.' });
+    const result = await campaignEngine.createCampaign({
+      name: req.body?.name,
+      message: req.body?.message,
+      recipients: req.body?.recipients
+    });
+    return res.status(201).json({ ok: true, campaign: result });
+  } catch (error) {
+    return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível criar a campanha.' });
+  }
+});
+
+app.get('/api/campaigns/:id/report', requireCampaignApiToken, async (req, res) => {
+  try { return res.json(await campaignEngine.report(req.params.id)); }
+  catch (error) { return res.status(404).json({ error: error instanceof Error ? error.message : 'Relatório indisponível.' }); }
+});
+
+app.post('/api/campaigns/:id/pause', requireCampaignApiToken, async (req, res) => {
+  try { return res.json({ ok: true, ...(await campaignEngine.setCampaignStatus(req.params.id, 'paused')) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível pausar.' }); }
+});
+
+app.post('/api/campaigns/:id/resume', requireCampaignApiToken, async (req, res) => {
+  try { return res.json({ ok: true, ...(await campaignEngine.setCampaignStatus(req.params.id, 'active')) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível retomar.' }); }
+});
+
+app.post('/api/campaigns/:id/cancel', requireCampaignApiToken, async (req, res) => {
+  try { return res.json({ ok: true, ...(await campaignEngine.setCampaignStatus(req.params.id, 'cancelled')) }); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível cancelar.' }); }
+});
+
+app.post('/api/campaigns/:id/conversions', requireCampaignApiToken, async (req, res) => {
+  try {
+    const conversion = await campaignEngine.addConversion(req.params.id, {
+      phone: req.body?.phone, amount: req.body?.amount,
+      product: req.body?.product, outcome: req.body?.outcome, notes: req.body?.notes
+    });
+    return res.status(201).json({ ok: true, conversion });
+  } catch (error) {
+    return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível registrar a conversão.' });
+  }
+});
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -1473,6 +1543,18 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`WhatsApp CRM disponível na porta ${PORT}`);
+    campaignEngine.startWorker(
+      () => Boolean(sock && isConnected),
+      async (phone, text) => {
+        if (!sock || !isConnected) throw new Error('WhatsApp desconectado.');
+        const recipientJid = await resolveRecipientJidFromPhone(phone);
+        if (!recipientJid) throw new Error('O WhatsApp não confirmou este telefone como destinatário.');
+        const sent = await sock.sendMessage(recipientJid, { text });
+        if (sent) cacheMessageForRetry(sent);
+        if (!sent?.key?.id) throw new Error('O Baileys não retornou o identificador da mensagem.');
+        return { messageId: sent.key.id, jid: recipientJid };
+      }
+    );
     try {
       const credsFile = path.join(AUTH_DIR, 'creds.json');
       if (fs.existsSync(credsFile)) {
