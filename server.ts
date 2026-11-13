@@ -1088,7 +1088,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
         });
 
         if (messageId && ['sent', 'delivered', 'read', 'failed', 'unknown'].includes(statusName)) {
-          void campaignEngine.updateDeliveryStatus(messageId, statusName as 'sent' | 'delivered' | 'read' | 'failed' | 'unknown').catch(error => {
+          void campaignEngine.updateDeliveryStatus(messageId, statusName as 'sent' | 'delivered' | 'read' | 'failed' | 'unknown', phoneFromJid(item.key?.remoteJid) || phoneFromJid(item.key?.remoteJidAlt)).catch(error => {
             console.error('[Campaigns] Falha ao atualizar KPI de entrega:', error instanceof Error ? error.message : error);
           });
         }
