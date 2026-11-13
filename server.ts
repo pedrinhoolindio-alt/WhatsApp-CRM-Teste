@@ -394,6 +394,7 @@ function extensionForIncomingMedia(kind: MediaKind, mimetype: string, originalNa
   };
 
   if (kind === 'document') {
+    if (mimetype === 'application/pdf') return '.pdf';
     const extension = path.extname(originalName).toLowerCase();
     return /^\.[a-z0-9]{1,10}$/.test(extension) ? extension : mimeExtensions[mimetype] || '.bin';
   }
@@ -422,8 +423,11 @@ function getIncomingMediaDescriptor(message: any): { kind: MediaKind; originalNa
     document: 'documento.bin',
     sticker: 'figurinha.webp'
   };
-  const originalName = sanitizeIncomingFilename(media.fileName, fallbackNames[candidate.kind]);
   const mimetype = normalizeIncomingMimeType(media.mimetype, candidate.kind);
+  const fallbackName = mimetype === 'application/octet-stream'
+    ? fallbackNames[candidate.kind].replace(/\.[a-z0-9]+$/i, '.bin')
+    : fallbackNames[candidate.kind];
+  const originalName = sanitizeIncomingFilename(media.fileName, fallbackName);
 
   return {
     kind: candidate.kind,
