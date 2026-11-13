@@ -1163,6 +1163,55 @@ app.put('/api/contacts/:id', async (req, res) => {
   }
 });
 
+app.post('/api/messages/send-media', express.raw({ type: '*/*', limit: '50mb' }), async (req, res) => {
+  if (!sock || !isConnected) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
+  if (!Buffer.isBuffer(req.body) || req.body.length === 0) return res.status(400).json({ error: 'Selecione um arquivo antes de enviar.' });
+  const requestedJid = typeof req.query.jid === 'string' ? req.query.jid.trim() : '';
+  const digits = typeof req.query.to === 'string' ? req.query.to.replace(/\D/g, '') : '';
+  const rawName = typeof req.headers['x-file-name'] === 'string' ? req.headers['x-file-name'] : 'arquivo';
+  let originalName = 'arquivo';
+  try { originalName = sanitizeIncomingFilename(decodeURIComponent(rawName), 'arquivo'); } catch { originalName = sanitizeIncomingFilename(rawName, 'arquivo'); }
+  const mimetype = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'].split(';')[0].trim().toLowerCase().slice(0, 120) : 'application/octet-stream';
+  const rawCaption = typeof req.headers['x-caption'] === 'string' ? req.headers['x-caption'] : '';
+  let caption = '';
+  try { caption = decodeURIComponent(rawCaption).slice(0, 1000); } catch { caption = rawCaption.slice(0, 1000); }
+  const kind: Exclude<MediaKind, 'sticker'> = mimetype.startsWith('image/') ? 'image' : mimetype.startsWith('video/') ? 'video' : mimetype.startsWith('audio/') ? 'audio' : 'document';
+  try {
+    let recipientJid = '';
+    if (digits.length >= 10 && digits.length <= 15) {
+      const resolved = await resolveRecipientJidFromPhone(digits);
+      if (resolved) recipientJid = resolved;
+      else if (validRecipientJid(requestedJid)) recipientJid = requestedJid;
+      else return res.status(422).json({ error: 'O WhatsApp não confirmou este número como destinatário.' });
+    } else if (validRecipientJid(requestedJid)) recipientJid = requestedJid;
+    else return res.status(422).json({ error: 'Esta conversa não possui um destinatário válido para envio.' });
+    const buffer = req.body as Buffer;
+    const payload: Record<string, any> = kind === 'image' ? { image: buffer, mimetype, ...(caption ? { caption } : {}) } : kind === 'video' ? { video: buffer, mimetype, ...(caption ? { caption } : {}) } : kind === 'audio' ? { audio: buffer, mimetype, ptt: false } : { document: buffer, mimetype, fileName: originalName, ...(caption ? { caption } : {}) };
+    const id = randomUUID();
+    const storageName = id + extensionForIncomingMedia(kind, mimetype, originalName);
+    const finalPath = path.join(MEDIA_DIR, storageName);
+    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    await fs.promises.writeFile(finalPath, buffer, { flag: 'wx' });
+    const stored: StoredMediaAttachment = { id, kind, originalName, mimetype, size: buffer.length, url: '/api/media/' + id, createdAt: new Date().toISOString(), storageName };
+    try {
+      mediaFiles.set(id, stored);
+      persistMediaIndex();
+      const sent = await sock.sendMessage(recipientJid, payload);
+      if (sent) cacheMessageForRetry(sent);
+      if (!sent?.key?.id) throw new Error('O WhatsApp não confirmou o envio do arquivo.');
+      return res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp', attachment: toPublicMediaAttachment(stored) });
+    } catch (error) {
+      mediaFiles.delete(id);
+      await fs.promises.rm(finalPath, { force: true }).catch(() => undefined);
+      try { persistMediaIndex(); } catch (persistError) { console.error('[CRM][media] Falha ao reverter índice:', persistError); }
+      throw error;
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Não foi possível enviar o arquivo.';
+    console.error('[WhatsApp][send-media] Falha no envio:', error);
+    return res.status(502).json({ error: message });
+  }
+});
 app.post('/api/messages/send', async (req, res) => {
   if (!sock || !isConnected) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
   const { jid: requestedJid, to, text } = req.body || {};
