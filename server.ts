@@ -1192,6 +1192,11 @@ app.get('/api/media/:id', (req, res) => {
 
   const media = mediaFiles.get(id);
   if (!media) return res.status(404).json({ error: 'Anexo não encontrado.' });
+  const actor = currentUser(req);
+  if (actor.role === 'agent') {
+    const owningConversation = [...conversations.values()].find(conversation => conversation.messages.some(message => message.attachment?.id === id));
+    if (!owningConversation || !canViewConversation(actor, owningConversation)) return res.status(403).json({ error: 'Você não tem acesso a este anexo.' });
+  }
 
   const mediaRoot = path.resolve(MEDIA_DIR);
   const filePath = path.resolve(MEDIA_DIR, media.storageName);
@@ -1264,6 +1269,11 @@ app.get('/api/contacts', (req, res) => {
 
 app.put('/api/contacts/:id', async (req, res) => {
   const id = req.params.id;
+  const actor = currentUser(req);
+  if (actor.role === 'agent') {
+    const linked = [...conversations.values()].find(conversation => conversation.id === id || conversation.phone === id || conversation.id === contacts.get(id)?.jid);
+    if (!linked || !canViewConversation(actor, linked)) return res.status(403).json({ error: 'Você não tem acesso a este contato.' });
+  }
   const existing = contacts.get(id) || [...contacts.values()].find(contact =>
     contact.jid === id || (contact.phone && contact.phone === id)
   );
