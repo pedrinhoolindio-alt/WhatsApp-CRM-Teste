@@ -702,7 +702,6 @@ function cleanupSocket(target: ReturnType<typeof makeWASocket> | null) {
     target.ev.removeAllListeners('messages.upsert');
     target.ev.removeAllListeners('contacts.upsert');
     target.ev.removeAllListeners('contacts.update');
-    target.ev.removeAllListeners('contacts.set');
     target.end(undefined);
   } catch {}
 }
@@ -851,10 +850,6 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
 
     currentSocket.ev.on('contacts.upsert', (items: any[]) => syncWhatsAppContacts(items));
     currentSocket.ev.on('contacts.update', (items: any[]) => syncWhatsAppContacts(items));
-    currentSocket.ev.on('contacts.set', (payload: any) => {
-      const items = Array.isArray(payload) ? payload : payload?.contacts;
-      syncWhatsAppContacts(items || []);
-    });
 
     currentSocket.ev.on('creds.update', () => {
       saveCredsQueue = saveCredsQueue
