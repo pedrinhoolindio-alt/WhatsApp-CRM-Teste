@@ -892,7 +892,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
           contact.updatedAt = new Date().toISOString();
           staleNamesRemoved = true;
           for (const conversation of conversations.values()) {
-            if (conversation.phone && contact.phone && conversation.phone.replace(/\\D/g, '') === contact.phone.replace(/\\D/g, '')) {
+            if (conversation.phone && contact.phone && conversation.phone.replace(/\D/g, '') === contact.phone.replace(/\D/g, '')) {
               conversation.name = contact.crmName || contact.phone;
               emitConversationEvent('whatsapp:contact-updated', {
                 chatId: conversation.id,
@@ -1271,8 +1271,8 @@ app.post('/api/contacts/start', async (req, res) => {
 app.get('/api/contacts', (req, res) => {
   const actor = currentUser(req);
   if (actor.role !== 'agent') return res.json([...contacts.values()]);
-  const allowed = new Set(visibleConversations(actor).map(conversation => conversation.phone.replace(/\\D/g, '')).filter(Boolean));
-  res.json([...contacts.values()].filter(contact => allowed.has(contact.phone.replace(/\\D/g, ''))));
+  const allowed = new Set(visibleConversations(actor).map(conversation => conversation.phone.replace(/\D/g, '')).filter(Boolean));
+  res.json([...contacts.values()].filter(contact => allowed.has(contact.phone.replace(/\D/g, ''))));
 });
 
 app.put('/api/contacts/:id', async (req, res) => {
@@ -1376,7 +1376,7 @@ app.post('/api/messages/send-media', express.raw({ type: '*/*', limit: '50mb' })
       else return res.status(422).json({ error: 'O WhatsApp não confirmou este número como destinatário.' });
     } else if (validRecipientJid(requestedJid)) recipientJid = requestedJid;
     else return res.status(422).json({ error: 'Esta conversa não possui um destinatário válido para envio.' });
-    const linkedConversation = [...conversations.values()].find(conversation => conversation.id === requestedJid || (digits && conversation.phone.replace(/\\D/g, '') === digits));
+    const linkedConversation = [...conversations.values()].find(conversation => conversation.id === requestedJid || (digits && conversation.phone.replace(/\D/g, '') === digits));
     if (!linkedConversation || !canViewConversation(actor, linkedConversation)) return res.status(403).json({ error: 'Você não tem acesso a este atendimento.' });
     const buffer = req.body as Buffer;
     const payload: Record<string, any> = kind === 'image' ? { image: buffer, mimetype, ...(caption ? { caption } : {}) } : kind === 'video' ? { video: buffer, mimetype, ...(caption ? { caption } : {}) } : kind === 'audio' ? { audio: buffer, mimetype, ptt: false } : { document: buffer, mimetype, fileName: originalName, ...(caption ? { caption } : {}) };
@@ -1433,7 +1433,7 @@ app.post('/api/messages/send', async (req, res) => {
       return res.status(422).json({ error: 'Esta conversa não possui um número de telefone confirmado para envio. Atualize o cadastro do cliente.' });
     }
 
-    const linkedConversation = [...conversations.values()].find(conversation => conversation.id === requested || (digits && conversation.phone.replace(/\\D/g, '') === digits));
+    const linkedConversation = [...conversations.values()].find(conversation => conversation.id === requested || (digits && conversation.phone.replace(/\D/g, '') === digits));
     if (!linkedConversation || !canViewConversation(actor, linkedConversation)) return res.status(403).json({ error: 'Você não tem acesso a este atendimento.' });
 
     console.log('[WhatsApp][send] Resolved recipient', {
