@@ -53,7 +53,10 @@ O projeto foi estruturado para importação de código, mas a conexão Baileys p
 - Sem banco de dados: conversas em memória são perdidas ao reiniciar.
 - A etapa atual recebe anexos, mas ainda não envia arquivos pelo CRM.
 - Limite padrão de recebimento: 50 MB por anexo (configurável por WHATSAPP_MAX_INCOMING_MEDIA_MB).
-- A rota de anexos usa identificadores aleatórios, mas o MVP ainda não possui autenticação de usuários; não exponha o servidor publicamente com dados reais.
+- O MVP recebe anexos em conversas individuais; mensagens de grupos não são processadas.
+- Conteúdos enviados como visualização única não são baixados nem armazenados pelo CRM.
+- Formatos de mídia reconhecidos são pré-visualizados; formatos desconhecidos ou não suportados aparecem como arquivo para download.
+- A rota de anexos e as demais APIs ainda não possuem autenticação/autorização. O servidor escuta em todas as interfaces de rede; mantenha-o em ambiente local/rede confiável e não exponha o endereço/porta à internet ou a redes não confiáveis.
 - Sem atribuição de atendentes, etiquetas persistentes ou autenticação de usuários.
 - O QR Code e a sessão dependem do tempo de vida do servidor.
 
