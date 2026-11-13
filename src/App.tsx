@@ -3,7 +3,7 @@ import { io, Socket } from 'socket.io-client';
 import {
   MessageCircle, Search, Send, Paperclip, MoreVertical, Phone, Video,
   Check, CheckCheck, Wifi, WifiOff, Smartphone, RefreshCw, LogOut, Plus,
-  PanelLeftClose, UserRound, QrCode, AlertCircle, FileText, Download
+  PanelLeftClose, UserRound, QrCode, AlertCircle, FileText, Download, Columns3
 } from 'lucide-react';
 
 type MessageDeliveryStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'played' | 'failed' | 'unknown';
@@ -61,6 +61,15 @@ type Conversation = {
   time: string; unread: number; online?: boolean; messages: Message[];
 };
 
+type KanbanStage = 'novo' | 'andamento' | 'aguardando' | 'finalizado';
+const kanbanStages: { id: KanbanStage; label: string }[] = [
+  { id: 'novo', label: 'Novo atendimento' },
+  { id: 'andamento', label: 'Em andamento' },
+  { id: 'aguardando', label: 'Aguardando cliente' },
+  { id: 'finalizado', label: 'Finalizado' }
+];
+const kanbanStorageKey = 'conversacrm-kanban-v1';
+
 const initialConversations: Conversation[] = [
   { id: 'demo-1', name: 'Contato de demonstração', phone: '5585999990000', lastMessage: 'As mensagens recebidas aparecerão aqui.', time: 'Agora', unread: 0, messages: [
     { id: 'm1', fromMe: false, text: 'Olá! Esta é uma conversa de demonstração.', time: '10:30' },
@@ -86,6 +95,16 @@ export default function App() {
   const [editingContact, setEditingContact] = useState(false);
   const [editingContactId, setEditingContactId] = useState('');
   const [showContacts, setShowContacts] = useState(false);
+  const [showKanban, setShowKanban] = useState(false);
+  const [kanbanByPhone, setKanbanByPhone] = useState<Record<string, KanbanStage>>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(kanbanStorageKey) || '{}');
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+      return Object.fromEntries(Object.entries(raw).filter(([key, value]) =>
+        /^\\d{10,15}$/.test(key) && kanbanStages.some(stage => stage.id === value)
+      )) as Record<string, KanbanStage>;
+    } catch { return {}; }
+  });
   const [contactsList, setContactsList] = useState<Contact[]>([]);
   const [loadingContacts, setLoadingContacts] = useState(false);
   const [contactName, setContactName] = useState('');
@@ -97,6 +116,21 @@ export default function App() {
   const [newContactPhone, setNewContactPhone] = useState('');
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [messageStatusById, setMessageStatusById] = useState<Record<string, { status: MessageDeliveryStatus; errorCode?: string }>>({});
+
+  useEffect(() => {
+    try { localStorage.setItem(kanbanStorageKey, JSON.stringify(kanbanByPhone)); } catch { /* Browser storage may be unavailable */ }
+  }, [kanbanByPhone]);
+
+  const kanbanPhone = (phone: string) => phone.replace(/\\D/g, '');
+  function moveKanbanCard(phone: string, stage: KanbanStage) {
+    const key = kanbanPhone(phone);
+    if (key) setKanbanByPhone(prev => ({ ...prev, [key]: stage }));
+  }
+  function openFromKanban(id: string) {
+    setShowKanban(false);
+    setShowContacts(false);
+    openConversation(id);
+  }
 
   const active = conversations.find(c => c.id === activeId);
   useEffect(() => { setContactName(active?.name || ''); setContactPhone(active?.phone || ''); setEditingContact(false); }, [activeId]);
@@ -488,8 +522,9 @@ export default function App() {
         <div className="brand"><div className="brand-icon"><MessageCircle size={22}/></div><div><strong>Conversa<span>CRM</span></strong><small>PAINEL DE ATENDIMENTO</small></div></div>
         <div className="profile-row"><div className="avatar user-avatar"><UserRound size={20}/></div><div className="profile-copy"><b>Central de atendimento</b><small>Workspace de teste</small></div><MoreVertical size={18} className="muted"/></div>
         <div className="side-label">MENU PRINCIPAL</div>
-        <button className={"nav-item " + (!showContacts ? "selected" : "")} onClick={() => setShowContacts(false)}><MessageCircle size={18}/> Conversas <span className="nav-count">{conversations.length}</span></button>
-        <button className={"nav-item " + (showContacts ? "selected" : "")} onClick={openContacts}><UserRound size={18}/> Contatos</button>
+        <button className={"nav-item " + (!showContacts && !showKanban ? "selected" : "")} onClick={() => { setShowContacts(false); setShowKanban(false); }}><MessageCircle size={18}/> Conversas <span className="nav-count">{conversations.length}</span></button>
+        <button className={"nav-item " + (showContacts ? "selected" : "")} onClick={() => { setShowKanban(false); openContacts(); }}><UserRound size={18}/> Contatos</button>
+        <button className={"nav-item " + (showKanban ? "selected" : "")} onClick={() => { setShowKanban(true); setShowContacts(false); }}><Columns3 size={18}/> Kanban <span className="nav-count">{conversations.filter(c => c.id !== 'demo-1').length}</span></button>
         <div className="side-bottom">
           <div className="connection-card">
             <div className="connection-title"><span className={connected ? 'dot green' : 'dot'}></span><b>WhatsApp</b><span className="connection-state">{connected ? 'Online' : 'Offline'}</span></div>
@@ -504,9 +539,34 @@ export default function App() {
       </aside>
 
       <main className="main-panel">
-        <header className="topbar"><div><div className="breadcrumb">Workspace <span>/</span> <b>Conversas</b></div><h1>Central de conversas</h1><p>Gerencie seus atendimentos em um só lugar.</p></div><div className="top-status"><span className={connected ? 'dot green' : 'dot'}></span>{status}</div></header>
+        <header className="topbar"><div><div className="breadcrumb">Workspace <span>/</span> <b>{showKanban ? 'Kanban' : showContacts ? 'Contatos' : 'Conversas'}</b></div><h1>Central de conversas</h1><p>Gerencie seus atendimentos em um só lugar.</p></div><div className="top-status"><span className={connected ? 'dot green' : 'dot'}></span>{status}</div></header>
         {error && <div className="error-banner"><AlertCircle size={17}/>{error}<button onClick={() => setError('')}>Fechar</button></div>}
-        {showContacts ? <section className="contacts-page">
+        {showKanban ? <section className="kanban-page">
+          <div className="kanban-heading"><div><h2>Kanban de atendimentos</h2><p>Clique no cartão para abrir a conversa. Altere a etapa pelo seletor.</p></div><span>{conversations.filter(c => c.id !== 'demo-1').length} atendimentos</span></div>
+          <div className="kanban-board">
+            {kanbanStages.map(stage => {
+              const cards = conversations.filter(c => c.id !== 'demo-1' && (kanbanByPhone[kanbanPhone(c.phone)] || 'novo') === stage.id);
+              return <div className="kanban-column" key={stage.id}>
+                <div className="kanban-column-title"><strong>{stage.label}</strong><span>{cards.length}</span></div>
+                <div className="kanban-column-cards">
+                  {cards.map(c => <div className="kanban-card" key={c.id}>
+                    <button type="button" className="kanban-card-open" onClick={() => openFromKanban(c.id)} title={'Abrir conversa com ' + c.name}>
+                      <span className="kanban-card-person"><span className="avatar contact-avatar">{(c.name || '?').slice(0,1).toUpperCase()}</span><span><b>{c.name || c.phone}</b><small>{c.phone}</small></span></span>
+                      <span className="kanban-card-preview">{c.lastMessage || 'Sem mensagens'}</span>
+                      <span className="kanban-card-meta">{c.unread > 0 ? c.unread + ' não lida(s)' : 'Abrir conversa'} · {c.time}</span>
+                    </button>
+                    <label className="kanban-move-label">Etapa
+                      <select aria-label={'Etapa de ' + c.name} value={stage.id} onChange={e => moveKanbanCard(c.phone, e.target.value as KanbanStage)}>
+                        {kanbanStages.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+                      </select>
+                    </label>
+                  </div>)}
+                  {cards.length === 0 && <p className="kanban-empty">Nenhum atendimento nesta etapa.</p>}
+                </div>
+              </div>;
+            })}
+          </div>
+        </section> : showContacts ? <section className="contacts-page">
           <div className="contacts-page-head">
             <div><h2>Contatos cadastrados</h2><p>Edite o nome e o telefone dos clientes salvos no CRM.</p></div>
             <button type="button" onClick={() => setShowContacts(false)}>Voltar às conversas</button>
