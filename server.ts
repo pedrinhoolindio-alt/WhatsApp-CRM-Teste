@@ -347,9 +347,9 @@ function sanitizeIncomingFilename(value: unknown, fallback: string): string {
   const raw = typeof value === 'string' && value.trim() ? value : fallback;
   const leaf = raw.replace(/\\/g, '/').split('/').pop() || fallback;
   const cleaned = leaf
-    .replace(/[\\u0000-\\u001f\\u007f]/g, '')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
     .replace(/[<>:"|?*]/g, '_')
-    .replace(/^\\.+/, '')
+    .replace(/^\.+/, '')
     .trim()
     .slice(0, 120);
   return cleaned || fallback;
@@ -400,7 +400,7 @@ function extensionForIncomingMedia(kind: MediaKind, mimetype: string, originalNa
 
   if (kind === 'document') {
     const extension = path.extname(originalName).toLowerCase();
-    return /^\\.[a-z0-9]{1,10}$/.test(extension) ? extension : mimeExtensions[mimetype] || '.bin';
+    return /^\.[a-z0-9]{1,10}$/.test(extension) ? extension : mimeExtensions[mimetype] || '.bin';
   }
   return mimeExtensions[mimetype] || (kind === 'sticker' ? '.webp' : '.bin');
 }
