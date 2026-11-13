@@ -56,10 +56,13 @@ function fortalezaWindowOpen(now = new Date()): boolean {
   return ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(day) && minutes >= 510 && minutes < 1110;
 }
 function renderTemplate(template: string, recipient: RecipientInput): string {
+  const variables = Object.fromEntries(
+    Object.entries(recipient.variables || {}).map(([key, value]) => [key, value === null || value === undefined ? '' : String(value)])
+  );
   const values: Record<string, string> = {
     nome: recipient.name || '',
     telefone: recipient.phone,
-    ...(recipient.variables || {})
+    ...variables
   };
   return template.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_match, key: string) => {
     const value = values[key];
