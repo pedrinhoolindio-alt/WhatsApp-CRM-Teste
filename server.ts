@@ -17,7 +17,7 @@ import baileysDefault, {
 import P from 'pino';
 import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
-import { authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser } from './src/auth.js';
+import { authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, type CrmUser } from './src/auth.js';
 
 const makeWASocket: typeof baileysMakeWASocket =
   typeof baileysMakeWASocket === 'function'
@@ -92,9 +92,50 @@ type StoredConversation = {
   time: string;
   unread: number;
   messages: StoredMessage[];
+  assignedTo?: string | null;
+  assignedName?: string | null;
+  assignedAt?: string | null;
+  status?: 'queue' | 'in_progress' | 'waiting' | 'closed';
 };
 
 const conversations = new Map<string, StoredConversation>();
+const ASSIGNMENTS_FILE = path.join(process.env.CRM_DATA_DIR || path.join(__dirname, 'data'), 'conversation-assignments.json');
+type AssignmentRecord = { assignedTo: string | null; assignedName: string | null; assignedAt: string | null; status: 'queue' | 'in_progress' | 'waiting' | 'closed' };
+const assignments = new Map<string, AssignmentRecord>();
+function loadAssignments() {
+  try {
+    fs.mkdirSync(path.dirname(ASSIGNMENTS_FILE), { recursive: true });
+    const rows = JSON.parse(fs.readFileSync(ASSIGNMENTS_FILE, 'utf8'));
+    if (rows && typeof rows === 'object' && !Array.isArray(rows)) for (const [id, value] of Object.entries(rows)) {
+      const item = value as any;
+      if (item && ['queue', 'in_progress', 'waiting', 'closed'].includes(item.status)) assignments.set(id, { assignedTo: typeof item.assignedTo === 'string' ? item.assignedTo : null, assignedName: typeof item.assignedName === 'string' ? item.assignedName : null, assignedAt: typeof item.assignedAt === 'string' ? item.assignedAt : null, status: item.status });
+    }
+  } catch { /* Assignment file is created on first update. */ }
+}
+function saveAssignments() {
+  fs.mkdirSync(path.dirname(ASSIGNMENTS_FILE), { recursive: true });
+  const temp = ASSIGNMENTS_FILE + '.tmp';
+  fs.writeFileSync(temp, JSON.stringify(Object.fromEntries(assignments), null, 2), { mode: 0o600 });
+  fs.renameSync(temp, ASSIGNMENTS_FILE);
+}
+function withAssignment(conversation: StoredConversation): StoredConversation {
+  const a = assignments.get(conversation.id);
+  return { ...conversation, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue' };
+}
+function canViewConversation(user: CrmUser, conversation: StoredConversation) {
+  const a = assignments.get(conversation.id);
+  return user.role !== 'agent' || !a?.assignedTo || a.assignedTo === user.id;
+}
+function visibleConversations(user: CrmUser) { return [...conversations.values()].filter(c => canViewConversation(user, c)).map(withAssignment); }
+function emitConversationEvent(event: string, payload: any, chatId: string) {
+  const conversation = conversations.get(chatId); if (!conversation) return;
+  for (const client of io.sockets.sockets.values()) { const user = client.data.crmUser as CrmUser | undefined; if (user && canViewConversation(user, conversation)) client.emit(event, payload); }
+}
+function emitConversationHistory() {
+  for (const client of io.sockets.sockets.values()) { const user = client.data.crmUser as CrmUser | undefined; if (user) client.emit('whatsapp:history', visibleConversations(user)); }
+}
+function loadAssignmentsOnce() { loadAssignments(); }
+loadAssignmentsOnce();
 
 // Retry counters are kept outside the socket so they survive Baileys socket restarts.
 const retryCounterEntries = new Map<string, { value: number; expiresAt: number }>();
