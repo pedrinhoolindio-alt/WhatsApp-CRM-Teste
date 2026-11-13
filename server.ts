@@ -17,6 +17,7 @@ import baileysDefault, {
 import P from 'pino';
 import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
+import { authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI } from './src/auth.js';
 
 const makeWASocket: typeof baileysMakeWASocket =
   typeof baileysMakeWASocket === 'function'
@@ -34,6 +35,16 @@ const io = new Server(server, { cors: { origin: true, credentials: true } });
 
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
+
+// Rotas públicas de autenticação. Todo o restante da API exige sessão válida.
+app.post('/api/auth/login', loginUser);
+app.post('/api/auth/logout', logoutUser);
+app.get('/api/auth/me', whoAmI);
+app.use('/api', (req, res, next) => {
+  if (req.path === '/health' || req.path.startsWith('/auth/')) return next();
+  return authenticateRequest(req, res, next);
+});
+
 
 const PORT = Number(process.env.PORT || 3000);
 const AUTH_DIR = process.env.WHATSAPP_AUTH_DIR || path.join(__dirname, '.baileys_auth');
@@ -1329,6 +1340,13 @@ app.post('/api/messages/send', async (req, res) => {
   }
 });
 
+io.use((socket, next) => {
+  const user = authenticateSocket(socket.handshake.headers.cookie);
+  if (!user) return next(new Error('Não autenticado'));
+  socket.data.crmUser = user;
+  next();
+});
+
 io.on('connection', (socket) => {
   socket.emit('whatsapp:status', {
     connected: isConnected,
@@ -1336,7 +1354,7 @@ io.on('connection', (socket) => {
     status: isConnected ? 'connected' : isStarting ? 'connecting' : 'disconnected'
   });
 
-  if (latestQr) socket.emit('whatsapp:qr', latestQr);
+  if (latestQr && socket.data.crmUser?.role === 'admin') socket.emit('whatsapp:qr', latestQr);
   socket.emit('whatsapp:history', [...conversations.values()]);
 });
 
