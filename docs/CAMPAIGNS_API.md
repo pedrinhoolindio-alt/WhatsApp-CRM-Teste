@@ -15,7 +15,7 @@ Este módulo adiciona processamento de campanhas em segundo plano ao servidor ex
 5. Configurar o Cloud Run com CPU alocada durante todo o ciclo de vida da instância (CPU always allocated / no CPU throttling), pois o worker executa em segundo plano. Manter pelo menos uma instância mínima ativa (min instances = 1), ou executar o worker em um serviço dedicado sempre ativo.
 6. Não usar disco local do Cloud Run para persistir campanhas ou filas.
 
-O worker só inicia quando `FIRESTORE_PROJECT_ID` estiver definido. Em ambiente local, configure Application Default Credentials do Google Cloud.
+O worker só inicia quando `FIRESTORE_PROJECT_ID` estiver definido. A campanha não deve ser iniciada em produção antes de validar o ambiente Firestore e testar com destinatários internos autorizados. Em ambiente local, configure Application Default Credentials do Google Cloud.
 
 ## Proteções ativas
 
