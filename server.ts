@@ -131,6 +131,12 @@ function emitConversationEvent(event: string, payload: any, chatId: string) {
   const conversation = conversations.get(chatId); if (!conversation) return;
   for (const client of io.sockets.sockets.values()) { const user = client.data.crmUser as CrmUser | undefined; if (user && canViewConversation(user, conversation)) client.emit(event, payload); }
 }
+function emitAdminEvent(event: string, payload?: any) {
+  for (const client of io.sockets.sockets.values()) {
+    const user = client.data.crmUser as CrmUser | undefined;
+    if (user?.role === 'admin') client.emit(event, payload);
+  }
+}
 function emitConversationHistory() {
   for (const client of io.sockets.sockets.values()) { const user = client.data.crmUser as CrmUser | undefined; if (user) client.emit('whatsapp:history', visibleConversations(user)); }
 }
@@ -763,7 +769,7 @@ function cleanupSocket(target: ReturnType<typeof makeWASocket> | null) {
 async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean }> {
   if (sock || isStarting) {
     if (latestQr) {
-      io.emit('whatsapp:qr', latestQr);
+      emitAdminEvent('whatsapp:qr', latestQr);
       return { status: 'Leia o QR Code', qrGenerated: true };
     }
     return { status: isConnected ? 'Conectado' : 'Conexão já iniciada.' };
@@ -959,7 +965,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
           emitStatus();
         } catch (qrErr) {
           console.error('[Baileys][QR] Erro ao converter QR Code para DataURL:', qrErr);
-          io.emit('whatsapp:error', `Erro ao gerar imagem do QR Code: ${qrErr instanceof Error ? qrErr.message : String(qrErr)}`);
+          emitAdminEvent('whatsapp:error', `Erro ao gerar imagem do QR Code: ${qrErr instanceof Error ? qrErr.message : String(qrErr)}`);
         }
       }
 
@@ -1108,7 +1114,8 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-app.post('/api/whatsapp/connect', async (_req, res) => {
+app.post('/api/whatsapp/connect', async (req, res) => {
+  if (currentUser(req).role !== 'admin') return res.status(403).json({ error: 'Somente o administrador pode conectar o WhatsApp.' });
   try {
     const result = await startWhatsApp();
     res.json(result);
@@ -1118,7 +1125,8 @@ app.post('/api/whatsapp/connect', async (_req, res) => {
   }
 });
 
-app.post('/api/whatsapp/disconnect', async (_req, res) => {
+app.post('/api/whatsapp/disconnect', async (req, res) => {
+  if (currentUser(req).role !== 'admin') return res.status(403).json({ error: 'Somente o administrador pode desconectar o WhatsApp.' });
   const current = sock;
   sock = null;
   isConnected = false;
