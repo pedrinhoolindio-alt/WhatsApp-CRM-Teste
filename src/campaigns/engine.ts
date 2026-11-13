@@ -33,7 +33,8 @@ function requireDb(): Firestore {
   return db;
 }
 function normalizePhone(value: string): string {
-  return String(value || '').replace(/\D/g, '');
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits.length === 10 || digits.length === 11 ? '55' + digits : digits;
 }
 function validPhone(phone: string): boolean {
   return phone.length >= 10 && phone.length <= 15;
@@ -253,7 +254,7 @@ export class CampaignEngine {
     const now = new Date().toISOString();
     const update: Record<string, unknown> = { status, updatedAt: now };
     if (status === 'delivered') update.deliveredAt = now;
-    if (status === 'read') { update.readAt = now; update.deliveredAt = data.deliveredAt || now; }
+    if (status === 'read') { update.readAt = now; update.deliveredAt = currentSnap.data()?.deliveredAt || now; }
     await recipientRef.update(update);
   }
 
