@@ -57,3 +57,51 @@
 .attachment-pending small{font-size:9px;color:#8da99a}
 .attachment-pending button{border:0;background:none;color:#c1d2c8;font-size:20px;padding:0 5px}
 .attach:disabled{opacity:.4;cursor:not-allowed}
+
+/* Corrige o composer escondido quando a conversa acumula muitas mensagens */
+@media (min-width: 721px) {
+  .app-shell {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .main-panel {
+    min-height: 0;
+    overflow: hidden;
+  }
+  .inbox {
+    min-height: 0;
+    max-height: none;
+  }
+  .chat-panel {
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+  }
+  .messages-area {
+    min-height: 0;
+    flex: 1 1 auto;
+    overscroll-behavior: contain;
+  }
+  .attachment-pending,
+  .composer,
+  .connect-hint {
+    flex-shrink: 0;
+  }
+}
+@media (max-width: 720px) {
+  .chat-panel {
+    min-height: 0;
+    height: calc(100dvh - 230px);
+  }
+  .messages-area {
+    min-height: 0;
+    flex: 1 1 auto;
+  }
+  .attachment-pending,
+  .composer,
+  .connect-hint {
+    flex-shrink: 0;
+  }
+}
