@@ -102,16 +102,7 @@ export class CampaignEngine {
     let skippedInvalid = 0;
     let skippedOptOut = 0;
     const seenPhones = new Set<string>();
-    const batchLimit = 400;
-    let batch = db!.batch();
-    let batchCount = 0;
-
-    batch.set(campaigns().doc(id), {
-      id, name, message, status: 'queued' satisfies CampaignStatus,
-      createdAt: now, updatedAt: now, totalRecipients: 0,
-      sentCount: 0, errorCount: 0, responseCount: 0, conversionCount: 0, revenue: 0, campaignCost,
-      consecutiveErrors: 0
-    });
+    const candidates: Array<{ raw: RecipientInput; phone: string }> = [];
 
     for (const raw of input.recipients) {
       const phone = normalizePhone(raw.phone);
@@ -119,25 +110,43 @@ export class CampaignEngine {
       if (!validPhone(phone)) { skippedInvalid++; continue; }
       if (seenPhones.has(phone)) continue;
       seenPhones.add(phone);
-      const optOut = await optOuts().doc(phoneDocId(phone)).get();
-      if (optOut.exists) { skippedOptOut++; continue; }
-      const recipientId = campaignRecipientId(id, phone);
-      batch.set(recipients().doc(recipientId), {
-        id: recipientId, campaignId: id, phone, name: String(raw.name || '').slice(0, 120),
-        variables: raw.variables && typeof raw.variables === 'object' ? raw.variables : {},
-        consent: true, consentAt: raw.consentAt, consentSource: String(raw.consentSource || 'crm').slice(0, 80),
-        status: 'pending' satisfies DeliveryStatus, attempts: 0,
-        createdAt: now, scheduledFor: now
-      });
-      accepted++;
-      batchCount++;
-      if (batchCount >= batchLimit) {
-        await batch.commit();
-        batch = db!.batch();
-        batchCount = 0;
+      candidates.push({ raw, phone });
+    }
+
+    const batchLimit = 400;
+    let batch = db!.batch();
+    let batchCount = 1;
+    batch.set(campaigns().doc(id), {
+      id, name, message, status: 'queued' satisfies CampaignStatus,
+      createdAt: now, updatedAt: now, totalRecipients: 0,
+      sentCount: 0, errorCount: 0, responseCount: 0, conversionCount: 0, revenue: 0, campaignCost,
+      consecutiveErrors: 0
+    });
+
+    for (let offset = 0; offset < candidates.length; offset += batchLimit) {
+      const chunk = candidates.slice(offset, offset + batchLimit);
+      const optOutSnapshots = await db!.getAll(...chunk.map(item => optOuts().doc(phoneDocId(item.phone))));
+      for (let index = 0; index < chunk.length; index++) {
+        const { raw, phone } = chunk[index];
+        if (optOutSnapshots[index]?.exists) { skippedOptOut++; continue; }
+        const recipientId = campaignRecipientId(id, phone);
+        batch.set(recipients().doc(recipientId), {
+          id: recipientId, campaignId: id, phone, name: String(raw.name || '').slice(0, 120),
+          variables: raw.variables && typeof raw.variables === 'object' ? raw.variables : {},
+          consent: true, consentAt: raw.consentAt, consentSource: String(raw.consentSource || 'crm').slice(0, 80),
+          status: 'pending' satisfies DeliveryStatus, attempts: 0,
+          createdAt: now, scheduledFor: now
+        });
+        accepted++;
+        batchCount++;
+        if (batchCount >= batchLimit) {
+          await batch.commit();
+          batch = db!.batch();
+          batchCount = 0;
+        }
       }
     }
-    if (batchCount || accepted === 0) await batch.commit();
+    if (batchCount) await batch.commit();
     await campaigns().doc(id).update({
       totalRecipients: accepted,
       status: accepted ? 'active' : 'completed',
