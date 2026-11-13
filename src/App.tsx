@@ -170,13 +170,15 @@ export default function App() {
       });
     });
     socket.on('whatsapp:message-updated', (update: any) => {
-      if (!update?.id) return;
-      setConversations(prev => prev.map(conversation => ({
-        ...conversation,
-        messages: conversation.messages.map(msg => msg.id === update.id
-          ? { ...msg, attachment: update.attachment || msg.attachment, attachmentError: update.attachmentError || msg.attachmentError }
-          : msg)
-      })));
+      if (!update?.id || !update?.chatId) return;
+      setConversations(prev => prev.map(conversation => conversation.id !== update.chatId
+        ? conversation
+        : {
+            ...conversation,
+            messages: conversation.messages.map(msg => msg.id === update.id
+              ? { ...msg, attachment: update.attachment || msg.attachment, attachmentError: update.attachmentError || msg.attachmentError }
+              : msg)
+          }));
     });
     socket.on('whatsapp:contact-updated', (update: any) => {
       setConversations(prev => prev.map(c => c.id === update.chatId ? { ...c, name: update.name, phone: update.phone ?? c.phone } : c));
