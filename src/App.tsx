@@ -395,12 +395,12 @@ export default function App() {
           if (saved) {
             merged.set(saved.jid || saved.id, {
               ...saved, phone: saved.phone || chat.phone,
-              name: saved.whatsappName || saved.crmName || chat.name
+              name: saved.whatsappName || chat.phone || saved.phone || 'Contato sem nome'
             });
           } else if (key) {
             merged.set(key, {
               id: key, jid: key, phone: chat.phone || '',
-              name: chat.name || chat.phone, whatsappName: chat.whatsappName || ''
+              name: chat.phone || 'Contato sem nome', whatsappName: ''
             });
           }
         });
@@ -506,9 +506,9 @@ export default function App() {
             contactsList.length === 0 ? <div className="contacts-empty">Nenhum contato encontrado. As conversas recebidas aparecerão nesta lista.</div> :
             <div className="contacts-table">
               {contactsList.map(contact => <div className="contact-row" key={contact.jid || contact.id}>
-                <div className="contact-row-avatar">{(contact.whatsappName || contact.crmName || contact.name || contact.phone || '?').slice(0,1).toUpperCase()}</div>
+                <div className="contact-row-avatar">{(contact.whatsappName || contact.phone || '?').slice(0,1).toUpperCase()}</div>
                 <div className="contact-row-main">
-                  <b>{contact.whatsappName || contact.crmName || contact.name || 'Contato sem nome'}</b>
+                  <b>{contact.whatsappName || contact.phone || 'Contato sem nome'}</b>
                   <small>{contact.phone || 'Telefone não identificado'}{contact.whatsappName ? ' · WhatsApp: ' + contact.whatsappName : ''}</small>
                 </div>
                 <div className="contact-row-actions">
@@ -581,7 +581,7 @@ export default function App() {
             </> : <div className="no-chat"><MessageCircle size={44}/><h3>Selecione uma conversa</h3><p>Escolha uma conversa na lista para visualizar as mensagens.</p></div>}
           </div>
 
-          <aside className="details-panel"><div className="details-title"><b>Detalhes</b><MoreVertical size={18}/></div><div className="details-empty"><div className="details-symbol"><UserRound size={23}/></div><b>{active?.whatsappName || active?.name || 'Nenhum contato'}</b><small>{active?.phone || 'Selecione uma conversa'}</small></div><div className="detail-section"><span>CADASTRO DO CLIENTE</span><button className="tag-add" type="button" onClick={() => active && beginEditContact(active)} disabled={!active}><UserRound size={14}/> Editar contato</button><p><small>Nome no WhatsApp</small><b>{active?.whatsappName || 'Aguardando sincronização do WhatsApp'}</b></p><p><small>Telefone</small><b>{active?.phone || 'Não identificado pelo WhatsApp'}</b></p><p><small>Origem</small><b>WhatsApp</b></p></div><div className="detail-section"><span>ETIQUETAS</span><button className="tag-add" onClick={() => setError('Etiquetas serão adicionadas em uma próxima etapa.')}><Plus size={14}/> Adicionar etiqueta</button></div></aside>
+          <aside className="details-panel"><div className="details-title"><b>Detalhes</b><MoreVertical size={18}/></div><div className="details-empty"><div className="details-symbol"><UserRound size={23}/></div><b>{active?.whatsappName || active?.phone || 'Nenhum contato'}</b><small>{active?.phone || 'Selecione uma conversa'}</small></div><div className="detail-section"><span>CADASTRO DO CLIENTE</span><button className="tag-add" type="button" onClick={() => active && beginEditContact(active)} disabled={!active}><UserRound size={14}/> Editar contato</button><p><small>Nome no WhatsApp</small><b>{active?.whatsappName || 'Aguardando sincronização do WhatsApp'}</b></p><p><small>Telefone</small><b>{active?.phone || 'Não identificado pelo WhatsApp'}</b></p><p><small>Origem</small><b>WhatsApp</b></p></div><div className="detail-section"><span>ETIQUETAS</span><button className="tag-add" onClick={() => setError('Etiquetas serão adicionadas em uma próxima etapa.')}><Plus size={14}/> Adicionar etiqueta</button></div></aside>
         </section>}
         <footer className="app-footer"><span><span className="dot green"></span> MVP 0.1 · Ambiente de testes</span><span><Wifi size={13}/> Conexão protegida por sessão local</span></footer>
       </main>
