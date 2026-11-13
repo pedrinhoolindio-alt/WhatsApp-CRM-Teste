@@ -9,7 +9,7 @@ export type PersistedConversation = {
   lastMessage: string;
   time: string;
   unread: number;
-  messages: Array<Record<string, any>>;
+  messages: any[];
 };
 
 export type PersistedAssignment = {
