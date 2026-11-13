@@ -184,9 +184,18 @@ export default function App() {
           }));
     });
     socket.on('whatsapp:contact-updated', (update: any) => {
-      setConversations(prev => prev.map(c => c.id === update.chatId ? { ...c, name: update.name || c.name, whatsappName: update.whatsappName || c.whatsappName, phone: update.phone ?? c.phone } : c));
+      setConversations(prev => prev.map(c => c.id === update.chatId ? {
+        ...c, name: update.name || c.name,
+        whatsappName: update.clearWhatsappName ? '' : (update.whatsappName || c.whatsappName),
+        phone: update.phone ?? c.phone
+      } : c));
       setContactsList(prev => prev.map(contact => contact.jid === update.chatId || contact.id === update.chatId || (update.phone && contact.phone === update.phone)
-        ? { ...contact, name: update.whatsappName || update.name || contact.name, whatsappName: update.whatsappName || contact.whatsappName, phone: update.phone || contact.phone }
+        ? {
+            ...contact,
+            name: update.name || contact.name,
+            whatsappName: update.clearWhatsappName ? '' : (update.whatsappName || contact.whatsappName),
+            phone: update.phone || contact.phone
+          }
         : contact));
     });
     socket.on('whatsapp:message-status', (update: any) => {

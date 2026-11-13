@@ -823,6 +823,31 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       if (changed) persistContacts();
     };
 
+    const ownWhatsAppName = String((state.creds.me as any)?.name || '').trim().toLocaleLowerCase('pt-BR');
+    if (ownWhatsAppName) {
+      let staleNamesRemoved = false;
+      for (const contact of contacts.values()) {
+        if (contact.whatsappName.trim().toLocaleLowerCase('pt-BR') === ownWhatsAppName) {
+          contact.whatsappName = '';
+          contact.updatedAt = new Date().toISOString();
+          staleNamesRemoved = true;
+          for (const conversation of conversations.values()) {
+            if (conversation.phone && contact.phone && conversation.phone.replace(/\\D/g, '') === contact.phone.replace(/\\D/g, '')) {
+              conversation.name = contact.crmName || contact.phone;
+              io.emit('whatsapp:contact-updated', {
+                chatId: conversation.id,
+                name: conversation.name,
+                whatsappName: '',
+                clearWhatsappName: true,
+                phone: contact.phone
+              });
+            }
+          }
+        }
+      }
+      if (staleNamesRemoved) persistContacts();
+    }
+
     currentSocket.ev.on('contacts.upsert', (items: any[]) => syncWhatsAppContacts(items));
     currentSocket.ev.on('contacts.update', (items: any[]) => syncWhatsAppContacts(items));
 
