@@ -4,12 +4,15 @@ import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { Server } from 'socket.io';
 import baileysDefault, {
   makeWASocket as baileysMakeWASocket,
   DisconnectReason,
   useMultiFileAuthState,
-  fetchLatestBaileysVersion
+  fetchLatestBaileysVersion,
+  downloadMediaMessage
 } from '@whiskeysockets/baileys';
 import P from 'pino';
 import QRCode from 'qrcode';
@@ -43,11 +46,29 @@ let reconnecting = false;
 let lastConnectionDiagnosis: Record<string, any> | null = null;
 let saveCredsQueue: Promise<void> = Promise.resolve();
 
+type MediaKind = 'image' | 'video' | 'audio' | 'document' | 'sticker';
+
+type PublicMediaAttachment = {
+  id: string;
+  kind: MediaKind;
+  originalName: string;
+  mimetype: string;
+  size: number;
+  url: string;
+  createdAt: string;
+};
+
+type StoredMediaAttachment = PublicMediaAttachment & {
+  storageName: string;
+};
+
 type StoredMessage = {
   id: string;
   fromMe: boolean;
   text: string;
   time: string;
+  attachment?: PublicMediaAttachment;
+  attachmentError?: string;
 };
 
 type StoredConversation = {
@@ -136,7 +157,13 @@ type StoredContact = {
 
 const DATA_DIR = process.env.CRM_DATA_DIR || path.join(__dirname, 'data');
 const CONTACTS_FILE = path.join(DATA_DIR, 'contacts.json');
+const MEDIA_DIR = process.env.CRM_MEDIA_DIR || path.join(DATA_DIR, 'media');
+const MEDIA_INDEX_FILE = path.join(DATA_DIR, 'media-index.json');
+const configuredMediaLimitMb = Number(process.env.WHATSAPP_MAX_INCOMING_MEDIA_MB || 50);
+const MAX_INCOMING_MEDIA_BYTES = Math.min(200, Math.max(1, Number.isFinite(configuredMediaLimitMb) ? configuredMediaLimitMb : 50)) * 1024 * 1024;
 const contacts = new Map<string, StoredContact>();
+const mediaFiles = new Map<string, StoredMediaAttachment>();
+const processingIncomingMessageIds = new Set<string>();
 
 function contactKey(phone: string, jid: string) {
   return phone ? phone.replace(/\D/g, '') : jid;
@@ -189,6 +216,35 @@ function upsertContact(input: { jid: string; phone?: string; whatsappName?: stri
 }
 
 loadContacts();
+
+function loadMediaIndex() {
+  try {
+    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    if (!fs.existsSync(MEDIA_INDEX_FILE)) return;
+
+    const rows = JSON.parse(fs.readFileSync(MEDIA_INDEX_FILE, 'utf8'));
+    if (!Array.isArray(rows)) return;
+
+    for (const row of rows) {
+      const validId = typeof row?.id === 'string' && /^[0-9a-f-]{36}$/i.test(row.id);
+      const validStorageName = typeof row?.storageName === 'string' && /^[0-9a-f-]{36}\.[a-z0-9]{1,12}$/i.test(row.storageName);
+      if (!validId || !validStorageName || !['image', 'video', 'audio', 'document', 'sticker'].includes(row.kind)) continue;
+      if (!Number.isFinite(Number(row.size)) || Number(row.size) < 0) continue;
+      mediaFiles.set(row.id, row as StoredMediaAttachment);
+    }
+  } catch (error) {
+    console.error('[CRM][media] Não foi possível carregar o índice de anexos:', error);
+  }
+}
+
+function persistMediaIndex() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tempFile = MEDIA_INDEX_FILE + '.tmp';
+  fs.writeFileSync(tempFile, JSON.stringify([...mediaFiles.values()], null, 2), 'utf8');
+  fs.renameSync(tempFile, MEDIA_INDEX_FILE);
+}
+
+loadMediaIndex();
 
 function emitStatus() {
   io.emit('whatsapp:status', {
@@ -285,6 +341,279 @@ function extractText(message: any): string {
   if (content.contactMessage || content.contactsArrayMessage) return '[Contato recebido]';
   if (content.pollCreationMessage || content.pollCreationMessageV2 || content.pollCreationMessageV3) return '[Enquete recebida]';
   return '[Mensagem não textual]';
+}
+
+function sanitizeIncomingFilename(value: unknown, fallback: string): string {
+  const raw = typeof value === 'string' && value.trim() ? value : fallback;
+  const leaf = raw.replace(/\\/g, '/').split('/').pop() || fallback;
+  const cleaned = leaf
+    .replace(/[\\u0000-\\u001f\\u007f]/g, '')
+    .replace(/[<>:"|?*]/g, '_')
+    .replace(/^\\.+/, '')
+    .trim()
+    .slice(0, 120);
+  return cleaned || fallback;
+}
+
+function normalizeIncomingMimeType(value: unknown, kind: MediaKind): string {
+  const mime = typeof value === 'string' ? value.split(';')[0].trim().toLowerCase() : '';
+  const allowed: Record<Exclude<MediaKind, 'document'>, string[]> = {
+    image: ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/heic', 'image/heif', 'image/avif'],
+    video: ['video/mp4', 'video/3gpp', 'video/quicktime', 'video/webm'],
+    audio: ['audio/ogg', 'audio/opus', 'audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/amr', 'audio/wav', 'audio/3gpp', 'audio/webm'],
+    sticker: ['image/webp']
+  };
+
+  if (kind === 'document') return mime === 'application/pdf' ? 'application/pdf' : 'application/octet-stream';
+  return allowed[kind].includes(mime) ? mime : ({
+    image: 'image/jpeg',
+    video: 'video/mp4',
+    audio: 'audio/ogg',
+    sticker: 'image/webp'
+  } as const)[kind];
+}
+
+function extensionForIncomingMedia(kind: MediaKind, mimetype: string, originalName: string): string {
+  const mimeExtensions: Record<string, string> = {
+    'image/jpeg': '.jpg',
+    'image/png': '.png',
+    'image/gif': '.gif',
+    'image/webp': '.webp',
+    'image/heic': '.heic',
+    'image/heif': '.heif',
+    'image/avif': '.avif',
+    'video/mp4': '.mp4',
+    'video/3gpp': '.3gp',
+    'video/quicktime': '.mov',
+    'video/webm': '.webm',
+    'audio/ogg': '.ogg',
+    'audio/opus': '.opus',
+    'audio/mpeg': '.mp3',
+    'audio/mp4': '.m4a',
+    'audio/aac': '.aac',
+    'audio/amr': '.amr',
+    'audio/wav': '.wav',
+    'audio/3gpp': '.3gp',
+    'audio/webm': '.webm',
+    'application/pdf': '.pdf'
+  };
+
+  if (kind === 'document') {
+    const extension = path.extname(originalName).toLowerCase();
+    return /^\\.[a-z0-9]{1,10}$/.test(extension) ? extension : mimeExtensions[mimetype] || '.bin';
+  }
+  return mimeExtensions[mimetype] || (kind === 'sticker' ? '.webp' : '.bin');
+}
+
+function getIncomingMediaDescriptor(message: any): { kind: MediaKind; originalName: string; mimetype: string; extension: string } | null {
+  const content = unwrapMessage(message);
+  const candidates: Array<{ key: string; kind: MediaKind }> = [
+    { key: 'imageMessage', kind: 'image' },
+    { key: 'videoMessage', kind: 'video' },
+    { key: 'ptvMessage', kind: 'video' },
+    { key: 'audioMessage', kind: 'audio' },
+    { key: 'documentMessage', kind: 'document' },
+    { key: 'stickerMessage', kind: 'sticker' }
+  ];
+
+  const candidate = candidates.find(item => content?.[item.key] && typeof content[item.key] === 'object');
+  if (!candidate) return null;
+
+  const media = content[candidate.key];
+  const fallbackNames: Record<MediaKind, string> = {
+    image: 'imagem.jpg',
+    video: 'video.mp4',
+    audio: 'audio.ogg',
+    document: 'documento.bin',
+    sticker: 'figurinha.webp'
+  };
+  const originalName = sanitizeIncomingFilename(media.fileName, fallbackNames[candidate.kind]);
+  const mimetype = normalizeIncomingMimeType(media.mimetype, candidate.kind);
+
+  return {
+    kind: candidate.kind,
+    originalName,
+    mimetype,
+    extension: extensionForIncomingMedia(candidate.kind, mimetype, originalName)
+  };
+}
+
+function toPublicMediaAttachment(media: StoredMediaAttachment): PublicMediaAttachment {
+  const { storageName: _storageName, ...publicMedia } = media;
+  return publicMedia;
+}
+
+async function downloadIncomingAttachment(message: any, currentSocket: any): Promise<PublicMediaAttachment | undefined> {
+  const descriptor = getIncomingMediaDescriptor(message);
+  if (!descriptor) return undefined;
+
+  const id = randomUUID();
+  const storageName = id + descriptor.extension;
+  const tempPath = path.join(MEDIA_DIR, id + '.part');
+  const finalPath = path.join(MEDIA_DIR, storageName);
+
+  fs.mkdirSync(MEDIA_DIR, { recursive: true });
+
+  const mediaStream = await downloadMediaMessage(
+    message,
+    'stream',
+    {},
+    {
+      logger: baileysLogger,
+      reuploadRequest: async (mediaMessage: any) => currentSocket.updateMediaMessage(mediaMessage)
+    }
+  );
+
+  const output = fs.createWriteStream(tempPath, { flags: 'wx' });
+  let totalBytes = 0;
+
+  try {
+    for await (const rawChunk of mediaStream as AsyncIterable<Buffer>) {
+      const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+      totalBytes += chunk.length;
+
+      if (totalBytes > MAX_INCOMING_MEDIA_BYTES) {
+        mediaStream.destroy();
+        throw new Error(`Anexo excede o limite de ${Math.round(MAX_INCOMING_MEDIA_BYTES / 1024 / 1024)} MB.`);
+      }
+
+      if (!output.write(chunk)) await once(output, 'drain');
+    }
+
+    const finished = once(output, 'finish');
+    output.end();
+    await finished;
+    await fs.promises.rename(tempPath, finalPath);
+
+    const stored: StoredMediaAttachment = {
+      id,
+      kind: descriptor.kind,
+      originalName: descriptor.originalName,
+      mimetype: descriptor.mimetype,
+      size: totalBytes,
+      url: `/api/media/${id}`,
+      createdAt: new Date().toISOString(),
+      storageName
+    };
+
+    mediaFiles.set(id, stored);
+    try {
+      persistMediaIndex();
+    } catch (error) {
+      mediaFiles.delete(id);
+      await fs.promises.rm(finalPath, { force: true });
+      throw error;
+    }
+
+    console.log('[CRM][media] Anexo recebido e salvo:', {
+      id,
+      kind: stored.kind,
+      mimetype: stored.mimetype,
+      size: stored.size
+    });
+
+    return toPublicMediaAttachment(stored);
+  } catch (error) {
+    mediaStream.destroy();
+    output.destroy();
+    await fs.promises.rm(tempPath, { force: true }).catch(() => undefined);
+    await fs.promises.rm(finalPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function processIncomingMessage(item: any, type: string, currentSocket: any): Promise<void> {
+  const messageTimestamp = Number(item?.messageTimestamp || 0) * 1000;
+  if (type === 'append' && (!messageTimestamp || Date.now() - messageTimestamp > 2 * 60 * 1000)) return;
+
+  const jid = item?.key?.remoteJid;
+  if (!item?.message || !jid) return;
+  if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast') || jid.endsWith('@g.us')) return;
+
+  const messageId = typeof item.key.id === 'string' && item.key.id ? item.key.id : randomUUID();
+  const processingKey = `${jid}:${messageId}`;
+  if (processingIncomingMessageIds.has(processingKey)) return;
+  processingIncomingMessageIds.add(processingKey);
+
+  try {
+    const alternateJid = item.key?.remoteJidAlt;
+    const phone = phoneFromJid(jid) || (typeof alternateJid === 'string' ? phoneFromJid(alternateJid) : '');
+    console.log('[WhatsApp][incoming-chat]', {
+      jidDomain: jid.split('@')[1] || 'unknown',
+      hasPhoneJid: Boolean(phoneFromJid(jid)),
+      hasAlternatePhone: Boolean(phone),
+      hasPushName: Boolean(item.pushName?.trim()),
+      fromMe: Boolean(item.key.fromMe)
+    });
+
+    const contact = upsertContact({ jid, phone, whatsappName: item.pushName || '' });
+    const displayName = contact.crmName || contact.whatsappName || phone || 'Contato do WhatsApp';
+    let text = extractText(item);
+    let attachment: PublicMediaAttachment | undefined;
+    let attachmentError: string | undefined;
+
+    if (getIncomingMediaDescriptor(item)) {
+      try {
+        attachment = await downloadIncomingAttachment(item, currentSocket);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        console.error('[CRM][media] Falha ao baixar anexo da mensagem:', { messageId, detail });
+        attachmentError = 'Não foi possível baixar este anexo. Peça ao contato para reenviar.';
+      }
+    }
+
+    const time = formatTime(messageTimestamp);
+    const message: StoredMessage = {
+      id: messageId,
+      fromMe: Boolean(item.key.fromMe),
+      text,
+      time,
+      ...(attachment ? { attachment } : {}),
+      ...(attachmentError ? { attachmentError } : {})
+    };
+
+    const existing = conversations.get(jid);
+    const fallbackName = phone || 'Contato do WhatsApp';
+    const conversation: StoredConversation = existing || {
+      id: jid,
+      name: displayName || fallbackName,
+      phone,
+      lastMessage: text,
+      time,
+      unread: 0,
+      messages: []
+    };
+    const existingMessageIndex = conversation.messages.findIndex(saved => saved.id === message.id);
+
+    if (existingMessageIndex >= 0) {
+      if (attachment || attachmentError) {
+        conversation.messages[existingMessageIndex] = {
+          ...conversation.messages[existingMessageIndex],
+          ...(attachment ? { attachment } : {}),
+          ...(attachmentError ? { attachmentError } : {})
+        };
+        conversations.set(jid, conversation);
+        io.emit('whatsapp:message-updated', {
+          chatId: jid,
+          id: message.id,
+          attachment,
+          attachmentError
+        });
+      }
+      return;
+    }
+
+    conversation.name = displayName || conversation.name;
+    conversation.phone = phone || conversation.phone;
+    conversation.lastMessage = attachment ? `[${attachment.kind === 'image' ? 'Imagem' : attachment.kind === 'video' ? 'Vídeo' : attachment.kind === 'audio' ? 'Áudio' : attachment.kind === 'sticker' ? 'Figurinha' : 'Documento'}]` : text;
+    conversation.time = time;
+    if (!message.fromMe) conversation.unread += 1;
+    conversation.messages.push(message);
+    conversations.set(jid, conversation);
+    io.emit('whatsapp:message', { chatId: jid, phone: conversation.phone, name: conversation.name, contact, ...message });
+  } finally {
+    processingIncomingMessageIds.delete(processingKey);
+  }
 }
 
 async function getBaileysVersion(): Promise<[number, number, number]> {
@@ -512,35 +841,11 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       // Preservar payloads originais antes dos filtros para permitir retry de descriptografia.
       for (const item of messages || []) cacheMessageForRetry(item);
       if (type !== 'notify' && type !== 'append') return;
-      for (const item of messages) {
-        // Eventos append podem incluir histórico sincronizado; importar apenas itens recentes.
-        const messageTimestamp = Number(item.messageTimestamp || 0) * 1000;
-        if (type === 'append' && (!messageTimestamp || Date.now() - messageTimestamp > 2 * 60 * 1000)) continue;
-        const jid = item.key?.remoteJid;
-        if (!item.message || !jid) continue;
-        // Canais/newsletters, status e listas de transmissão não são chats individuais.
-        if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast') || jid.endsWith('@g.us')) continue;
-        const alternateJid = (item.key as any)?.remoteJidAlt;
-        const phone = phoneFromJid(jid) || (typeof alternateJid === 'string' ? phoneFromJid(alternateJid) : '');
-        console.log('[WhatsApp][incoming-chat]', { jidDomain: jid.split('@')[1] || 'unknown', hasPhoneJid: Boolean(phoneFromJid(jid)), hasAlternatePhone: Boolean(phone), hasPushName: Boolean(item.pushName?.trim()), fromMe: Boolean(item.key.fromMe) });
-        const id = jid;
-        const contact = upsertContact({ jid, phone, whatsappName: item.pushName || '' });
-        const displayName = contact.crmName || contact.whatsappName || phone || 'Contato do WhatsApp';
-        const text = extractText(item);
-        const time = formatTime(Number(item.messageTimestamp) * 1000);
-        const message: StoredMessage = { id: item.key.id || String(Date.now()), fromMe: Boolean(item.key.fromMe), text, time };
-        const existing = conversations.get(id);
-        const fallbackName = phone || 'Contato do WhatsApp';
-        const conversation: StoredConversation = existing || { id, name: displayName || fallbackName, phone, lastMessage: text, time, unread: 0, messages: [] };
-        if (conversation.messages.some((saved) => saved.id === message.id)) continue;
-        conversation.name = displayName || conversation.name;
-        conversation.phone = phone || conversation.phone;
-        conversation.lastMessage = text;
-        conversation.time = time;
-        if (!message.fromMe) conversation.unread += 1;
-        conversation.messages.push(message);
-        conversations.set(id, conversation);
-        io.emit('whatsapp:message', { chatId: id, phone: conversation.phone, name: conversation.name, contact, ...message });
+
+      for (const item of messages || []) {
+        void processIncomingMessage(item, type, currentSocket).catch(error => {
+          console.error('[WhatsApp][messages.upsert] Falha ao processar mensagem recebida:', error);
+        });
       }
     });
 
@@ -640,6 +945,42 @@ app.post('/api/whatsapp/disconnect', async (_req, res) => {
 
 app.get('/api/conversations', (_req, res) => {
   res.json([...conversations.values()]);
+});
+
+app.get('/api/media/:id', (req, res) => {
+  const id = typeof req.params.id === 'string' ? req.params.id : '';
+  if (!/^[0-9a-f-]{36}$/i.test(id)) {
+    return res.status(400).json({ error: 'Identificador de anexo inválido.' });
+  }
+
+  const media = mediaFiles.get(id);
+  if (!media) return res.status(404).json({ error: 'Anexo não encontrado.' });
+
+  const mediaRoot = path.resolve(MEDIA_DIR);
+  const filePath = path.resolve(MEDIA_DIR, media.storageName);
+  if (!filePath.startsWith(mediaRoot + path.sep)) {
+    return res.status(400).json({ error: 'Caminho de anexo inválido.' });
+  }
+
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'Arquivo do anexo não está disponível no armazenamento.' });
+  }
+
+  const disposition = ['image', 'video', 'audio', 'sticker'].includes(media.kind) ? 'inline' : 'attachment';
+  const safeFallbackName = media.originalName.replace(/["\\\\\r\n]/g, '_');
+  res.setHeader('Content-Type', media.mimetype);
+  res.setHeader('Content-Length', String(fs.statSync(filePath).size));
+  res.setHeader('Content-Disposition', `${disposition}; filename="${safeFallbackName}"; filename*=UTF-8''${encodeURIComponent(media.originalName)}`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, no-store');
+
+  const stream = fs.createReadStream(filePath);
+  stream.on('error', error => {
+    console.error('[CRM][media] Erro ao ler anexo:', { id, detail: error.message });
+    if (!res.headersSent) res.status(500).json({ error: 'Não foi possível ler o anexo.' });
+    else res.destroy(error);
+  });
+  stream.pipe(res);
 });
 
 app.post('/api/contacts/start', async (req, res) => {
