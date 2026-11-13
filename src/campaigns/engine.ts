@@ -1,4 +1,4 @@
-import { Firestore } from '@google-cloud/firestore';
+import { Firestore, FieldValue } from '@google-cloud/firestore';
 import { createHash, randomUUID } from 'node:crypto';
 
 type RecipientInput = {
@@ -6,7 +6,7 @@ type RecipientInput = {
   name?: string;
   variables?: Record<string, string | number | boolean | null>;
   consent: boolean;
-  consentAt?: string;
+  consentAt: string;\n  consentSource?: string;
 };
 type CampaignStatus = 'queued' | 'active' | 'paused' | 'completed' | 'cancelled';
 type DeliveryStatus = 'pending' | 'processing' | 'sent' | 'delivered' | 'read' | 'failed' | 'unknown' | 'cancelled_optout';
@@ -103,7 +103,7 @@ export class CampaignEngine {
 
     for (const raw of input.recipients) {
       const phone = normalizePhone(raw.phone);
-      if (!raw.consent) { skippedNoConsent++; continue; }
+      if (raw.consent !== true || !raw.consentAt || !Number.isFinite(Date.parse(raw.consentAt))) { skippedNoConsent++; continue; }
       if (!validPhone(phone)) { skippedInvalid++; continue; }
       const optOut = await optOuts().doc(phoneDocId(phone)).get();
       if (optOut.exists) { skippedOptOut++; continue; }
@@ -111,7 +111,7 @@ export class CampaignEngine {
       batch.set(recipients().doc(recipientId), {
         id: recipientId, campaignId: id, phone, name: String(raw.name || '').slice(0, 120),
         variables: raw.variables && typeof raw.variables === 'object' ? raw.variables : {},
-        consent: true, consentAt: raw.consentAt || null,
+        consent: true, consentAt: raw.consentAt, consentSource: String(raw.consentSource || 'crm').slice(0, 80),
         status: 'pending' satisfies DeliveryStatus, attempts: 0,
         createdAt: now, scheduledFor: now
       });
@@ -229,7 +229,7 @@ export class CampaignEngine {
     const latest = candidates[0];
     if (!latest) return;
     await latest.ref.update({ respondedAt: now, replyText: String(text || '').slice(0, 1000), updatedAt: now });
-    await campaigns().doc(latest.data.campaignId).update({ responseCount: FieldIncrement(1), updatedAt: now });
+    await campaigns().doc(latest.data.campaignId).update({ responseCount: FieldValue.increment(1), updatedAt: now });
   }
 
   async updateDeliveryStatus(messageId: string, status: 'sent' | 'delivered' | 'read' | 'failed' | 'unknown') {
@@ -245,6 +245,23 @@ export class CampaignEngine {
     await recipientRef.update(update);
   }
 
+  private async recoverStaleProcessing() {
+    const staleBefore = Date.now() - PROCESSING_STALE_MS;
+    const stale = await recipients().where('status', '==', 'processing').limit(100).get();
+    const docs = stale.docs.filter(doc => Date.parse(doc.data().processingStartedAt || '') < staleBefore);
+    for (let i = 0; i < docs.length; i += 400) {
+      const batch = db!.batch();
+      for (const doc of docs.slice(i, i + 400)) {
+        batch.update(doc.ref, {
+          status: 'unknown',
+          error: 'Processamento interrompido antes da confirmação. Revisão manual necessária para evitar envio duplicado.',
+          updatedAt: new Date().toISOString()
+        });
+      }
+      await batch.commit();
+    }
+  }
+
   private async acquireAndClaim() {
     const firestore = requireDb();
     const lockRef = workerLock();
@@ -257,6 +274,8 @@ export class CampaignEngine {
       const pendingQuery = recipients().where('status', '==', 'pending').limit(100);
       const pendingSnap = await tx.get(pendingQuery);
       const docs = pendingSnap.docs.sort((a, b) => String(a.data().createdAt).localeCompare(String(b.data().createdAt)));
+      const optedOutRefs: FirebaseFirestore.DocumentReference[] = [];
+      let chosen: { ref: FirebaseFirestore.DocumentReference; id: string; data: FirebaseFirestore.DocumentData; campaign: FirebaseFirestore.DocumentData } | null = null;
       for (const candidate of docs) {
         const data = candidate.data();
         if (Date.parse(data.scheduledFor || data.createdAt) > now) continue;
@@ -265,22 +284,25 @@ export class CampaignEngine {
           tx.get(optOuts().doc(phoneDocId(data.phone)))
         ]);
         if (!campaignSnap.exists || campaignSnap.data()?.status !== 'active') continue;
-        if (optOutSnap.exists || data.consent !== true) {
-          tx.update(candidate.ref, { status: 'cancelled_optout', updatedAt: new Date().toISOString() });
+        if (optOutSnap.exists || data.consent !== true || !data.consentAt) {
+          optedOutRefs.push(candidate.ref);
           continue;
         }
-        const dayRef = firestore.collection('crmCampaignDailyCounters').doc(currentDayKey());
-        const daySnap = await tx.get(dayRef);
-        const count = Number(daySnap.data()?.sentCount || 0);
-        if (count >= DAILY_LIMIT) {
-          tx.update(campaigns().doc(data.campaignId), { status: 'paused', pauseReason: 'daily_limit_reached', updatedAt: new Date().toISOString() });
-          continue;
-        }
-        tx.set(lockRef, { owner, leaseUntil: now + 5 * 60_000, updatedAt: new Date().toISOString() }, { merge: true });
-        tx.update(candidate.ref, { status: 'processing', processingStartedAt: new Date().toISOString(), attempts: Number(data.attempts || 0) + 1 });
-        return { owner, recipientId: candidate.id, data, campaign: campaignSnap.data()! };
+        chosen = { ref: candidate.ref, id: candidate.id, data, campaign: campaignSnap.data()! };
+        break;
       }
-      return null;
+      for (const ref of optedOutRefs) tx.update(ref, { status: 'cancelled_optout', updatedAt: new Date().toISOString() });
+      if (!chosen) return null;
+      const dayRef = firestore.collection('crmCampaignDailyCounters').doc(currentDayKey());
+      const daySnap = await tx.get(dayRef);
+      const count = Number(daySnap.data()?.sentCount || 0);
+      if (count >= DAILY_LIMIT) {
+        tx.update(campaigns().doc(chosen.data.campaignId), { status: 'paused', pauseReason: 'daily_limit_reached', updatedAt: new Date().toISOString() });
+        return null;
+      }
+      tx.set(lockRef, { owner, leaseUntil: now + 5 * 60_000, updatedAt: new Date().toISOString() }, { merge: true });
+      tx.update(chosen.ref, { status: 'processing', processingStartedAt: new Date().toISOString(), attempts: Number(chosen.data.attempts || 0) + 1 });
+      return { owner, recipientId: chosen.id, data: chosen.data, campaign: chosen.campaign };
     });
   }
 
@@ -320,7 +342,7 @@ export class CampaignEngine {
           campaignId: claimed.data.campaignId, phone
         });
         const dayRef = db!.collection('crmCampaignDailyCounters').doc(currentDayKey());
-        await dayRef.set({ sentCount: Firestore.Increment(1), updatedAt: now }, { merge: true });
+        await dayRef.set({ sentCount: FieldValue.increment(1), updatedAt: now }, { merge: true });
         await campaigns().doc(claimed.data.campaignId).update({ consecutiveErrors: 0, updatedAt: now });
         await new Promise(resolve => setTimeout(resolve, SEND_INTERVAL_MS));
       } catch (error) {
