@@ -351,7 +351,8 @@ export class CampaignEngine {
         optOuts().doc(phoneDocId(phone)).get()
       ]);
       if (!freshCampaign.exists || freshCampaign.data()?.status !== 'active') {
-        await recipients().doc(claimed.recipientId).update({ status: 'cancelled', updatedAt: new Date().toISOString() });
+        const nextStatus = freshCampaign.data()?.status === 'cancelled' ? 'cancelled' : 'pending';
+        await recipients().doc(claimed.recipientId).update({ status: nextStatus, updatedAt: new Date().toISOString() });
         return;
       }
       if (freshOptOut.exists) {
