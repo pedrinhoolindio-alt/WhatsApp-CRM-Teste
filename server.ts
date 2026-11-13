@@ -17,7 +17,7 @@ import baileysDefault, {
 import P from 'pino';
 import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
-import { authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI } from './src/auth.js';
+import { authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser } from './src/auth.js';
 
 const makeWASocket: typeof baileysMakeWASocket =
   typeof baileysMakeWASocket === 'function'
@@ -40,6 +40,8 @@ app.use(express.json({ limit: '1mb' }));
 app.post('/api/auth/login', loginUser);
 app.post('/api/auth/logout', logoutUser);
 app.get('/api/auth/me', whoAmI);
+app.get('/api/users', authenticateRequest, listUsers);
+app.post('/api/users', authenticateRequest, createUser);
 app.use('/api', (req, res, next) => {
   if (req.path === '/health' || req.path.startsWith('/auth/')) return next();
   return authenticateRequest(req, res, next);
