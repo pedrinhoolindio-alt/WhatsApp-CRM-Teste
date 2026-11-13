@@ -36,15 +36,12 @@ const io = new Server(server, { cors: { origin: true, credentials: true } });
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
-// Rotas públicas de autenticação. Todo o restante da API exige sessão válida.
-app.post('/api/auth/login', loginUser);
-app.post('/api/auth/logout', logoutUser);
-app.get('/api/auth/me', whoAmI);
-app.get('/api/users', authenticateRequest, listUsers);
-app.post('/api/users', authenticateRequest, createUser);
+// O login local foi removido. Em produção, restrinja o serviço pelo Cloud Run/IAM.
 app.use('/api', (req, res, next) => {
-  if (req.path === '/health' || req.path.startsWith('/auth/')) return next();
-  return authenticateRequest(req, res, next);
+  if (process.env.NODE_ENV === 'production' && process.env.CRM_IAM_PROTECTED !== 'true' && req.path !== '/health') {
+    return res.status(503).json({ error: 'Acesso bloqueado: configure Cloud Run para exigir autenticação IAM e defina CRM_IAM_PROTECTED=true.' });
+  }
+  return next();
 });
 
 
@@ -128,18 +125,11 @@ function canViewConversation(user: CrmUser, conversation: StoredConversation) {
 }
 function visibleConversations(user: CrmUser) { return [...conversations.values()].filter(c => canViewConversation(user, c)).map(withAssignment); }
 function emitConversationEvent(event: string, payload: any, chatId: string) {
-  const conversation = conversations.get(chatId); if (!conversation) return;
-  for (const client of io.sockets.sockets.values()) { const user = client.data.crmUser as CrmUser | undefined; if (user && canViewConversation(user, conversation)) client.emit(event, payload); }
+  if (!conversations.has(chatId)) return;
+  io.emit(event, payload);
 }
-function emitAdminEvent(event: string, payload?: any) {
-  for (const client of io.sockets.sockets.values()) {
-    const user = client.data.crmUser as CrmUser | undefined;
-    if (user?.role === 'admin') client.emit(event, payload);
-  }
-}
-function emitConversationHistory() {
-  for (const client of io.sockets.sockets.values()) { const user = client.data.crmUser as CrmUser | undefined; if (user) client.emit('whatsapp:history', visibleConversations(user)); }
-}
+function emitAdminEvent(event: string, payload?: any) { io.emit(event, payload); }
+function emitConversationHistory() { io.emit('whatsapp:history', [...conversations.values()].map(withAssignment)); }
 function loadAssignmentsOnce() { loadAssignments(); }
 loadAssignmentsOnce();
 
@@ -1115,8 +1105,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.post('/api/whatsapp/connect', async (req, res) => {
-  if (currentUser(req).role !== 'admin') return res.status(403).json({ error: 'Somente o administrador pode conectar o WhatsApp.' });
-  try {
+    try {
     const result = await startWhatsApp();
     res.json(result);
   } catch (error) {
@@ -1126,8 +1115,7 @@ app.post('/api/whatsapp/connect', async (req, res) => {
 });
 
 app.post('/api/whatsapp/disconnect', async (req, res) => {
-  if (currentUser(req).role !== 'admin') return res.status(403).json({ error: 'Somente o administrador pode desconectar o WhatsApp.' });
-  const current = sock;
+    const current = sock;
   sock = null;
   isConnected = false;
   isStarting = false;
@@ -1148,7 +1136,7 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
 });
 
 app.get('/api/conversations', (req, res) => {
-  res.json(visibleConversations(currentUser(req)));
+  res.json([...conversations.values()].map(withAssignment));
 });
 
 app.post('/api/conversations/:id/claim', (req, res) => {
@@ -1201,10 +1189,6 @@ app.get('/api/media/:id', (req, res) => {
   const media = mediaFiles.get(id);
   if (!media) return res.status(404).json({ error: 'Anexo não encontrado.' });
   const actor = currentUser(req);
-  if (actor.role === 'agent') {
-    const owningConversation = [...conversations.values()].find(conversation => conversation.messages.some(message => message.attachment?.id === id));
-    if (!owningConversation || !canViewConversation(actor, owningConversation)) return res.status(403).json({ error: 'Você não tem acesso a este anexo.' });
-  }
 
   const mediaRoot = path.resolve(MEDIA_DIR);
   const filePath = path.resolve(MEDIA_DIR, media.storageName);
@@ -1453,10 +1437,10 @@ app.post('/api/messages/send', async (req, res) => {
   }
 });
 
-io.use((socket, next) => {
-  const user = authenticateSocket(socket.handshake.headers.cookie);
-  if (!user) return next(new Error('Não autenticado'));
-  socket.data.crmUser = user;
+io.use((_socket, next) => {
+  if (process.env.NODE_ENV === 'production' && process.env.CRM_IAM_PROTECTED !== 'true') {
+    return next(new Error('Acesso bloqueado: configure autenticação IAM no Cloud Run.'));
+  }
   next();
 });
 
@@ -1467,8 +1451,8 @@ io.on('connection', (socket) => {
     status: isConnected ? 'connected' : isStarting ? 'connecting' : 'disconnected'
   });
 
-  if (latestQr && socket.data.crmUser?.role === 'admin') socket.emit('whatsapp:qr', latestQr);
-  socket.emit('whatsapp:history', visibleConversations(socket.data.crmUser as CrmUser));
+  if (latestQr) socket.emit('whatsapp:qr', latestQr);
+  socket.emit('whatsapp:history', [...conversations.values()].map(withAssignment));
 });
 
 async function startServer() {
