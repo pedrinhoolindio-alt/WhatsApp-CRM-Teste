@@ -101,8 +101,8 @@ export function whoAmI(req: Request, res: Response) {
 
 export function listUsers(req: Request, res: Response) {
   const actor = currentUser(req);
-  if (actor.role !== 'admin') return res.status(403).json({ error: 'Apenas administradores podem gerenciar usuários.' });
-  return res.json({ users: store.users.map(publicUser) });
+  if (actor.role === 'agent') return res.status(403).json({ error: 'Apenas supervisores e administradores podem consultar a equipe.' });
+  return res.json({ users: store.users.filter(user => user.active && user.role === 'agent').map(publicUser) });
 }
 export function createUser(req: Request, res: Response) {
   const actor = currentUser(req);
