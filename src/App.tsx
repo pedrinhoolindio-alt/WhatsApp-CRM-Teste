@@ -154,7 +154,6 @@ function CRMApp({ user, onLogout }: { user: { name: string; email: string; role:
   ), [conversations, search]);
 
   useEffect(() => {
-    socket.connect();
     socket.on('whatsapp:status', (state: { connected: boolean; connecting: boolean }) => {
       setConnected(Boolean(state.connected));
       setConnecting(Boolean(state.connecting));
@@ -266,6 +265,7 @@ function CRMApp({ user, onLogout }: { user: { name: string; email: string; role:
         return [...map.values()];
       });
     });
+    socket.connect();
     return () => {
       socket.off('whatsapp:status');
       socket.off('whatsapp:qr'); socket.off('whatsapp:connected'); socket.off('whatsapp:disconnected');
