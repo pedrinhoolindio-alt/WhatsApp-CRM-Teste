@@ -97,3 +97,26 @@ export function whoAmI(req: Request, res: Response) {
   const user = findSession(cookieToken(req.headers.cookie));
   return user ? res.json({ user }) : res.status(401).json({ user: null });
 }
+
+
+export function listUsers(req: Request, res: Response) {
+  const actor = currentUser(req);
+  if (actor.role !== 'admin') return res.status(403).json({ error: 'Apenas administradores podem gerenciar usuários.' });
+  return res.json({ users: store.users.map(publicUser) });
+}
+export function createUser(req: Request, res: Response) {
+  const actor = currentUser(req);
+  if (actor.role !== 'admin') return res.status(403).json({ error: 'Apenas administradores podem gerenciar usuários.' });
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const role = req.body?.role;
+  if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Informe nome e e-mail válidos.' });
+  if (password.length < 12) return res.status(400).json({ error: 'A senha precisa ter pelo menos 12 caracteres.' });
+  if (!['admin', 'supervisor', 'agent'].includes(role)) return res.status(400).json({ error: 'Perfil inválido.' });
+  if (store.users.some(user => user.email === email)) return res.status(409).json({ error: 'Já existe um usuário com este e-mail.' });
+  const salt = randomBytes(16).toString('hex');
+  const user: UserRecord = { id: randomBytes(16).toString('hex'), name, email, role, active: true, salt, passwordHash: hashPassword(password, salt), createdAt: new Date().toISOString() };
+  store.users.push(user); saveStore();
+  return res.status(201).json({ user: publicUser(user) });
+}
