@@ -91,6 +91,7 @@ export class CampaignEngine {
     let skippedNoConsent = 0;
     let skippedInvalid = 0;
     let skippedOptOut = 0;
+    const seenPhones = new Set<string>();
     const batchLimit = 400;
     let batch = db!.batch();
     let batchCount = 0;
@@ -106,6 +107,8 @@ export class CampaignEngine {
       const phone = normalizePhone(raw.phone);
       if (raw.consent !== true || !raw.consentAt || !Number.isFinite(Date.parse(raw.consentAt))) { skippedNoConsent++; continue; }
       if (!validPhone(phone)) { skippedInvalid++; continue; }
+      if (seenPhones.has(phone)) continue;
+      seenPhones.add(phone);
       const optOut = await optOuts().doc(phoneDocId(phone)).get();
       if (optOut.exists) { skippedOptOut++; continue; }
       const recipientId = campaignRecipientId(id, phone);
@@ -144,8 +147,9 @@ export class CampaignEngine {
     if (status === 'cancelled') {
       const pending = await recipients().where('campaignId', '==', id).limit(5000).get();
       const batch = db!.batch();
-      for (const doc of pending.docs) if (doc.data().status === 'pending') batch.update(doc.ref, { status: 'cancelled', updatedAt: new Date().toISOString() });
-      if (!pending.empty) await batch.commit();
+      let updates = 0;
+      for (const doc of pending.docs) if (doc.data().status === 'pending') { batch.update(doc.ref, { status: 'cancelled', updatedAt: new Date().toISOString() }); updates++; }
+      if (updates) await batch.commit();
     }
     return { id, status };
   }
@@ -184,6 +188,7 @@ export class CampaignEngine {
     ]);
     const rows = recipientSnap.docs.map(doc => doc.data());
     const count = (status: string) => rows.filter(row => row.status === status).length;
+    const sent = rows.filter(row => ['sent', 'delivered', 'read'].includes(row.status)).length;
     const delivered = rows.filter(row => ['delivered', 'read'].includes(row.status)).length;
     const read = count('read');
     const responded = rows.filter(row => Boolean(row.respondedAt)).length;
@@ -192,9 +197,9 @@ export class CampaignEngine {
       campaign: campaignSnap.data(),
       kpis: {
         total: rows.length, pending: count('pending'), processing: count('processing'),
-        sent: count('sent') + delivered, delivered, read, failed: count('failed'),
+        sent, delivered, read, failed: count('failed'),
         unknown: count('unknown'), responded, optedOut: rows.filter(row => row.status === 'cancelled_optout').length,
-        deliveryRate: rows.length ? delivered / rows.length : 0,
+        deliveryRate: sent ? delivered / sent : 0,
         readRate: delivered ? read / delivered : 0,
         responseRate: delivered ? responded / delivered : 0,
         conversions: conversionSnap.size, revenue,
@@ -219,8 +224,9 @@ export class CampaignEngine {
       await optOuts().doc(phoneDocId(phone)).set({ phone, createdAt: now, source: 'whatsapp_inbound', keyword: text.slice(0, 40) }, { merge: true });
       const pending = await recipients().where('phone', '==', phone).limit(5000).get();
       const batch = db.batch();
-      for (const doc of pending.docs) if (doc.data().status === 'pending') batch.update(doc.ref, { status: 'cancelled_optout', updatedAt: now });
-      if (!pending.empty) await batch.commit();
+      let updates = 0;
+      for (const doc of pending.docs) if (doc.data().status === 'pending') { batch.update(doc.ref, { status: 'cancelled_optout', updatedAt: now }); updates++; }
+      if (updates) await batch.commit();
       return;
     }
     const recent = await recipients().where('phone', '==', phone).limit(100).get();
@@ -239,6 +245,11 @@ export class CampaignEngine {
     if (!index.exists) return;
     const data = index.data()!;
     const recipientRef = recipients().doc(data.recipientId);
+    const currentSnap = await recipientRef.get();
+    if (!currentSnap.exists) return;
+    const currentStatus = String(currentSnap.data()?.status || 'pending');
+    const rank: Record<string, number> = { pending: 0, processing: 1, sent: 2, delivered: 3, read: 4, failed: 2, unknown: 2 };
+    if ((rank[status] ?? 0) < (rank[currentStatus] ?? 0)) return;
     const now = new Date().toISOString();
     const update: Record<string, unknown> = { status, updatedAt: now };
     if (status === 'delivered') update.deliveredAt = now;
@@ -348,6 +359,10 @@ export class CampaignEngine {
         const dayRef = db!.collection('crmCampaignDailyCounters').doc(currentDayKey());
         await dayRef.set({ sentCount: FieldValue.increment(1), updatedAt: now }, { merge: true });
         await campaigns().doc(claimed.data.campaignId).update({ consecutiveErrors: 0, updatedAt: now });
+        const remaining = await recipients().where('campaignId', '==', claimed.data.campaignId).limit(5000).get();
+        if (!remaining.docs.some(doc => ['pending', 'processing'].includes(String(doc.data().status)))) {
+          await campaigns().doc(claimed.data.campaignId).update({ status: 'completed', completedAt: now, updatedAt: now });
+        }
         await new Promise(resolve => setTimeout(resolve, SEND_INTERVAL_MS));
       } catch (error) {
         const now = new Date().toISOString();
