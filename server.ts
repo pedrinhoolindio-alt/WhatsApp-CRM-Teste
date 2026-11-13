@@ -700,6 +700,8 @@ function cleanupSocket(target: ReturnType<typeof makeWASocket> | null) {
     target.ev.removeAllListeners('connection.update');
     target.ev.removeAllListeners('creds.update');
     target.ev.removeAllListeners('messages.upsert');
+    target.ev.removeAllListeners('contacts.upsert');
+    target.ev.removeAllListeners('contacts.update');
     target.end(undefined);
   } catch {}
 }
