@@ -54,7 +54,7 @@ O projeto foi estruturado para importação de código, mas a conexão Baileys p
 - A etapa atual recebe anexos, mas ainda não envia arquivos pelo CRM.
 - Limite padrão de recebimento: 50 MB por anexo (configurável por WHATSAPP_MAX_INCOMING_MEDIA_MB).
 - O MVP recebe anexos em conversas individuais; mensagens de grupos não são processadas.
-- Conteúdos enviados como visualização única não são baixados nem armazenados pelo CRM.
+- Conteúdos enviados como visualização única ou como mídia temporária/desaparecida não são baixados nem armazenados pelo CRM.
 - Formatos de mídia reconhecidos são pré-visualizados; formatos desconhecidos ou não suportados aparecem como arquivo para download.
 - A rota de anexos e as demais APIs ainda não possuem autenticação/autorização. O servidor escuta em todas as interfaces de rede; mantenha-o em ambiente local/rede confiável e não exponha o endereço/porta à internet ou a redes não confiáveis.
 - Sem atribuição de atendentes, etiquetas persistentes ou autenticação de usuários.
