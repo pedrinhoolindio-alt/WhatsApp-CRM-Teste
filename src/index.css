@@ -111,3 +111,29 @@
 .contact-row-actions .contact-chat-button{border:1px solid #286b50;background:#174333;color:#a9e8c9;border-radius:7px;padding:9px 12px;font-size:10px;cursor:pointer}
 .contact-row-actions .contact-chat-button:disabled{opacity:.4;cursor:not-allowed}
 @media(max-width:760px){.contact-row-actions{flex-direction:column;align-items:stretch;gap:5px}.contact-row-actions button{padding:7px 8px}}
+
+
+/* Kanban de atendimentos */
+.kanban-page{min-height:0;flex:1;display:flex;flex-direction:column;padding:22px;overflow:hidden}
+.kanban-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:20px}
+.kanban-heading h2{margin:0 0 6px;font-size:19px}
+.kanban-heading p,.kanban-heading span{font-size:12px;color:#82958d;margin:0}
+.kanban-board{display:grid;grid-template-columns:repeat(4,minmax(210px,1fr));gap:14px;min-height:0;flex:1;overflow-x:auto;overflow-y:hidden;padding-bottom:10px}
+.kanban-column{background:#101e19;border:1px solid #263a32;border-radius:12px;min-width:210px;display:flex;flex-direction:column;min-height:0}
+.kanban-column-title{display:flex;align-items:center;justify-content:space-between;padding:15px 13px;border-bottom:1px solid #283a32;font-size:12px}
+.kanban-column-title span{border-radius:12px;background:#254337;padding:3px 9px;font-size:11px}
+.kanban-column-cards{padding:10px;overflow-y:auto;min-height:0;flex:1}
+.kanban-card{background:#192e25;border:1px solid #315244;border-radius:10px;margin-bottom:10px;overflow:hidden}
+.kanban-card-open{display:flex;flex-direction:column;gap:10px;width:100%;text-align:left;border:0;background:transparent;color:inherit;padding:13px;cursor:pointer}
+.kanban-card-open:hover,.kanban-card-open:focus-visible{background:#244538;outline:2px solid #428d6a;outline-offset:-2px}
+.kanban-card-person{display:flex;align-items:center;gap:10px;min-width:0}
+.kanban-card-person>span:last-child{display:flex;flex-direction:column;gap:3px;min-width:0}
+.kanban-card-person b{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kanban-card-person small{font-size:10px;color:#a0b5aa}
+.kanban-card-preview{font-size:11px;color:#b6c9bd;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.kanban-card-meta{font-size:10px;color:#78cba3}
+.kanban-move-label{display:flex;align-items:center;justify-content:space-between;gap:7px;padding:9px 12px;border-top:1px solid #315244;font-size:10px;color:#afc3b6}
+.kanban-move-label select{max-width:75%;min-width:0;background:#10231a;color:#e2eee5;border:1px solid #446453;border-radius:6px;padding:6px;font-size:10px}
+.kanban-empty{font-size:11px;color:#83988a;text-align:center;padding:20px 8px}
+@media(max-width:950px){.kanban-board{grid-template-columns:repeat(4,minmax(230px,1fr))}}
+@media(max-width:720px){.kanban-page{padding:12px;min-height:calc(100dvh - 170px)}.kanban-board{overflow-x:auto;overflow-y:hidden}.kanban-heading{align-items:flex-start;flex-direction:column}}
