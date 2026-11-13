@@ -398,7 +398,7 @@ function extensionForIncomingMedia(kind: MediaKind, mimetype: string, originalNa
     const extension = path.extname(originalName).toLowerCase();
     return /^\.[a-z0-9]{1,10}$/.test(extension) ? extension : mimeExtensions[mimetype] || '.bin';
   }
-  return mimeExtensions[mimetype] || (kind === 'sticker' ? '.webp' : '.bin');
+  return mimeExtensions[mimetype] || '.bin';
 }
 
 function getIncomingMediaDescriptor(message: any): { kind: MediaKind; originalName: string; mimetype: string; extension: string } | null {
@@ -537,6 +537,24 @@ function isViewOnceMessage(message: any): boolean {
   return false;
 }
 
+function isEphemeralMessage(message: any): boolean {
+  let content = message?.message;
+
+  for (let depth = 0; depth < 5 && content; depth++) {
+    if (content.ephemeralMessage) return true;
+
+    const wrapped =
+      content.viewOnceMessage?.message ||
+      content.viewOnceMessageV2?.message ||
+      content.viewOnceMessageV2Extension?.message ||
+      content.documentWithCaptionMessage?.message;
+    if (!wrapped) break;
+    content = wrapped;
+  }
+
+  return false;
+}
+
 async function processIncomingMessage(item: any, type: string, currentSocket: any): Promise<void> {
   const messageTimestamp = Number(item?.messageTimestamp || 0) * 1000;
   if (type === 'append' && (!messageTimestamp || Date.now() - messageTimestamp > 2 * 60 * 1000)) return;
@@ -552,7 +570,9 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
 
   try {
     const viewOnce = isViewOnceMessage(item);
-    const mediaDescriptor = viewOnce ? null : getIncomingMediaDescriptor(item);
+    const ephemeral = isEphemeralMessage(item);
+    const detectedMedia = viewOnce ? null : getIncomingMediaDescriptor(item);
+    const mediaDescriptor = ephemeral ? null : detectedMedia;
     const existingConversation = conversations.get(jid);
     const existingMessage = existingConversation?.messages.find(saved => saved.id === messageId);
 
@@ -574,7 +594,9 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
     const displayName = contact.crmName || contact.whatsappName || phone || 'Contato do WhatsApp';
     const text = viewOnce
       ? '[Mídia de visualização única — não armazenada]'
-      : extractText(item);
+      : ephemeral && detectedMedia
+        ? '[Mídia temporária — não armazenada]'
+        : extractText(item);
     const time = formatTime(messageTimestamp);
 
     const conversation: StoredConversation = existingConversation || {
