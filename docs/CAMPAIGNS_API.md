@@ -12,7 +12,7 @@ Este módulo adiciona processamento de campanhas em segundo plano ao servidor ex
    - `CAMPAIGN_DAILY_LIMIT`: limite operacional diário (padrão 25).
    - `CAMPAIGN_SEND_INTERVAL_MS`: intervalo mínimo entre mensagens (padrão 90000; mínimo aceito 60000).
 4. Manter o serviço Cloud Run protegido na infraestrutura. O token desta API é uma camada adicional, não substitui IAM/IAP.
-5. Configurar o Cloud Run com CPU alocada durante todo o ciclo de vida da instância (CPU always allocated / no CPU throttling), pois o worker executa em segundo plano.
+5. Configurar o Cloud Run com CPU alocada durante todo o ciclo de vida da instância (CPU always allocated / no CPU throttling), pois o worker executa em segundo plano. Manter pelo menos uma instância mínima ativa (min instances = 1), ou executar o worker em um serviço dedicado sempre ativo.
 6. Não usar disco local do Cloud Run para persistir campanhas ou filas.
 
 O worker só inicia quando `FIRESTORE_PROJECT_ID` estiver definido. Em ambiente local, configure Application Default Credentials do Google Cloud.
