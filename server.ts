@@ -554,7 +554,7 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
 
     // Eventos notify/append podem repetir uma mensagem já processada. Não baixe novamente
     // um arquivo que já foi salvo; permita nova tentativa apenas quando a mídia não foi salva.
-    if (existingMessage?.attachment || viewOnce || (existingMessage && !mediaDescriptor)) return;
+    if (existingMessage && (existingMessage.attachment || viewOnce || !mediaDescriptor)) return;
 
     const alternateJid = item.key?.remoteJidAlt;
     const phone = phoneFromJid(jid) || (typeof alternateJid === 'string' ? phoneFromJid(alternateJid) : '');
