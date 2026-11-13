@@ -81,6 +81,14 @@ const initialConversations: Conversation[] = [
 
 const socket: Socket = io({ autoConnect: false });
 
+async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const response = await fetch(input, { ...init, credentials: 'same-origin' });
+  if (response.status === 401) {
+    window.dispatchEvent(new Event('crm:session-expired'));
+  }
+  return response;
+}
+
 function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: string; role: string }; onLogout: () => void }) {
   const [conversations, setConversations] = useState<Conversation[]>(initialConversations);
   const [activeId, setActiveId] = useState('demo-1');
@@ -159,7 +167,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 
   useEffect(() => {
     if (user.role === 'admin' || user.role === 'supervisor') {
-      fetch('/api/users').then(async response => response.ok ? (await response.json()).users : [])
+      apiFetch('/api/users').then(async response => response.ok ? (await response.json()).users : [])
         .then(rows => setTeamMembers(Array.isArray(rows) ? rows : [])).catch(() => setTeamMembers([]));
     }
   }, [user.id, user.role]);
@@ -168,11 +176,11 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   async function createTeamUser(event: React.FormEvent) {
     event.preventDefault(); setCreatingUser(true); setError('');
     try {
-      const response = await fetch('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: newAgentName, email: newAgentEmail, password: newAgentPassword, role: newAgentRole }) });
+      const response = await apiFetch('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: newAgentName, email: newAgentEmail, password: newAgentPassword, role: newAgentRole }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Não foi possível cadastrar o usuário.');
       setNewAgentName(''); setNewAgentEmail(''); setNewAgentPassword(''); setNewAgentRole('agent');
-      const refreshed = await fetch('/api/users');
+      const refreshed = await apiFetch('/api/users');
       if (refreshed.ok) { const roster = await refreshed.json(); setTeamMembers(roster.users || []); }
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao cadastrar usuário.'); }
     finally { setCreatingUser(false); }
@@ -182,7 +190,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     if (!active) return;
     setAssignmentBusy(true); setError('');
     try {
-      const response = await fetch('/api/conversations/' + encodeURIComponent(active.id) + '/claim', { method: 'POST' });
+      const response = await apiFetch('/api/conversations/' + encodeURIComponent(active.id) + '/claim', { method: 'POST' });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Não foi possível assumir o atendimento.');
       setConversations(prev => prev.map(item => item.id === active.id ? { ...item, ...data.conversation } : item));
@@ -195,7 +203,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     const target = teamMembers.find(member => member.id === userId);
     setAssignmentBusy(true); setError('');
     try {
-      const response = await fetch('/api/conversations/' + encodeURIComponent(active.id) + '/assign', {
+      const response = await apiFetch('/api/conversations/' + encodeURIComponent(active.id) + '/assign', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId, userName: target?.name || '' })
       });
@@ -210,7 +218,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     if (!active) return;
     setAssignmentBusy(true); setError('');
     try {
-      const response = await fetch('/api/conversations/' + encodeURIComponent(active.id) + '/status', {
+      const response = await apiFetch('/api/conversations/' + encodeURIComponent(active.id) + '/status', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status })
       });
       const data = await response.json();
@@ -227,6 +235,12 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   ), [conversations, search]);
 
   useEffect(() => {
+    const handleSocketConnectError = (error: Error) => {
+      if (/não autenticado|unauthorized|unauthorized/i.test(error.message || '')) {
+        window.dispatchEvent(new Event('crm:session-expired'));
+      }
+    };
+    socket.on('connect_error', handleSocketConnectError);
     socket.on('whatsapp:status', (state: { connected: boolean; connecting: boolean }) => {
       setConnected(Boolean(state.connected));
       setConnecting(Boolean(state.connecting));
@@ -336,6 +350,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     });
     socket.connect();
     return () => {
+      socket.off('connect_error', handleSocketConnectError);
+      socket.disconnect();
       socket.off('whatsapp:status');
       socket.off('whatsapp:qr'); socket.off('whatsapp:connected'); socket.off('whatsapp:disconnected');
       socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:message-updated'); socket.off('whatsapp:contact-updated'); socket.off('whatsapp:message-status'); socket.off('whatsapp:history');
@@ -345,7 +361,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   async function connect() {
     setError(''); setQr(''); setConnecting(true); setStatus('Solicitando conexão...');
     try {
-      const response = await fetch('/api/whatsapp/connect', { method: 'POST' });
+      const response = await apiFetch('/api/whatsapp/connect', { method: 'POST' });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Não foi possível iniciar a conexão.');
       setStatus(data.status || 'Conectando...');
@@ -353,7 +369,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   }
 
   async function disconnect() {
-    try { await fetch('/api/whatsapp/disconnect', { method: 'POST' }); }
+    try { await apiFetch('/api/whatsapp/disconnect', { method: 'POST' }); }
     catch { setError('Não foi possível encerrar a sessão.'); }
     setConnected(false); setQr(''); setStatus('Desconectado');
   }
@@ -363,7 +379,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     const text = message.trim();
     setMessage('');
     try {
-      const response = await fetch('/api/messages/send', {
+      const response = await apiFetch('/api/messages/send', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jid: active.id, to: active.phone, text })
       });
@@ -382,7 +398,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     setSendingAttachment(true); setError('');
     try {
       const params = new URLSearchParams({ jid: active.id, to: active.phone || '' });
-      const response = await fetch('/api/messages/send-media?' + params.toString(), {
+      const response = await apiFetch('/api/messages/send-media?' + params.toString(), {
         method: 'POST',
         headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), 'X-Caption': encodeURIComponent(caption) },
         body: file
@@ -411,7 +427,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     }
     setCreatingConversation(true);
     try {
-      const response = await fetch('/api/contacts/start', {
+      const response = await apiFetch('/api/contacts/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone, name: newContactName.trim() })
@@ -467,7 +483,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     setCreatingConversation(true);
     setError('');
     try {
-      const response = await fetch('/api/contacts/start', {
+      const response = await apiFetch('/api/contacts/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone, name: contactNameToUse })
@@ -501,8 +517,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     setError('');
     try {
       const [contactsResponse, conversationsResponse] = await Promise.all([
-        fetch('/api/contacts'),
-        fetch('/api/conversations')
+        apiFetch('/api/contacts'),
+        apiFetch('/api/conversations')
       ]);
       const savedContacts = contactsResponse.ok ? await contactsResponse.json() : [];
       const chats = conversationsResponse.ok ? await conversationsResponse.json() : [];
@@ -560,7 +576,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     const requestedPhone = contactPhone.trim();
     setSavingContact(true);
     try {
-      const response = await fetch('/api/contacts/' + encodeURIComponent(idBeingEdited), {
+      const response = await apiFetch('/api/contacts/' + encodeURIComponent(idBeingEdited), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ crmName: contactName.trim(), phone: requestedPhone, phoneUnchanged: requestedPhone === originalContactPhone.trim() })
@@ -784,9 +800,12 @@ export default function App() {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    const handleSessionExpired = () => setUser(null);
+    window.addEventListener('crm:session-expired', handleSessionExpired);
     fetch('/api/auth/me', { credentials: 'same-origin' })
       .then(async response => response.ok ? (await response.json()).user as AuthUser : null)
       .then(setUser).catch(() => setUser(null)).finally(() => setChecking(false));
+    return () => window.removeEventListener('crm:session-expired', handleSessionExpired);
   }, []);
 
   async function submitLogin(event: React.FormEvent) {
