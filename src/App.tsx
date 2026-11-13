@@ -623,7 +623,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
               {connecting ? 'Conectando...' : connected ? 'Desconectar' : 'Conectar WhatsApp'}
             </button>}
           </div>
-          <div className="user-footer"><div className="avatar small-avatar">P</div><div><b>Administrador</b><small>Plano de teste</small></div><MoreVertical size={17}/></div>
+          <div className="user-footer"><div className="avatar small-avatar">{user.name.slice(0,1).toUpperCase()}</div><div><b>{user.name}</b><small>{user.role === "admin" ? "Administrador" : user.role === "supervisor" ? "Supervisor" : "Atendente"}</small></div><button title="Sair" onClick={onLogout}><LogOut size={17}/></button></div>
         </div>
       </aside>
 
