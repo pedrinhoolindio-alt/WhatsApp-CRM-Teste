@@ -690,13 +690,13 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
 
       // Registra a mensagem imediatamente para preservar a ordem da conversa,
       // mesmo quando o download do anexo demorar.
-      io.emit('whatsapp:message', {
+      emitConversationEvent('whatsapp:message', {
         chatId: jid,
         phone: conversation.phone,
         name: conversation.name,
         contact,
         ...message
-      });
+      }, jid);
     } else {
       // Mensagem previamente recebida sem anexo: pode ser reprocessada para recuperar a mídia.
       conversations.set(jid, conversation);
@@ -714,11 +714,11 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
       savedMessage.attachment = attachment;
       delete savedMessage.attachmentError;
 
-      io.emit('whatsapp:message-updated', {
+      emitConversationEvent('whatsapp:message-updated', {
         chatId: jid,
         id: messageId,
         attachment
-      });
+      }, jid);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       console.error('[CRM][media] Falha ao baixar anexo da mensagem:', { messageId, detail });
@@ -731,7 +731,7 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
         chatId: jid,
         id: messageId,
         attachmentError: savedMessage.attachmentError
-      });
+      }, jid);
     }
   } finally {
     processingIncomingMessageIds.delete(processingKey);
@@ -1138,8 +1138,48 @@ app.post('/api/whatsapp/disconnect', async (_req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/conversations', (_req, res) => {
-  res.json([...conversations.values()]);
+app.get('/api/conversations', (req, res) => {
+  res.json(visibleConversations(currentUser(req)));
+});
+
+app.post('/api/conversations/:id/claim', (req, res) => {
+  const actor = currentUser(req);
+  const conversation = conversations.get(req.params.id);
+  if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
+  const current = assignments.get(conversation.id);
+  if (current?.assignedTo && current.assignedTo !== actor.id && actor.role === 'agent') return res.status(409).json({ error: 'Este atendimento já está com outro atendente.' });
+  assignments.set(conversation.id, { assignedTo: actor.id, assignedName: actor.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+  saveAssignments(); emitConversationHistory();
+  return res.json({ ok: true, conversation: withAssignment(conversation) });
+});
+
+app.post('/api/conversations/:id/assign', (req, res) => {
+  const actor = currentUser(req);
+  if (actor.role === 'agent') return res.status(403).json({ error: 'Somente supervisores e administradores podem transferir atendimentos.' });
+  const conversation = conversations.get(req.params.id);
+  if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
+  const targetId = typeof req.body?.userId === 'string' ? req.body.userId : '';
+  const targetName = typeof req.body?.userName === 'string' ? req.body.userName.trim().slice(0, 100) : '';
+  if (!targetId) assignments.set(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
+  else {
+    if (!targetName) return res.status(400).json({ error: 'Nome do atendente não informado.' });
+    assignments.set(conversation.id, { assignedTo: targetId, assignedName: targetName, assignedAt: new Date().toISOString(), status: 'in_progress' });
+  }
+  saveAssignments(); emitConversationHistory();
+  return res.json({ ok: true, conversation: withAssignment(conversation) });
+});
+
+app.post('/api/conversations/:id/status', (req, res) => {
+  const actor = currentUser(req);
+  const conversation = conversations.get(req.params.id);
+  if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
+  const current = assignments.get(conversation.id);
+  if (actor.role === 'agent' && current?.assignedTo !== actor.id) return res.status(403).json({ error: 'Este atendimento não está atribuído a você.' });
+  const status = req.body?.status;
+  if (!['in_progress', 'waiting', 'closed', 'queue'].includes(status)) return res.status(400).json({ error: 'Status inválido.' });
+  assignments.set(conversation.id, { assignedTo: current?.assignedTo ?? null, assignedName: current?.assignedName ?? null, assignedAt: current?.assignedAt ?? null, status });
+  saveAssignments(); emitConversationHistory();
+  return res.json({ ok: true, conversation: withAssignment(conversation) });
 });
 
 app.get('/api/media/:id', (req, res) => {
@@ -1205,7 +1245,7 @@ app.post('/api/contacts/start', async (req, res) => {
       existing.name = displayName;
       conversations.set(jid, existing);
     }
-    io.emit('whatsapp:history', [...conversations.values()]);
+    emitConversationHistory();
     res.json({ ok: true, jid, phone, name: displayName, whatsappName: saved.whatsappName });
   } catch (error) {
     console.error('[CRM][contacts/start] Falha ao iniciar conversa:', error);
@@ -1398,7 +1438,7 @@ io.on('connection', (socket) => {
   });
 
   if (latestQr && socket.data.crmUser?.role === 'admin') socket.emit('whatsapp:qr', latestQr);
-  socket.emit('whatsapp:history', [...conversations.values()]);
+  socket.emit('whatsapp:history', visibleConversations(socket.data.crmUser as CrmUser));
 });
 
 async function startServer() {
