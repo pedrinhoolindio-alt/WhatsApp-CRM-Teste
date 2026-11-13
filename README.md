@@ -48,6 +48,18 @@ Abra `http://localhost:3001`.
 
 O projeto foi estruturado para importação de código, mas a conexão Baileys precisa de um processo Node.js persistente, armazenamento de sessão e conectividade de rede compatível. Um preview de frontend não garante que esse backend fique ativo ou que a sessão sobreviva a reinicializações. Em ambientes com frontend e backend em portas diferentes, configure um proxy/reverse proxy para as rotas `/api` e Socket.IO.
 
+## Configuração obrigatória de autenticação
+
+Antes do primeiro início do servidor, configure as variáveis de ambiente:
+
+- `CRM_ADMIN_NAME`: nome do administrador inicial (opcional).
+- `CRM_ADMIN_EMAIL`: e-mail do administrador inicial.
+- `CRM_ADMIN_PASSWORD`: senha inicial com pelo menos 12 caracteres.
+
+Na primeira inicialização sem usuários cadastrados, o servidor cria o administrador e grava usuários/sessões em `data/crm-auth.json`. Preserve esse arquivo em armazenamento persistente e inclua-o nos backups. Não o versione nem o compartilhe. Senhas são armazenadas com hash scrypt e salt individual; o cookie de sessão é HttpOnly.
+
+O administrador autenticado pode consultar e cadastrar usuários pelas rotas `GET /api/users` e `POST /api/users`. O cadastro exige `name`, `email`, `password` (mínimo 12 caracteres) e `role` (`admin`, `supervisor` ou `agent`). A interface de gestão de equipe e as regras de atribuição de conversas serão entregues na próxima etapa.
+
 ## Limitações conhecidas do MVP
 
 - Apenas uma sessão/aparelho WhatsApp.
@@ -57,9 +69,9 @@ O projeto foi estruturado para importação de código, mas a conexão Baileys p
 - O MVP recebe anexos em conversas individuais; mensagens de grupos não são processadas.
 - Conteúdos enviados como visualização única ou como mídia temporária/desaparecida não são baixados nem armazenados pelo CRM.
 - Formatos de mídia reconhecidos são pré-visualizados; formatos desconhecidos ou não suportados aparecem como arquivo para download.
-- A rota de anexos e as demais APIs ainda não possuem autenticação/autorização. O servidor escuta em todas as interfaces de rede; mantenha-o em ambiente local/rede confiável e não exponha o endereço/porta à internet ou a redes não confiáveis.
+- As rotas `/api` e o Socket.IO exigem sessão autenticada. O endpoint `/api/health` permanece público. O servidor ainda precisa ser publicado somente atrás de HTTPS e controles de rede adequados.
 - O `postinstall` aplica uma correção local de propagação de erros no stream de download do Baileys `7.0.0-rc14`; ao atualizar o Baileys, revise esse patch e a execução do script.
-- Sem atribuição de atendentes, etiquetas persistentes ou autenticação de usuários.
+- A autenticação individual e os perfis iniciais (administrador, supervisor e atendente) foram adicionados. A atribuição de conversas e a filtragem de acesso por responsável ainda estão em desenvolvimento.
 - O QR Code e a sessão dependem do tempo de vida do servidor.
 
 ## Atenção

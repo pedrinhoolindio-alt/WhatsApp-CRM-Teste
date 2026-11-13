@@ -77,9 +77,9 @@ const initialConversations: Conversation[] = [
   ] }
 ];
 
-const socket: Socket = io({ autoConnect: true });
+const socket: Socket = io({ autoConnect: false });
 
-export default function App() {
+function CRMApp({ user, onLogout }: { user: { name: string; email: string; role: string }; onLogout: () => void }) {
   const [conversations, setConversations] = useState<Conversation[]>(initialConversations);
   const [activeId, setActiveId] = useState('demo-1');
   const [message, setMessage] = useState('');
@@ -265,6 +265,7 @@ export default function App() {
         return [...map.values()];
       });
     });
+    socket.connect();
     return () => {
       socket.off('whatsapp:status');
       socket.off('whatsapp:qr'); socket.off('whatsapp:connected'); socket.off('whatsapp:disconnected');
@@ -534,7 +535,7 @@ export default function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand"><div className="brand-icon"><MessageCircle size={22}/></div><div><strong>Conversa<span>CRM</span></strong><small>PAINEL DE ATENDIMENTO</small></div></div>
-        <div className="profile-row"><div className="avatar user-avatar"><UserRound size={20}/></div><div className="profile-copy"><b>Central de atendimento</b><small>Workspace de teste</small></div><MoreVertical size={18} className="muted"/></div>
+        <div className="profile-row"><div className="avatar user-avatar"><UserRound size={20}/></div><div className="profile-copy"><b>{user.name}</b><small>{user.role === 'admin' ? 'Administrador' : user.role === 'supervisor' ? 'Supervisor' : 'Atendente'}</small></div><MoreVertical size={18} className="muted"/></div>
         <div className="side-label">MENU PRINCIPAL</div>
         <button className={"nav-item " + (activeModule === 'dashboard' ? "selected" : "")} onClick={() => navigateModule('dashboard')}><LayoutDashboard size={18}/> Dashboard</button>
         <button className={"nav-item " + (activeModule === 'conversations' ? "selected" : "")} onClick={() => navigateModule('conversations')}><MessageCircle size={18}/> Tempo real <span className="nav-count">{conversations.length}</span></button>
@@ -681,7 +682,7 @@ export default function App() {
             </> : <div className="no-chat"><MessageCircle size={44}/><h3>Selecione uma conversa</h3><p>Escolha uma conversa na lista para visualizar as mensagens.</p></div>}
           </div>
 
-          <aside className="details-panel"><div className="details-title"><b>Detalhes</b><MoreVertical size={18}/></div><div className="details-empty"><div className="details-symbol"><UserRound size={23}/></div><b>{active?.name || active?.phone || 'Nenhum contato'}</b><small>{active?.phone || 'Selecione uma conversa'}</small></div><div className="detail-section"><span>CADASTRO DO CLIENTE</span><button className="tag-add" type="button" onClick={() => active && beginEditContact(active)} disabled={!active}><UserRound size={14}/> Editar contato</button><p><small>Nome do contato</small><b>{active?.name || 'Nome não identificado'}</b></p><p><small>Telefone</small><b>{active?.phone || 'Não identificado pelo WhatsApp'}</b></p><p><small>Origem</small><b>WhatsApp</b></p></div><div className="detail-section"><span>ETIQUETAS</span><button className="tag-add" onClick={() => setError('Etiquetas serão adicionadas em uma próxima etapa.')}><Plus size={14}/> Adicionar etiqueta</button></div></aside>
+          <aside className="details-panel"><div className="details-title"><b>Detalhes</b><button title="Sair" onClick={onLogout} style={{background:'transparent',border:0,color:'inherit',cursor:'pointer',marginLeft:'auto'}}><LogOut size={18}/></button></div><div className="details-empty"><div className="details-symbol"><UserRound size={23}/></div><b>{active?.name || active?.phone || 'Nenhum contato'}</b><small>{active?.phone || 'Selecione uma conversa'}</small></div><div className="detail-section"><span>CADASTRO DO CLIENTE</span><button className="tag-add" type="button" onClick={() => active && beginEditContact(active)} disabled={!active}><UserRound size={14}/> Editar contato</button><p><small>Nome do contato</small><b>{active?.name || 'Nome não identificado'}</b></p><p><small>Telefone</small><b>{active?.phone || 'Não identificado pelo WhatsApp'}</b></p><p><small>Origem</small><b>WhatsApp</b></p></div><div className="detail-section"><span>ETIQUETAS</span><button className="tag-add" onClick={() => setError('Etiquetas serão adicionadas em uma próxima etapa.')}><Plus size={14}/> Adicionar etiqueta</button></div></aside>
         </section>}
         <footer className="app-footer"><span><span className="dot green"></span> MVP 0.1 · Ambiente de testes</span><span><Wifi size={13}/> Conexão protegida por sessão local</span></footer>
       </main>
@@ -701,4 +702,59 @@ export default function App() {
       {qr && <div className="modal-backdrop"><div className="qr-modal"><div className="qr-top"><div className="qr-icon"><QrCode size={22}/></div><button onClick={() => setQr('')}>×</button></div><h2>Conecte seu WhatsApp</h2><p>Abra o WhatsApp no celular, acesse <b>Aparelhos conectados</b> e escaneie este código.</p><div className="qr-image"><img src={qr} alt="QR Code para conectar WhatsApp"/></div><div className="qr-wait"><span className="dot green"></span> Aguardando leitura do QR Code</div><button className="cancel-qr" onClick={disconnect}>Cancelar conexão</button></div></div>}
     </div>
   );
+}
+
+type AuthUser = { id: string; name: string; email: string; role: 'admin' | 'supervisor' | 'agent'; active: boolean };
+
+export default function App() {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    fetch('/api/auth/me', { credentials: 'same-origin' })
+      .then(async response => response.ok ? (await response.json()).user as AuthUser : null)
+      .then(setUser).catch(() => setUser(null)).finally(() => setChecking(false));
+  }, []);
+
+  async function submitLogin(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true); setError('');
+    try {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Não foi possível entrar.');
+      setUser(data.user);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Falha no login.'); }
+    finally { setBusy(false); }
+  }
+
+  async function signOut() {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => undefined);
+    window.location.reload();
+  }
+
+  if (checking) return <div style={{minHeight:'100vh',display:'grid',placeItems:'center',background:'#0b1220',color:'#fff'}}>Carregando ConversaCRM...</div>;
+  if (!user) return (
+    <main style={{minHeight:'100vh',display:'grid',placeItems:'center',background:'radial-gradient(circle at top,#1d3b67,#0b1220 65%)',padding:24,color:'#fff'}}>
+      <form onSubmit={submitLogin} style={{width:'100%',maxWidth:420,boxSizing:'border-box',background:'#111c2e',border:'1px solid #2b3b55',borderRadius:18,padding:32,boxShadow:'0 24px 80px #0006'}}>
+        <div style={{display:'flex',alignItems:'center',gap:12,marginBottom:26}}><div style={{background:'#2458e6',borderRadius:12,padding:12}}><MessageCircle size={26}/></div><div><h1 style={{fontSize:25,margin:0}}>ConversaCRM</h1><small style={{color:'#9fb0c8'}}>Acesso da equipe</small></div></div>
+        <h2 style={{fontSize:20,marginBottom:8}}>Entrar na plataforma</h2>
+        <p style={{color:'#9fb0c8',fontSize:14,marginBottom:24}}>Use seu usuário individual para acessar os atendimentos.</p>
+        <label style={{display:'block',fontSize:13,marginBottom:7}}>E-mail</label>
+        <input type="email" required autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:16}}/>
+        <label style={{display:'block',fontSize:13,marginBottom:7}}>Senha</label>
+        <input type="password" required autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:18}}/>
+        {error && <p role="alert" style={{color:'#ff8c8c',fontSize:13}}>{error}</p>}
+        <button type="submit" disabled={busy} style={{width:'100%',padding:14,border:0,borderRadius:9,background:'#2458e6',color:'#fff',fontWeight:700,cursor:'pointer'}}>{busy?'Entrando...':'Entrar'}</button>
+      </form>
+    </main>
+  );
+  return <CRMApp user={user} onLogout={signOut}/>;
 }
