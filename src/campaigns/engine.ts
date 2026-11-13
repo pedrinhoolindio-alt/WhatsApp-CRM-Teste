@@ -1,4 +1,4 @@
-import { Firestore, FieldValue } from '@google-cloud/firestore';
+import { Firestore, FieldValue, type DocumentReference, type DocumentData } from '@google-cloud/firestore';
 import { createHash, randomUUID } from 'node:crypto';
 
 type RecipientInput = {
@@ -141,9 +141,9 @@ export class CampaignEngine {
     if (snap.data()?.status === 'completed') throw new Error('A campanha já foi concluída.');
     await ref.update({ status, pauseReason: null, updatedAt: new Date().toISOString() });
     if (status === 'cancelled') {
-      const pending = await recipients().where('campaignId', '==', id).where('status', '==', 'pending').limit(400).get();
+      const pending = await recipients().where('campaignId', '==', id).limit(5000).get();
       const batch = db!.batch();
-      for (const doc of pending.docs) batch.update(doc.ref, { status: 'cancelled', updatedAt: new Date().toISOString() });
+      for (const doc of pending.docs) if (doc.data().status === 'pending') batch.update(doc.ref, { status: 'cancelled', updatedAt: new Date().toISOString() });
       if (!pending.empty) await batch.commit();
     }
     return { id, status };
@@ -216,9 +216,9 @@ export class CampaignEngine {
     const now = new Date().toISOString();
     if (isOptOut(text)) {
       await optOuts().doc(phoneDocId(phone)).set({ phone, createdAt: now, source: 'whatsapp_inbound', keyword: text.slice(0, 40) }, { merge: true });
-      const pending = await recipients().where('phone', '==', phone).where('status', '==', 'pending').limit(400).get();
+      const pending = await recipients().where('phone', '==', phone).limit(5000).get();
       const batch = db.batch();
-      for (const doc of pending.docs) batch.update(doc.ref, { status: 'cancelled_optout', updatedAt: now });
+      for (const doc of pending.docs) if (doc.data().status === 'pending') batch.update(doc.ref, { status: 'cancelled_optout', updatedAt: now });
       if (!pending.empty) await batch.commit();
       return;
     }
@@ -274,8 +274,8 @@ export class CampaignEngine {
       const pendingQuery = recipients().where('status', '==', 'pending').limit(100);
       const pendingSnap = await tx.get(pendingQuery);
       const docs = pendingSnap.docs.sort((a, b) => String(a.data().createdAt).localeCompare(String(b.data().createdAt)));
-      const optedOutRefs: FirebaseFirestore.DocumentReference[] = [];
-      let chosen: { ref: FirebaseFirestore.DocumentReference; id: string; data: FirebaseFirestore.DocumentData; campaign: FirebaseFirestore.DocumentData } | null = null;
+      const optedOutRefs: DocumentReference[] = [];
+      let chosen: { ref: DocumentReference; id: string; data: DocumentData; campaign: DocumentData } | null = null;
       for (const candidate of docs) {
         const data = candidate.data();
         if (Date.parse(data.scheduledFor || data.createdAt) > now) continue;
