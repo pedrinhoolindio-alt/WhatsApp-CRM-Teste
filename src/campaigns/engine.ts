@@ -77,12 +77,14 @@ function currentDayKey(): string {
 export class CampaignEngine {
   isAvailable(): boolean { return Boolean(db); }
 
-  async createCampaign(input: { name: string; message: string; recipients: RecipientInput[] }) {
+  async createCampaign(input: { name: string; message: string; recipients: RecipientInput[]; cost?: number }) {
     requireDb();
     const name = String(input.name || '').trim().slice(0, 120);
     const message = String(input.message || '').trim();
     if (!name || !message) throw new Error('Informe o nome da campanha e a mensagem.');
     if (message.length > 4000) throw new Error('A mensagem ultrapassa 4.000 caracteres.');
+    const campaignCost = Number(input.cost || 0);
+    if (!Number.isFinite(campaignCost) || campaignCost < 0) throw new Error('Informe um custo de campanha válido.');
     if (!Array.isArray(input.recipients) || input.recipients.length === 0) throw new Error('Adicione pelo menos um destinatário.');
     if (input.recipients.length > 5000) throw new Error('Cada campanha aceita no máximo 5.000 destinatários por lote.');
 
@@ -100,7 +102,7 @@ export class CampaignEngine {
     batch.set(campaigns().doc(id), {
       id, name, message, status: 'queued' satisfies CampaignStatus,
       createdAt: now, updatedAt: now, totalRecipients: 0,
-      sentCount: 0, errorCount: 0, responseCount: 0, conversionCount: 0, revenue: 0,
+      sentCount: 0, errorCount: 0, responseCount: 0, conversionCount: 0, revenue: 0, campaignCost,
       consecutiveErrors: 0
     });
 
@@ -204,7 +206,10 @@ export class CampaignEngine {
         readRate: delivered ? read / delivered : 0,
         responseRate: delivered ? responded / delivered : 0,
         conversions: conversionSnap.size, revenue,
-        averageTicket: conversionSnap.size ? revenue / conversionSnap.size : 0
+        averageTicket: conversionSnap.size ? revenue / conversionSnap.size : 0,
+        campaignCost: Number(campaignSnap.data()?.campaignCost || 0),
+        costPerConversion: conversionSnap.size ? Number(campaignSnap.data()?.campaignCost || 0) / conversionSnap.size : null,
+        roi: Number(campaignSnap.data()?.campaignCost || 0) > 0 ? (revenue - Number(campaignSnap.data()?.campaignCost || 0)) / Number(campaignSnap.data()?.campaignCost || 0) : null
       },
       recipients: rows.map(row => ({
         phone: row.phone, name: row.name, status: row.status,
