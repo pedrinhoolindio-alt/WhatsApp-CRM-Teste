@@ -1196,7 +1196,7 @@ app.post('/api/messages/send-media', express.raw({ type: '*/*', limit: '50mb' })
     try {
       mediaFiles.set(id, stored);
       persistMediaIndex();
-      const sent = await sock.sendMessage(recipientJid, payload);
+      const sent = await sock.sendMessage(recipientJid, payload as any);
       if (sent) cacheMessageForRetry(sent);
       if (!sent?.key?.id) throw new Error('O WhatsApp não confirmou o envio do arquivo.');
       return res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp', attachment: toPublicMediaAttachment(stored) });
