@@ -80,6 +80,8 @@ function currentDayKey(): string {
 }
 
 export class CampaignEngine {
+  private activeDispatchPhones = new Set<string>();
+
   isAvailable(): boolean { return Boolean(db); }
 
   async createCampaign(input: { name: string; message: string; recipients: RecipientInput[]; cost?: number }) {
@@ -250,11 +252,13 @@ export class CampaignEngine {
     await campaigns().doc(latest.data.campaignId).update({ responseCount: FieldValue.increment(1), updatedAt: now });
   }
 
-  async updateDeliveryStatus(messageId: string, status: 'sent' | 'delivered' | 'read' | 'failed' | 'unknown') {
+  async updateDeliveryStatus(messageId: string, status: 'sent' | 'delivered' | 'read' | 'failed' | 'unknown', phoneValue?: string) {
     if (!db || !messageId) return;
     const messageKey = phoneDocId(messageId);
     const index = await messageIndex().doc(messageKey).get();
     if (!index.exists) {
+      const activePhone = phoneValue ? normalizePhone(phoneValue) : '';
+      if (!activePhone || !this.activeDispatchPhones.has(activePhone)) return;
       const pendingRef = pendingStatuses().doc(messageKey);
       await pendingRef.set({ messageId, status, updatedAt: new Date().toISOString() }, { merge: true });
       const indexAfterWrite = await messageIndex().doc(messageKey).get();
@@ -379,6 +383,7 @@ export class CampaignEngine {
         await recipients().doc(claimed.recipientId).update({ status: 'cancelled_optout', updatedAt: new Date().toISOString() });
         return;
       }
+      this.activeDispatchPhones.add(phone);
       try {
         const result = await sendText(phone, message);
         const now = new Date().toISOString();
@@ -415,6 +420,8 @@ export class CampaignEngine {
           ...(consecutiveErrors >= MAX_CONSECUTIVE_ERRORS ? { status: 'paused', pauseReason: 'repeated_send_errors' } : {}),
           updatedAt: now
         });
+      } finally {
+        this.activeDispatchPhones.delete(phone);
       }
     } catch (error) {
       console.error('[Campaigns] Falha no worker:', error instanceof Error ? error.message : error);
