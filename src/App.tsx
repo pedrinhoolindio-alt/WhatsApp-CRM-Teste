@@ -34,6 +34,18 @@ function formatAttachmentSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+function canPreviewAttachment(attachment: MessageAttachment): boolean {
+  const previewableMimeTypes: Record<MediaKind, string[]> = {
+    image: ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'],
+    video: ['video/mp4', 'video/3gpp', 'video/webm'],
+    audio: ['audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/wav', 'audio/webm'],
+    document: [],
+    sticker: ['image/webp']
+  };
+
+  return previewableMimeTypes[attachment.kind].includes(attachment.mimetype);
+}
 type Contact = {
   id: string;
   jid: string;
@@ -437,21 +449,21 @@ export default function App() {
                 {active.messages.map(m => <div key={m.id} className={'message-row ' + (m.fromMe ? 'mine' : 'theirs')}>
                   <div className="message-bubble">
                     {m.attachment && <div className={`message-attachment ${m.attachment.kind}`}>
-                      {(m.attachment.kind === 'image' || m.attachment.kind === 'sticker') && <a href={m.attachment.url} target="_blank" rel="noreferrer">
+                      {(m.attachment.kind === 'image' || m.attachment.kind === 'sticker') && canPreviewAttachment(m.attachment) && <a href={m.attachment.url} target="_blank" rel="noreferrer">
                         <img className={m.attachment.kind === 'sticker' ? 'message-sticker' : 'message-image'} src={m.attachment.url} alt={m.attachment.originalName} loading="lazy" />
                       </a>}
-                      {m.attachment.kind === 'video' && <video className="message-video" controls preload="metadata">
+                      {m.attachment.kind === 'video' && canPreviewAttachment(m.attachment) && <video className="message-video" controls preload="metadata">
                         <source src={m.attachment.url} type={m.attachment.mimetype} />
                         Seu navegador não consegue reproduzir este vídeo.
                       </video>}
-                      {m.attachment.kind === 'audio' && <div className="message-audio">
+                      {m.attachment.kind === 'audio' && canPreviewAttachment(m.attachment) && <div className="message-audio">
                         <audio controls preload="metadata">
                           <source src={m.attachment.url} type={m.attachment.mimetype} />
                           Seu navegador não consegue reproduzir este áudio.
                         </audio>
                         <small>{m.attachment.originalName}</small>
                       </div>}
-                      {m.attachment.kind === 'document' && <a className="message-document" href={m.attachment.url} target="_blank" rel="noreferrer" download={m.attachment.originalName}>
+                      {(m.attachment.kind === 'document' || !canPreviewAttachment(m.attachment)) && <a className="message-document" href={m.attachment.url} target="_blank" rel="noreferrer" download={m.attachment.originalName}>
                         <span className="document-icon"><FileText size={21}/></span>
                         <span className="document-copy"><b>{m.attachment.originalName}</b><small>{formatAttachmentSize(m.attachment.size)}</small></span>
                         <Download size={17}/>
