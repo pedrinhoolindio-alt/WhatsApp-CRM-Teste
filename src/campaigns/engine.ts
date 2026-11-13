@@ -19,6 +19,7 @@ const recipients = () => db!.collection('crmCampaignRecipients');
 const optOuts = () => db!.collection('crmCampaignOptOuts');
 const conversions = () => db!.collection('crmCampaignConversions');
 const messageIndex = () => db!.collection('crmCampaignMessageIndex');
+const pendingStatuses = () => db!.collection('crmCampaignPendingStatuses');
 const workerLock = () => db!.collection('crmCampaignSystem').doc('dispatchWorker');
 
 const DAILY_LIMIT = Math.max(1, Number(process.env.CAMPAIGN_DAILY_LIMIT || 25));
@@ -251,8 +252,17 @@ export class CampaignEngine {
 
   async updateDeliveryStatus(messageId: string, status: 'sent' | 'delivered' | 'read' | 'failed' | 'unknown') {
     if (!db || !messageId) return;
-    const index = await messageIndex().doc(phoneDocId(messageId)).get();
-    if (!index.exists) return;
+    const messageKey = phoneDocId(messageId);
+    const index = await messageIndex().doc(messageKey).get();
+    if (!index.exists) {
+      const pendingRef = pendingStatuses().doc(messageKey);
+      await pendingRef.set({ messageId, status, updatedAt: new Date().toISOString() }, { merge: true });
+      const indexAfterWrite = await messageIndex().doc(messageKey).get();
+      if (!indexAfterWrite.exists) return;
+      await this.updateDeliveryStatus(messageId, status);
+      await pendingRef.delete().catch(() => undefined);
+      return;
+    }
     const data = index.data()!;
     const recipientRef = recipients().doc(data.recipientId);
     const currentSnap = await recipientRef.get();
@@ -380,6 +390,13 @@ export class CampaignEngine {
           messageId: result.messageId, recipientId: claimed.recipientId,
           campaignId: claimed.data.campaignId, phone
         });
+        const pendingStatusRef = pendingStatuses().doc(phoneDocId(result.messageId));
+        const pendingStatusSnap = await pendingStatusRef.get();
+        if (pendingStatusSnap.exists) {
+          const pendingStatus = String(pendingStatusSnap.data()?.status || 'sent') as 'sent' | 'delivered' | 'read' | 'failed' | 'unknown';
+          await this.updateDeliveryStatus(result.messageId, pendingStatus);
+          await pendingStatusRef.delete().catch(() => undefined);
+        }
         await campaigns().doc(claimed.data.campaignId).update({ consecutiveErrors: 0, updatedAt: now });
         const remaining = await recipients().where('campaignId', '==', claimed.data.campaignId).limit(5000).get();
         if (!remaining.docs.some(doc => ['pending', 'processing'].includes(String(doc.data().status)))) {
