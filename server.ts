@@ -792,7 +792,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
               : '';
         if (!jid || !whatsappName) continue;
 
-        const phone = phoneFromJid(jid) || (typeof item?.phoneNumber === 'string' ? item.phoneNumber.replace(/\\D/g, '') : '');
+        const phone = phoneFromJid(jid) || (typeof item?.phoneNumber === 'string' ? item.phoneNumber.replace(/\D/g, '') : '');
         const existing = [...contacts.values()].find(contact =>
           contact.jid === jid || (phone && contact.phone === phone)
         );
@@ -809,7 +809,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
         changed = true;
 
         for (const conversation of conversations.values()) {
-          const matches = conversation.id === jid || (phone && conversation.phone.replace(/\\D/g, '') === phone);
+          const matches = conversation.id === jid || (phone && conversation.phone.replace(/\D/g, '') === phone);
           if (matches && !updated.crmName) {
             conversation.name = whatsappName;
             io.emit('whatsapp:contact-updated', {
