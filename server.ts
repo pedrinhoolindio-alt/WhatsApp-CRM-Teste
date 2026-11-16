@@ -44,7 +44,8 @@ app.get('/api/auth/me', whoAmI);
 app.get('/api/users', authenticateRequest, listUsers);
 app.post('/api/users', authenticateRequest, createUser);
 app.use('/api', (req, res, next) => {
-  if (req.path === '/health' || req.path.startsWith('/auth/')) return next();
+  // Campanhas usam token próprio (Bearer); não dependem da sessão interativa do painel.
+  if (req.path === '/health' || req.path.startsWith('/auth/') || req.path.startsWith('/campaigns')) return next();
   return authenticateRequest(req, res, next);
 });
 
