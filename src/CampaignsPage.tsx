@@ -74,7 +74,7 @@ export default function CampaignsPage() {
   function saveDraft() {
     if (!name.trim()) { setNotice('Informe o nome da campanha.'); setStep(0); return; }
     const draft: CampaignDraft = { id: crypto.randomUUID(), name: name.trim(), message, status: schedule ? 'Agendada' : 'Rascunho', recipients: acceptedRows.length, createdAt: new Date().toISOString(), schedule, intervalSeconds: Number(interval), dailyLimit: Number(dailyLimit), attachments: attachments.map(file => file.name) };
-    persist([draft, ...drafts]); setNotice('Rascunho salvo neste navegador. Nenhuma mensagem foi enviada.'); reset();
+    persist([draft, ...drafts]); setCreating(false); setStep(0); setNotice('Rascunho salvo neste navegador. Nenhuma mensagem foi enviada.');
   }
   const steps = ['Identificação', 'Destinatários', 'Conteúdo', 'Agendamento', 'Revisão'];
   if (creating) return <section className="module-page" style={{ maxWidth: 1040, margin: '0 auto', width: '100%' }}>
