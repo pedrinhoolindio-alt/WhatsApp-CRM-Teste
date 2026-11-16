@@ -25,8 +25,13 @@ async function request<T>(table: string, query: Record<string, string>, init: Re
     const detail = (await response.text()).slice(0, 600);
     throw new Error(`Supabase ${table}: HTTP ${response.status} — ${detail}`);
   }
-  if (response.status === 204) return [] as T;
-  return await response.json() as T;
+  const responseBody = await response.text();
+  if (!responseBody) return [] as T;
+  try {
+    return JSON.parse(responseBody) as T;
+  } catch {
+    throw new Error(`Supabase ${table}: resposta JSON inválida.`);
+  }
 }
 
 function normalizePhone(value: string): string {
