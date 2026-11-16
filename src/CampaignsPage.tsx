@@ -4,7 +4,7 @@ import { Plus, Megaphone, Upload, Users, FileText, Image, Video, CalendarClock, 
 type ContactRow = { name: string; phone: string; [key: string]: string };
 type CampaignDraft = {
   id: string; name: string; message: string; status: 'Rascunho' | 'Agendada' | 'Em andamento' | 'Pausada' | 'Concluída';
-  recipients: number; createdAt: string; schedule: string; attachments: string[];
+  recipients: number; createdAt: string; schedule: string; intervalSeconds: number; dailyLimit: number; attachments: string[];
 };
 const STORAGE_KEY = 'conversacrm-campaign-drafts-v1';
 const emptyDrafts = (): CampaignDraft[] => {
@@ -73,7 +73,7 @@ export default function CampaignsPage() {
   }
   function saveDraft() {
     if (!name.trim()) { setNotice('Informe o nome da campanha.'); setStep(0); return; }
-    const draft: CampaignDraft = { id: crypto.randomUUID(), name: name.trim(), message, status: schedule ? 'Agendada' : 'Rascunho', recipients: acceptedRows.length, createdAt: new Date().toISOString(), schedule, attachments: attachments.map(file => file.name) };
+    const draft: CampaignDraft = { id: crypto.randomUUID(), name: name.trim(), message, status: schedule ? 'Agendada' : 'Rascunho', recipients: acceptedRows.length, createdAt: new Date().toISOString(), schedule, intervalSeconds: Number(interval), dailyLimit: Number(dailyLimit), attachments: attachments.map(file => file.name) };
     persist([draft, ...drafts]); setNotice('Rascunho salvo neste navegador. Nenhuma mensagem foi enviada.'); reset();
   }
   const steps = ['Identificação', 'Destinatários', 'Conteúdo', 'Agendamento', 'Revisão'];
