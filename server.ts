@@ -4,8 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { campaignEngine } from './src/campaigns/engine.js';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { Server } from 'socket.io';
 import baileysDefault, {
@@ -37,23 +36,15 @@ const io = new Server(server, { cors: { origin: true, credentials: true } });
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
-// O acesso sem login existe somente no preview de desenvolvimento do AI Studio.
-// Em produção, mesmo que a variável seja definida por engano, a autenticação continua obrigatória.
-const AUTH_DISABLED = process.env.NODE_ENV !== 'production';
-const PREVIEW_USER: CrmUser = { id: 'ai-studio-preview', name: 'Administrador (preview)', email: 'preview@local.test', role: 'admin', active: true };
-const requireAuth: express.RequestHandler = AUTH_DISABLED
-  ? (req, _res, next) => { (req as any).crmUser = PREVIEW_USER; next(); }
-  : authenticateRequest;
-
 // Rotas públicas de autenticação. Todo o restante da API exige sessão válida.
 app.post('/api/auth/login', loginUser);
 app.post('/api/auth/logout', logoutUser);
-app.get('/api/auth/me', (req, res, next) => AUTH_DISABLED ? res.json({ user: PREVIEW_USER }) : whoAmI(req, res));
-app.get('/api/users', requireAuth, listUsers);
-app.post('/api/users', requireAuth, createUser);
+app.get('/api/auth/me', whoAmI);
+app.get('/api/users', authenticateRequest, listUsers);
+app.post('/api/users', authenticateRequest, createUser);
 app.use('/api', (req, res, next) => {
-  if (req.path === '/health' || req.path.startsWith('/auth/') || req.path === '/campaigns' || req.path.startsWith('/campaigns/')) return next();
-  return requireAuth(req, res, next);
+  if (req.path === '/health' || req.path.startsWith('/auth/')) return next();
+  return authenticateRequest(req, res, next);
 });
 
 
@@ -667,11 +658,6 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
         ? '[Mídia temporária — não armazenada]'
         : extractText(item);
     const time = formatTime(messageTimestamp);
-    if (!item.key?.fromMe && phone && text) {
-      void campaignEngine.recordInbound(phone, text).catch(error => {
-        console.error('[Campaigns] Falha ao registrar resposta/opt-out:', error instanceof Error ? error.message : error);
-      });
-    }
 
     const conversation: StoredConversation = existingConversation || {
       id: jid,
@@ -1082,11 +1068,6 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
           ? (update as any).messageStubParameters.map((value: unknown) => String(value)).slice(0, 5)
           : [];
         const messageId = item.key?.id || null;
-        if (messageId && ['sent', 'delivered', 'read', 'failed', 'unknown'].includes(statusName)) {
-          void campaignEngine.updateDeliveryStatus(messageId, statusName as 'sent' | 'delivered' | 'read' | 'failed' | 'unknown', phoneFromJid(typeof item.key?.remoteJid === 'string' ? item.key.remoteJid : '') || phoneFromJid(typeof item.key?.remoteJidAlt === 'string' ? item.key.remoteJidAlt : '')).catch(error => {
-            console.error('[Campaigns] Falha ao atualizar KPI de entrega:', error instanceof Error ? error.message : error);
-          });
-        }
 
         // O retorno de sendMessage() confirma apenas a aceitação inicial.
         // Este evento posterior informa se o WhatsApp marcou como enviado,
@@ -1121,63 +1102,6 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
     throw error;
   }
 }
-
-function requireCampaignApiToken(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const expected = process.env.CRM_CAMPAIGNS_API_TOKEN || '';
-  const supplied = String(req.headers.authorization || '').replace(/^Bearer\\s+/i, '') || String(req.headers['x-crm-campaign-token'] || '');
-  const expectedBuffer = Buffer.from(expected);
-  const suppliedBuffer = Buffer.from(supplied);
-  if (!expected) return res.status(503).json({ error: 'Configure CRM_CAMPAIGNS_API_TOKEN antes de habilitar as rotas de campanha.' });
-  if (expectedBuffer.length !== suppliedBuffer.length || !timingSafeEqual(expectedBuffer, suppliedBuffer)) {
-    return res.status(401).json({ error: 'Token de integração inválido.' });
-  }
-  next();
-}
-
-app.post('/api/campaigns', requireCampaignApiToken, async (req, res) => {
-  try {
-    if (!campaignEngine.isAvailable()) return res.status(503).json({ error: 'Configure FIRESTORE_PROJECT_ID e as permissões do Firestore.' });
-    const result = await campaignEngine.createCampaign({
-      name: req.body?.name, message: req.body?.message,
-      recipients: req.body?.recipients, cost: req.body?.cost
-    });
-    return res.status(201).json({ ok: true, campaign: result });
-  } catch (error) {
-    return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível criar a campanha.' });
-  }
-});
-
-app.get('/api/campaigns/:id/report', requireCampaignApiToken, async (req, res) => {
-  try { return res.json(await campaignEngine.report(String(req.params.id || ''))); }
-  catch (error) { return res.status(404).json({ error: error instanceof Error ? error.message : 'Relatório indisponível.' }); }
-});
-
-app.post('/api/campaigns/:id/pause', requireCampaignApiToken, async (req, res) => {
-  try { return res.json({ ok: true, ...(await campaignEngine.setCampaignStatus(String(req.params.id || ''), 'paused')) }); }
-  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível pausar.' }); }
-});
-
-app.post('/api/campaigns/:id/resume', requireCampaignApiToken, async (req, res) => {
-  try { return res.json({ ok: true, ...(await campaignEngine.setCampaignStatus(String(req.params.id || ''), 'active')) }); }
-  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível retomar.' }); }
-});
-
-app.post('/api/campaigns/:id/cancel', requireCampaignApiToken, async (req, res) => {
-  try { return res.json({ ok: true, ...(await campaignEngine.setCampaignStatus(String(req.params.id || ''), 'cancelled')) }); }
-  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível cancelar.' }); }
-});
-
-app.post('/api/campaigns/:id/conversions', requireCampaignApiToken, async (req, res) => {
-  try {
-    const conversion = await campaignEngine.addConversion(String(req.params.id || ''), {
-      phone: req.body?.phone, amount: req.body?.amount,
-      product: req.body?.product, outcome: req.body?.outcome, notes: req.body?.notes
-    });
-    return res.status(201).json({ ok: true, conversion });
-  } catch (error) {
-    return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível registrar a conversão.' });
-  }
-});
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -1534,10 +1458,6 @@ app.post('/api/messages/send', async (req, res) => {
 });
 
 io.use(async (socket, next) => {
-  if (AUTH_DISABLED) {
-    socket.data.crmUser = PREVIEW_USER;
-    return next();
-  }
   try {
     const user = await authenticateSocket(socket.handshake.headers.cookie);
     if (!user) return next(new Error('Não autenticado'));
@@ -1561,13 +1481,9 @@ io.on('connection', (socket) => {
 });
 
 async function startServer() {
-  if (!AUTH_DISABLED) {
-    initAuthStore().catch((error) => {
-      console.error('[CRM Auth] Falha ao inicializar autenticação no Firestore:', error instanceof Error ? error.message : error);
-    });
-  } else {
-    console.log('[CRM Auth] Autenticação desativada somente para preview de desenvolvimento do AI Studio.');
-  }
+  initAuthStore().catch((error) => {
+    console.error('[CRM Auth] Falha ao inicializar autenticação no Firestore:', error instanceof Error ? error.message : error);
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
@@ -1586,18 +1502,6 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`WhatsApp CRM disponível na porta ${PORT}`);
-    campaignEngine.startWorker(
-      () => Boolean(sock && isConnected),
-      async (phone, text) => {
-        if (!sock || !isConnected) throw new Error('WhatsApp desconectado.');
-        const recipientJid = await resolveRecipientJidFromPhone(phone);
-        if (!recipientJid) throw new Error('O WhatsApp não confirmou este telefone como destinatário.');
-        const sent = await sock.sendMessage(recipientJid, { text });
-        if (sent) cacheMessageForRetry(sent);
-        if (!sent?.key?.id) throw new Error('O Baileys não retornou o identificador da mensagem.');
-        return { messageId: sent.key.id, jid: recipientJid };
-      }
-    );
     try {
       const credsFile = path.join(AUTH_DIR, 'creds.json');
       if (fs.existsSync(credsFile)) {
