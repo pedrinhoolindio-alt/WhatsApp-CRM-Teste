@@ -48,7 +48,7 @@ const requireAuth: express.RequestHandler = AUTH_DISABLED
 // Rotas públicas de autenticação. Todo o restante da API exige sessão válida.
 app.post('/api/auth/login', loginUser);
 app.post('/api/auth/logout', logoutUser);
-app.get('/api/auth/me', (req, res, next) => AUTH_DISABLED ? res.json({ user: PREVIEW_USER }) : whoAmI(req, res, next));
+app.get('/api/auth/me', (req, res, next) => AUTH_DISABLED ? res.json({ user: PREVIEW_USER }) : whoAmI(req, res));
 app.get('/api/users', requireAuth, listUsers);
 app.post('/api/users', requireAuth, createUser);
 app.use('/api', (req, res, next) => {
