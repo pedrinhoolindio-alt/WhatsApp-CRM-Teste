@@ -28,6 +28,7 @@ const MAX_CONSECUTIVE_ERRORS = 3;
 const PROCESSING_STALE_MS = 5 * 60_000;
 let workerBusy = false;
 let workerTimer: NodeJS.Timeout | null = null;
+let lastRecoveryAt = 0;
 
 function requireDb(): Firestore {
   if (!db) throw new Error('Campanhas indisponíveis: configure FIRESTORE_PROJECT_ID e as permissões do Firestore.');
@@ -247,7 +248,7 @@ export class CampaignEngine {
       const pending = await recipients().where('phone', '==', phone).limit(5000).get();
       const batch = db.batch();
       let updates = 0;
-      for (const doc of pending.docs) if (doc.data().status === 'pending') { batch.update(doc.ref, { status: 'cancelled_optout', updatedAt: now }); updates++; }
+      for (const doc of pending.docs) if (['pending', 'processing'].includes(String(doc.data().status))) { batch.update(doc.ref, { status: 'cancelled_optout', updatedAt: now, error: 'Contato solicitou descadastramento.' }); updates++; }
       if (updates) await batch.commit();
       return;
     }
@@ -293,7 +294,10 @@ export class CampaignEngine {
   private async recoverStaleProcessing() {
     const staleBefore = Date.now() - PROCESSING_STALE_MS;
     const stale = await recipients().where('status', '==', 'processing').limit(100).get();
-    const docs = stale.docs.filter(doc => Date.parse(doc.data().processingStartedAt || '') < staleBefore);
+    const docs = stale.docs.filter(doc => {
+      const startedAt = Date.parse(doc.data().processingStartedAt || '');
+      return !Number.isFinite(startedAt) || startedAt < staleBefore;
+    });
     for (let i = 0; i < docs.length; i += 400) {
       const batch = db!.batch();
       for (const doc of docs.slice(i, i + 400)) {
@@ -367,6 +371,10 @@ export class CampaignEngine {
     if (!db || workerBusy || !isConnected() || !fortalezaWindowOpen()) return;
     workerBusy = true;
     let leaseOwner = '';
+    if (Date.now() - lastRecoveryAt >= 60_000) {
+      await this.recoverStaleProcessing();
+      lastRecoveryAt = Date.now();
+    }
     try {
       const claimed = await this.acquireAndClaim();
       if (!claimed) return;
@@ -395,6 +403,12 @@ export class CampaignEngine {
       }
       this.activeDispatchPhones.add(phone);
       try {
+        // Última verificação antes de chamar o WhatsApp: respeita opt-out recebido durante a preparação.
+        const optOutBeforeSend = await optOuts().doc(phoneDocId(phone)).get();
+        if (optOutBeforeSend.exists) {
+          await recipients().doc(claimed.recipientId).update({ status: 'cancelled_optout', error: 'Contato solicitou descadastramento.', updatedAt: new Date().toISOString() });
+          return;
+        }
         const result = await sendText(phone, message);
         const now = new Date().toISOString();
         await recipients().doc(claimed.recipientId).update({
