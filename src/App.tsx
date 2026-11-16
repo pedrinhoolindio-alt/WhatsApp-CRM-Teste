@@ -793,6 +793,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 type AuthUser = { id: string; name: string; email: string; role: 'admin' | 'supervisor' | 'agent'; active: boolean };
 
 export default function App() {
+  const previewAuthDisabled = import.meta.env.DEV;
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checking, setChecking] = useState(true);
   const [email, setEmail] = useState('');
@@ -803,11 +804,16 @@ export default function App() {
   useEffect(() => {
     const handleSessionExpired = () => setUser(null);
     window.addEventListener('crm:session-expired', handleSessionExpired);
+    if (previewAuthDisabled) {
+      setUser({ id: 'ai-studio-preview', name: 'Administrador (preview)', email: 'preview@local.test', role: 'admin', active: true });
+      setChecking(false);
+      return () => window.removeEventListener('crm:session-expired', handleSessionExpired);
+    }
     fetch('/api/auth/me', { credentials: 'same-origin' })
       .then(async response => response.ok ? (await response.json()).user as AuthUser : null)
       .then(setUser).catch(() => setUser(null)).finally(() => setChecking(false));
     return () => window.removeEventListener('crm:session-expired', handleSessionExpired);
-  }, []);
+  }, [previewAuthDisabled]);
 
   async function submitLogin(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError('');
