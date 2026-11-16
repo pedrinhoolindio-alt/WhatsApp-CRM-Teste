@@ -75,6 +75,14 @@ O administrador autenticado pode consultar e cadastrar usuários pelas rotas `GE
 - O histórico completo de conversas e mensagens ainda permanece em memória e se perde ao reiniciar o servidor. Portanto, este incremento não deve ser considerado pronto para operação produtiva até a migração para banco de dados persistente e a validação de concorrência/segurança.
 - O QR Code e a sessão dependem do tempo de vida do servidor.
 
+## Dossiê individual e evidências de campanhas
+
+O módulo **Dossiê de destinatário** consulta o histórico por telefone e oferece uma versão preparada para impressão/Salvar como PDF. A API exige a sessão atual do CRM e aplica a restrição de acesso por perfil.
+
+A persistência de evidências usa o esquema Supabase versionado em [docs/SUPABASE_CAMPAIGNS.md](docs/SUPABASE_CAMPAIGNS.md) e [supabase/migrations/20261116223000_crm_campaign_audit.sql](supabase/migrations/20261116223000_crm_campaign_audit.sql). Configure `SUPABASE_URL` e `SUPABASE_SECRET_KEY` somente no ambiente do servidor. Não reutilize o projeto Supabase DEBTV, pois ele pertence a outro aplicativo.
+
+Enquanto o Supabase dedicado não estiver configurado e a migração não tiver sido aplicada, a consulta do dossiê responderá com aviso de banco ainda não conectado. O histórico legado do Firestore não é copiado automaticamente.
+
 ## Atenção
 
 Baileys é uma biblioteca não oficial que se conecta ao WhatsApp Web. O uso pode estar sujeito a alterações técnicas e às regras do WhatsApp. Use apenas um número de teste e respeite os termos aplicáveis. Não coloque dados reais de clientes neste protótipo.
