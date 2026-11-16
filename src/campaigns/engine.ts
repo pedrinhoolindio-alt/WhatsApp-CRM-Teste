@@ -373,7 +373,8 @@ export class CampaignEngine {
       leaseOwner = claimed.owner;
       const phone = claimed.data.phone as string;
       const message = renderTemplate(String(claimed.campaign.message || ''), {
-        phone, name: String(claimed.data.name || ''), variables: claimed.data.variables || {}, consent: true
+        phone, name: String(claimed.data.name || ''), variables: claimed.data.variables || {}, consent: true,
+        consentAt: String(claimed.data.consentAt || ''), consentSource: String(claimed.data.consentSource || '')
       });
       if (!message) {
         await recipients().doc(claimed.recipientId).update({ status: 'failed', error: 'Mensagem ficou vazia após substituir variáveis.', updatedAt: new Date().toISOString() });
