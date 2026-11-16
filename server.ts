@@ -37,15 +37,23 @@ const io = new Server(server, { cors: { origin: true, credentials: true } });
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
+// O acesso sem login existe somente no preview de desenvolvimento do AI Studio.
+// Em produção, mesmo que a variável seja definida por engano, a autenticação continua obrigatória.
+const AUTH_DISABLED = process.env.NODE_ENV !== 'production' && process.env.VITE_CRM_AUTH_DISABLED === 'true';
+const PREVIEW_USER: CrmUser = { id: 'ai-studio-preview', name: 'Administrador (preview)', email: 'preview@local.test', role: 'admin', active: true };
+const requireAuth: express.RequestHandler = AUTH_DISABLED
+  ? (req, _res, next) => { (req as any).crmUser = PREVIEW_USER; next(); }
+  : authenticateRequest;
+
 // Rotas públicas de autenticação. Todo o restante da API exige sessão válida.
 app.post('/api/auth/login', loginUser);
 app.post('/api/auth/logout', logoutUser);
-app.get('/api/auth/me', whoAmI);
-app.get('/api/users', authenticateRequest, listUsers);
-app.post('/api/users', authenticateRequest, createUser);
+app.get('/api/auth/me', (req, res, next) => AUTH_DISABLED ? res.json({ user: PREVIEW_USER }) : whoAmI(req, res, next));
+app.get('/api/users', requireAuth, listUsers);
+app.post('/api/users', requireAuth, createUser);
 app.use('/api', (req, res, next) => {
   if (req.path === '/health' || req.path.startsWith('/auth/') || req.path === '/campaigns' || req.path.startsWith('/campaigns/')) return next();
-  return authenticateRequest(req, res, next);
+  return requireAuth(req, res, next);
 });
 
 
@@ -1526,6 +1534,10 @@ app.post('/api/messages/send', async (req, res) => {
 });
 
 io.use(async (socket, next) => {
+  if (AUTH_DISABLED) {
+    socket.data.crmUser = PREVIEW_USER;
+    return next();
+  }
   try {
     const user = await authenticateSocket(socket.handshake.headers.cookie);
     if (!user) return next(new Error('Não autenticado'));
@@ -1549,9 +1561,13 @@ io.on('connection', (socket) => {
 });
 
 async function startServer() {
-  initAuthStore().catch((error) => {
-    console.error('[CRM Auth] Falha ao inicializar autenticação no Firestore:', error instanceof Error ? error.message : error);
-  });
+  if (!AUTH_DISABLED) {
+    initAuthStore().catch((error) => {
+      console.error('[CRM Auth] Falha ao inicializar autenticação no Firestore:', error instanceof Error ? error.message : error);
+    });
+  } else {
+    console.log('[CRM Auth] Autenticação desativada somente para preview de desenvolvimento do AI Studio.');
+  }
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
