@@ -17,7 +17,7 @@ import baileysDefault, {
 import P from 'pino';
 import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
-import { authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
+import { authenticateRequest, authenticateSocket, initAuthStore, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
 
 const makeWASocket: typeof baileysMakeWASocket =
   typeof baileysMakeWASocket === 'function'
@@ -1162,18 +1162,22 @@ app.post('/api/conversations/:id/claim', (req, res) => {
   return res.json({ ok: true, conversation: withAssignment(conversation) });
 });
 
-app.post('/api/conversations/:id/assign', (req, res) => {
+app.post('/api/conversations/:id/assign', async (req, res) => {
   const actor = currentUser(req);
   if (actor.role === 'agent') return res.status(403).json({ error: 'Somente supervisores e administradores podem transferir atendimentos.' });
   const conversation = conversations.get(req.params.id);
   if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
   const targetId = typeof req.body?.userId === 'string' ? req.body.userId : '';
-  const targetName = typeof req.body?.userName === 'string' ? req.body.userName.trim().slice(0, 100) : '';
   if (!targetId) assignments.set(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
   else {
-    const target = activeUserById(targetId);
-    if (!target || target.role !== 'agent') return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
-    assignments.set(conversation.id, { assignedTo: target.id, assignedName: target.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+    try {
+      const target = await activeUserById(targetId);
+      if (!target || target.role !== 'agent') return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
+      assignments.set(conversation.id, { assignedTo: target.id, assignedName: target.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+    } catch (error) {
+      console.error('[CRM][assign] Falha ao validar atendente no Firestore:', error);
+      return res.status(503).json({ error: 'Não foi possível validar o atendente no momento.' });
+    }
   }
   saveAssignments(); emitConversationHistory();
   return res.json({ ok: true, conversation: withAssignment(conversation) });
@@ -1453,11 +1457,16 @@ app.post('/api/messages/send', async (req, res) => {
   }
 });
 
-io.use((socket, next) => {
-  const user = authenticateSocket(socket.handshake.headers.cookie);
-  if (!user) return next(new Error('Não autenticado'));
-  socket.data.crmUser = user;
-  next();
+io.use(async (socket, next) => {
+  try {
+    const user = await authenticateSocket(socket.handshake.headers.cookie);
+    if (!user) return next(new Error('Não autenticado'));
+    socket.data.crmUser = user;
+    return next();
+  } catch (error) {
+    console.error('[CRM Auth] Falha ao autenticar Socket.IO via Firestore:', error);
+    return next(new Error('Falha ao validar sessão'));
+  }
 });
 
 io.on('connection', (socket) => {
@@ -1472,6 +1481,10 @@ io.on('connection', (socket) => {
 });
 
 async function startServer() {
+  initAuthStore().catch((error) => {
+    console.error('[CRM Auth] Falha ao inicializar autenticação no Firestore:', error instanceof Error ? error.message : error);
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       configFile: path.join(__dirname, 'vite.config.ts'),

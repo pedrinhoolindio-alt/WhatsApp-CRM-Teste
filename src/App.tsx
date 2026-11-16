@@ -819,7 +819,12 @@ export default function App() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Não foi possível entrar.');
-      setUser(data.user);
+      const meResponse = await fetch('/api/auth/me', { credentials: 'same-origin' });
+      const meData = await meResponse.json().catch(() => null);
+      if (!meResponse.ok || !meData?.user) {
+        throw new Error(meData?.error || 'Não foi possível validar a sessão após o login.');
+      }
+      setUser(meData.user as AuthUser);
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha no login.'); }
     finally { setBusy(false); }
   }
