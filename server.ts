@@ -35,7 +35,7 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: true, credentials: true } });
 
 app.use(cors());
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '8mb' }));
 
 // Bypass de autenticação restrito ao servidor de desenvolvimento/preview. Produção exige sessão.
 const AUTH_DISABLED = process.env.NODE_ENV !== 'production';
