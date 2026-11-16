@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import CampaignsPage from './CampaignsPage';
+import RecipientDossier from './RecipientDossier';
 import {
   MessageCircle, Search, Send, Paperclip, MoreVertical, Phone, Video,
   Check, CheckCheck, Wifi, WifiOff, Smartphone, RefreshCw, LogOut, Plus,
@@ -107,7 +108,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [editingContactId, setEditingContactId] = useState('');
   const [showContacts, setShowContacts] = useState(false);
   const [showKanban, setShowKanban] = useState(false);
-  const [activeModule, setActiveModule] = useState<'conversations' | 'contacts' | 'kanban' | 'dashboard' | 'tasks' | 'reports' | 'businesses' | 'settings' | 'campaigns'>('conversations');
+  const [activeModule, setActiveModule] = useState<'conversations' | 'contacts' | 'kanban' | 'dashboard' | 'tasks' | 'reports' | 'businesses' | 'settings' | 'campaigns' | 'dossier'>('conversations');
   const [draggedKanbanPhone, setDraggedKanbanPhone] = useState('');
   const [kanbanDropTarget, setKanbanDropTarget] = useState<KanbanStage | null>(null);
   const [kanbanByPhone, setKanbanByPhone] = useState<Record<string, KanbanStage>>(() => {
@@ -631,6 +632,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
         <button className={"nav-item " + (activeModule === 'contacts' ? "selected" : "")} onClick={() => { navigateModule('contacts'); openContacts(); }}><Users size={18}/> Clientes / Contatos</button>
         <button className={"nav-item " + (activeModule === 'reports' ? "selected" : "")} onClick={() => navigateModule('reports')}><ChartNoAxesCombined size={18}/> Relatórios</button>
         <button className={"nav-item " + (activeModule === 'campaigns' ? "selected" : "")} onClick={() => navigateModule('campaigns')}><Megaphone size={18}/> Campanhas</button>
+        <button className={"nav-item " + (activeModule === 'dossier' ? "selected" : "")} onClick={() => navigateModule('dossier')}><FileText size={18}/> Dossiê de destinatário</button>
         <div className="side-label side-label-secondary">ADMINISTRAÇÃO</div>
         <button className={"nav-item " + (activeModule === 'settings' ? "selected" : "")} onClick={() => navigateModule('settings')}><Settings size={18}/> Configurações</button>
         <div className="side-bottom">
@@ -647,9 +649,9 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
       </aside>
 
       <main className="main-panel">
-        <header className="topbar"><div><div className="breadcrumb">Workspace <span>/</span> <b>{{dashboard:'Dashboard',conversations:'Tempo real',contacts:'Clientes',kanban:'Kanban',businesses:'Negócios',tasks:'Tarefas',reports:'Relatórios',settings:'Configurações',campaigns:'Campanhas'}[activeModule]}</b></div><h1>{{dashboard:'Dashboard',conversations:'Central de conversas',contacts:'Clientes e contatos',kanban:'Kanban de atendimentos',businesses:'Negócios',tasks:'Tarefas',reports:'Relatórios',settings:'Configurações',campaigns:'Campanhas de WhatsApp'}[activeModule]}</h1><p>Gerencie seus atendimentos em um só lugar.</p></div><div className="top-status"><span className={connected ? 'dot green' : 'dot'}></span>{status}</div></header>
+        <header className="topbar"><div><div className="breadcrumb">Workspace <span>/</span> <b>{{dashboard:'Dashboard',conversations:'Tempo real',contacts:'Clientes',kanban:'Kanban',businesses:'Negócios',tasks:'Tarefas',reports:'Relatórios',settings:'Configurações',campaigns:'Campanhas',dossier:'Dossiê individual'}[activeModule]}</b></div><h1>{{dashboard:'Dashboard',conversations:'Central de conversas',contacts:'Clientes e contatos',kanban:'Kanban de atendimentos',businesses:'Negócios',tasks:'Tarefas',reports:'Relatórios',settings:'Configurações',campaigns:'Campanhas de WhatsApp',dossier:'Dossiê individual do destinatário'}[activeModule]}</h1><p>Gerencie seus atendimentos em um só lugar.</p></div><div className="top-status"><span className={connected ? 'dot green' : 'dot'}></span>{status}</div></header>
         {error && <div className="error-banner"><AlertCircle size={17}/>{error}<button onClick={() => setError('')}>Fechar</button></div>}
-        {activeModule === 'campaigns' ? <CampaignsPage/> : activeModule === 'dashboard' ? <section className="module-page">
+        {activeModule === 'campaigns' ? <CampaignsPage/> : activeModule === 'dossier' ? <RecipientDossier/> : activeModule === 'dashboard' ? <section className="module-page">
           <div className="module-welcome"><div><h2>Visão geral</h2><p>Acompanhe os atendimentos e a operação em um só lugar.</p></div><span className="module-live"><i className={connected ? 'dot green' : 'dot'}></i>{connected ? 'WhatsApp conectado' : 'WhatsApp desconectado'}</span></div>
           <div className="module-kpi-grid">
             <button className="module-kpi" onClick={() => navigateModule('conversations')}><small>Conversas</small><strong>{conversations.length}</strong><span>Ver atendimentos <ChevronRight size={14}/></span></button>
