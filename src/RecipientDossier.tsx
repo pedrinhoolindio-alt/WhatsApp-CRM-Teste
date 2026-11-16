@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FileDown, Search, ShieldCheck, Clock3, MessageSquare, AlertCircle, LoaderCircle } from 'lucide-react';
+import { FileDown, Search, ShieldCheck, AlertCircle, LoaderCircle } from 'lucide-react';
 
 type Dossier = {
   generatedAt: string;
@@ -45,7 +45,7 @@ export default function RecipientDossier() {
 
   async function search(event: React.FormEvent) {
     event.preventDefault();
-    const digits = phone.replace(/\\D/g, '');
+    const digits = phone.replace(/\D/g, '');
     if (digits.length < 10 || digits.length > 15) {
       setError('Informe o telefone com código do país e DDD.');
       return;
