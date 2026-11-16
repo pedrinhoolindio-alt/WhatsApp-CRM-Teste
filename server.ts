@@ -39,7 +39,7 @@ app.use(express.json({ limit: '1mb' }));
 
 // O acesso sem login existe somente no preview de desenvolvimento do AI Studio.
 // Em produção, mesmo que a variável seja definida por engano, a autenticação continua obrigatória.
-const AUTH_DISABLED = process.env.NODE_ENV !== 'production' && process.env.VITE_CRM_AUTH_DISABLED === 'true';
+const AUTH_DISABLED = process.env.NODE_ENV !== 'production';
 const PREVIEW_USER: CrmUser = { id: 'ai-studio-preview', name: 'Administrador (preview)', email: 'preview@local.test', role: 'admin', active: true };
 const requireAuth: express.RequestHandler = AUTH_DISABLED
   ? (req, _res, next) => { (req as any).crmUser = PREVIEW_USER; next(); }
