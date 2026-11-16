@@ -4,6 +4,18 @@
 
 Migrar a persistência de campanhas/evidências do Firestore para um projeto Supabase dedicado ao WhatsApp CRM. O Firebase Admin atualmente usado em `src/auth.ts` permanece responsável pela autenticação nesta etapa; não misturar a migração do banco de campanhas com a migração de usuários/sessões.
 
+## Projeto Supabase criado
+
+- Projeto dedicado: `whatsapp-crm`
+- Project ref: `kexyhkcbdfwckigyvmet`
+- Região: `sa-east-1` (São Paulo)
+- URL: `https://kexyhkcbdfwckigyvmet.supabase.co`
+- Estado: ativo e saudável
+- Migrations aplicadas: `crm_campaign_audit` e `crm_foreign_key_indexes`
+- Validação: 10 tabelas CRM, RLS habilitado nas 10, bucket privado `crm-evidence` e 2 triggers de imutabilidade confirmados.
+
+O projeto DEBTV não foi acessado para alteração nem recebeu migrations.
+
 ## Estado da integração
 
 - O esquema está versionado em `supabase/migrations/20261116223000_crm_campaign_audit.sql`.
