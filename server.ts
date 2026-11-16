@@ -1088,7 +1088,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
         });
 
         if (messageId && ['sent', 'delivered', 'read', 'failed', 'unknown'].includes(statusName)) {
-          void campaignEngine.updateDeliveryStatus(messageId, statusName as 'sent' | 'delivered' | 'read' | 'failed' | 'unknown', phoneFromJid(item.key?.remoteJid) || phoneFromJid(item.key?.remoteJidAlt)).catch(error => {
+          void campaignEngine.updateDeliveryStatus(messageId, statusName as 'sent' | 'delivered' | 'read' | 'failed' | 'unknown', phoneFromJid(typeof item.key?.remoteJid === 'string' ? item.key.remoteJid : '') || phoneFromJid(typeof item.key?.remoteJidAlt === 'string' ? item.key.remoteJidAlt : '')).catch(error => {
             console.error('[Campaigns] Falha ao atualizar KPI de entrega:', error instanceof Error ? error.message : error);
           });
         }
@@ -1143,28 +1143,28 @@ app.post('/api/campaigns', requireCampaignApiToken, async (req, res) => {
 });
 
 app.get('/api/campaigns/:id/report', requireCampaignApiToken, async (req, res) => {
-  try { return res.json(await campaignEngine.report(req.params.id)); }
+  try { return res.json(await campaignEngine.report(String(req.params.id || ''))); }
   catch (error) { return res.status(404).json({ error: error instanceof Error ? error.message : 'Relatório indisponível.' }); }
 });
 
 app.post('/api/campaigns/:id/pause', requireCampaignApiToken, async (req, res) => {
-  try { return res.json({ ok: true, ...(await campaignEngine.setCampaignStatus(req.params.id, 'paused')) }); }
+  try { return res.json({ ok: true, ...(await campaignEngine.setCampaignStatus(String(req.params.id || ''), 'paused')) }); }
   catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível pausar.' }); }
 });
 
 app.post('/api/campaigns/:id/resume', requireCampaignApiToken, async (req, res) => {
-  try { return res.json({ ok: true, ...(await campaignEngine.setCampaignStatus(req.params.id, 'active')) }); }
+  try { return res.json({ ok: true, ...(await campaignEngine.setCampaignStatus(String(req.params.id || ''), 'active')) }); }
   catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível retomar.' }); }
 });
 
 app.post('/api/campaigns/:id/cancel', requireCampaignApiToken, async (req, res) => {
-  try { return res.json({ ok: true, ...(await campaignEngine.setCampaignStatus(req.params.id, 'cancelled')) }); }
+  try { return res.json({ ok: true, ...(await campaignEngine.setCampaignStatus(String(req.params.id || ''), 'cancelled')) }); }
   catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível cancelar.' }); }
 });
 
 app.post('/api/campaigns/:id/conversions', requireCampaignApiToken, async (req, res) => {
   try {
-    const conversion = await campaignEngine.addConversion(req.params.id, {
+    const conversion = await campaignEngine.addConversion(String(req.params.id || ''), {
       phone: req.body?.phone, amount: req.body?.amount,
       product: req.body?.product, outcome: req.body?.outcome, notes: req.body?.notes
     });
@@ -1224,7 +1224,7 @@ app.get('/api/conversations', (req, res) => {
 
 app.post('/api/conversations/:id/claim', (req, res) => {
   const actor = currentUser(req);
-  const conversation = conversations.get(req.params.id);
+  const conversation = conversations.get(String(req.params.id || ''));
   if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
   const current = assignments.get(conversation.id);
   if (current?.assignedTo && current.assignedTo !== actor.id && actor.role === 'agent') return res.status(409).json({ error: 'Este atendimento já está com outro atendente.' });
@@ -1236,7 +1236,7 @@ app.post('/api/conversations/:id/claim', (req, res) => {
 app.post('/api/conversations/:id/assign', (req, res) => {
   const actor = currentUser(req);
   if (actor.role === 'agent') return res.status(403).json({ error: 'Somente supervisores e administradores podem transferir atendimentos.' });
-  const conversation = conversations.get(req.params.id);
+  const conversation = conversations.get(String(req.params.id || ''));
   if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
   const targetId = typeof req.body?.userId === 'string' ? req.body.userId : '';
   const targetName = typeof req.body?.userName === 'string' ? req.body.userName.trim().slice(0, 100) : '';
@@ -1252,7 +1252,7 @@ app.post('/api/conversations/:id/assign', (req, res) => {
 
 app.post('/api/conversations/:id/status', (req, res) => {
   const actor = currentUser(req);
-  const conversation = conversations.get(req.params.id);
+  const conversation = conversations.get(String(req.params.id || ''));
   if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
   const current = assignments.get(conversation.id);
   if (actor.role === 'agent' && current?.assignedTo !== actor.id) return res.status(403).json({ error: 'Este atendimento não está atribuído a você.' });
@@ -1264,7 +1264,7 @@ app.post('/api/conversations/:id/status', (req, res) => {
 });
 
 app.get('/api/media/:id', (req, res) => {
-  const id = typeof req.params.id === 'string' ? req.params.id : '';
+  const id = typeof String(req.params.id || '') === 'string' ? String(req.params.id || '') : '';
   if (!/^[0-9a-f-]{36}$/i.test(id)) {
     return res.status(400).json({ error: 'Identificador de anexo inválido.' });
   }
@@ -1347,7 +1347,7 @@ app.get('/api/contacts', (req, res) => {
 });
 
 app.put('/api/contacts/:id', async (req, res) => {
-  const id = req.params.id;
+  const id = String(req.params.id || '');
   const actor = currentUser(req);
   if (actor.role === 'agent') {
     const linked = [...conversations.values()].find(conversation => conversation.id === id || conversation.phone === id || conversation.id === contacts.get(id)?.jid);
