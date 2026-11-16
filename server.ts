@@ -18,6 +18,7 @@ import P from 'pino';
 import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
 import { authenticateRequest, authenticateSocket, initAuthStore, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
+import { appendAuditEvent, getRecipientDossier, isSupabaseAuditConfigured } from './src/campaigns/supabase-audit.js';
 
 const makeWASocket: typeof baileysMakeWASocket =
   typeof baileysMakeWASocket === 'function'
@@ -1276,6 +1277,60 @@ app.post('/api/contacts/start', async (req, res) => {
   } catch (error) {
     console.error('[CRM][contacts/start] Falha ao iniciar conversa:', error);
     res.status(502).json({ error: error instanceof Error ? error.message : 'Não foi possível validar o número no WhatsApp.' });
+  }
+});
+
+app.get('/api/recipients/:phone/dossier', async (req, res) => {
+  const actor = currentUser(req);
+  const phone = String(req.params.phone || '').replace(/\\D/g, '');
+  if (phone.length < 10 || phone.length > 15) return res.status(400).json({ error: 'Telefone inválido.' });
+  if (actor.role === 'agent') {
+    const allowed = visibleConversations(actor).some(item => item.phone.replace(/\\D/g, '') === phone);
+    if (!allowed) return res.status(403).json({ error: 'Você não tem acesso ao dossiê deste destinatário.' });
+  }
+  if (!isSupabaseAuditConfigured()) {
+    return res.status(503).json({ error: 'O banco de evidências Supabase ainda não foi conectado ao CRM.' });
+  }
+  try {
+    const dossier = await getRecipientDossier(phone);
+    if (!dossier.contact && dossier.records.length === 0) return res.status(404).json({ error: 'Nenhum histórico encontrado para este destinatário.' });
+    await appendAuditEvent({
+      actorId: actor.id,
+      action: 'recipient_dossier_viewed',
+      targetType: 'recipient',
+      targetId: phone,
+      requestId: String(req.headers['x-request-id'] || '') || null,
+      after: { campaignRecords: dossier.records.length }
+    });
+    return res.json({ dossier });
+  } catch (error) {
+    console.error('[CRM][dossier] Falha ao consultar dossiê:', error instanceof Error ? error.message : error);
+    return res.status(502).json({ error: error instanceof Error ? error.message : 'Não foi possível consultar o dossiê.' });
+  }
+});
+
+app.post('/api/recipients/:phone/dossier/exported', async (req, res) => {
+  const actor = currentUser(req);
+  const phone = String(req.params.phone || '').replace(/\\D/g, '');
+  if (phone.length < 10 || phone.length > 15) return res.status(400).json({ error: 'Telefone inválido.' });
+  if (actor.role === 'agent') {
+    const allowed = visibleConversations(actor).some(item => item.phone.replace(/\\D/g, '') === phone);
+    if (!allowed) return res.status(403).json({ error: 'Você não tem acesso ao dossiê deste destinatário.' });
+  }
+  if (!isSupabaseAuditConfigured()) return res.status(503).json({ error: 'O banco de evidências Supabase ainda não foi conectado ao CRM.' });
+  try {
+    await appendAuditEvent({
+      actorId: actor.id,
+      action: 'recipient_dossier_pdf_export_requested',
+      targetType: 'recipient',
+      targetId: phone,
+      requestId: String(req.headers['x-request-id'] || '') || null,
+      after: { format: 'print_to_pdf', userAgent: String(req.headers['user-agent'] || '').slice(0, 240) }
+    });
+    return res.json({ ok: true });
+  } catch (error) {
+    console.error('[CRM][dossier] Falha ao registrar exportação:', error instanceof Error ? error.message : error);
+    return res.status(502).json({ error: 'Não foi possível registrar a exportação do dossiê.' });
   }
 });
 
