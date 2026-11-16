@@ -73,7 +73,7 @@ export default function CampaignsPage() {
   }
   function saveDraft() {
     if (!name.trim()) { setNotice('Informe o nome da campanha.'); setStep(0); return; }
-    const draft: CampaignDraft = { id: crypto.randomUUID(), name: name.trim(), message, status: schedule ? 'Agendada' : 'Rascunho', recipients: acceptedRows.length, createdAt: new Date().toISOString(), schedule, intervalSeconds: Number(interval), dailyLimit: Number(dailyLimit), attachments: attachments.map(file => file.name) };
+    const draft: CampaignDraft = { id: crypto.randomUUID(), name: name.trim(), message, status: 'Rascunho', recipients: acceptedRows.length, createdAt: new Date().toISOString(), schedule, intervalSeconds: Number(interval), dailyLimit: Number(dailyLimit), attachments: attachments.map(file => file.name) };
     persist([draft, ...drafts]); setCreating(false); setStep(0); setNotice('Rascunho salvo neste navegador. Nenhuma mensagem foi enviada.');
   }
   const steps = ['Identificação', 'Destinatários', 'Conteúdo', 'Agendamento', 'Revisão'];
@@ -96,14 +96,14 @@ export default function CampaignsPage() {
   </section>;
 
   const total = drafts.length;
-  const scheduled = drafts.filter(item => item.status === 'Agendada').length;
+  const scheduled = drafts.filter(item => Boolean(item.schedule)).length;
   return <section className="module-page">
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, flexWrap: 'wrap', marginBottom: 22 }}>
       <div><h2 style={{ margin: 0 }}>Campanhas</h2><p style={{ margin: '6px 0 0', color: 'var(--muted, #64748b)' }}>Crie, organize e acompanhe suas campanhas de WhatsApp.</p></div>
       <button style={primaryStyle} onClick={() => { setCreating(true); setNotice(''); }}><Plus size={17}/> Nova campanha</button>
     </div>
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))', gap: 12, marginBottom: 20 }}>
-      {[{ label: 'Total de campanhas', value: total, icon: Megaphone }, { label: 'Agendadas', value: scheduled, icon: CalendarClock }, { label: 'Rascunhos', value: drafts.filter(item => item.status === 'Rascunho').length, icon: FileText }, { label: 'Contatos nos rascunhos', value: drafts.reduce((sum, item) => sum + item.recipients, 0), icon: Users }].map(item => <div key={item.label} style={cardStyle}><item.icon size={20} color="#2458e6"/><div style={{ fontSize: 13, color: 'var(--muted, #64748b)', marginTop: 12 }}>{item.label}</div><strong style={{ display: 'block', fontSize: 26, marginTop: 3 }}>{item.value}</strong></div>)}
+      {[{ label: 'Total de campanhas', value: total, icon: Megaphone }, { label: 'Com horário definido', value: scheduled, icon: CalendarClock }, { label: 'Rascunhos', value: drafts.filter(item => item.status === 'Rascunho').length, icon: FileText }, { label: 'Contatos nos rascunhos', value: drafts.reduce((sum, item) => sum + item.recipients, 0), icon: Users }].map(item => <div key={item.label} style={cardStyle}><item.icon size={20} color="#2458e6"/><div style={{ fontSize: 13, color: 'var(--muted, #64748b)', marginTop: 12 }}>{item.label}</div><strong style={{ display: 'block', fontSize: 26, marginTop: 3 }}>{item.value}</strong></div>)}
     </div>
     <div style={cardStyle}><h3 style={{ marginTop: 0 }}>Suas campanhas</h3>{drafts.length === 0 ? <div style={{ textAlign: 'center', padding: '46px 16px', color: 'var(--muted, #64748b)' }}><Megaphone size={36}/><h3 style={{ color: 'inherit' }}>Nenhuma campanha por aqui</h3><p>Comece criando sua primeira campanha de WhatsApp.</p><button style={primaryStyle} onClick={() => setCreating(true)}><Plus size={16}/> Nova campanha</button></div> : <div style={{ display: 'grid', gap: 10 }}>{drafts.map(item => <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: 13, border: '1px solid var(--border, #e2e8f0)', borderRadius: 10 }}><div><b>{item.name}</b><div style={{ fontSize: 12, color: 'var(--muted, #64748b)', marginTop: 4 }}>{item.recipients} contatos · {item.attachments.length} anexos · {new Date(item.createdAt).toLocaleDateString('pt-BR')}</div></div><div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ fontSize: 12, padding: '5px 9px', borderRadius: 20, background: '#eef2ff', color: '#2458e6' }}>{item.status}</span><button style={secondaryStyle} title="Excluir rascunho" onClick={() => persist(drafts.filter(row => row.id !== item.id))}><Trash2 size={15}/></button></div></div>)}</div>}</div>
     <p style={{ marginTop: 12, color: 'var(--muted, #64748b)', fontSize: 12 }}>Os itens desta tela são rascunhos locais do navegador. O disparo, a persistência compartilhada entre usuários e os relatórios reais serão conectados ao serviço de campanhas em uma etapa própria.</p>
