@@ -225,17 +225,28 @@ export async function createSupabaseCampaignDraft(input: CampaignDraftInput) {
   const campaign = campaignRows[0];
   if (!campaign?.id) throw new Error('O Supabase não retornou o identificador da campanha.');
   try {
-    const contacts = await request<JsonRecord[]>('crm_contacts', { on_conflict: 'phone', select: 'id,phone' }, {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
-      body: JSON.stringify(clean.map(row => ({
-        phone: row.phone,
-        display_name: row.name || null,
-        crm_name: row.name || null,
-        source: 'campaign_import'
-      })))
-    });
-    const contactByPhone = new Map(contacts.map(row => [String(row.phone), String(row.id)]));
+    const contactByPhone = new Map<string, string>();
+    for (let offset = 0; offset < clean.length; offset += 500) {
+      const phoneBatch = clean.slice(offset, offset + 500);
+      const phoneFilter = `in.(${phoneBatch.map(row => row.phone).join(',')})`;
+      const existing = await request<JsonRecord[]>('crm_contacts', { phone: phoneFilter, select: 'id,phone' });
+      for (const row of existing) contactByPhone.set(String(row.phone), String(row.id));
+      const missing = phoneBatch.filter(row => !contactByPhone.has(row.phone));
+      if (missing.length) {
+        await request<unknown>('crm_contacts', { select: 'id' }, {
+          method: 'POST',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify(missing.map(row => ({
+            phone: row.phone,
+            display_name: row.name || null,
+            crm_name: row.name || null,
+            source: 'campaign_import'
+          })))
+        });
+        const inserted = await request<JsonRecord[]>('crm_contacts', { phone: phoneFilter, select: 'id,phone' });
+        for (const row of inserted) contactByPhone.set(String(row.phone), String(row.id));
+      }
+    }
     const consentRows = clean.map(row => ({
       contact_id: contactByPhone.get(row.phone) || null,
       phone: row.phone,
