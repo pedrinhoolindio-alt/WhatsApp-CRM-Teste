@@ -18,6 +18,7 @@ import P from 'pino';
 import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
 import { authenticateRequest, authenticateSocket, initAuthStore, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
+import { appendAuditEvent, createSupabaseCampaignDraft, getRecipientDossier, isSupabaseAuditConfigured, listSupabaseCampaigns } from './src/campaigns/supabase-audit.js';
 
 const makeWASocket: typeof baileysMakeWASocket =
   typeof baileysMakeWASocket === 'function'
@@ -34,7 +35,7 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: true, credentials: true } });
 
 app.use(cors());
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '8mb' }));
 
 // Bypass de autenticação restrito ao servidor de desenvolvimento/preview. Produção exige sessão.
 const AUTH_DISABLED = process.env.NODE_ENV !== 'production';
@@ -1276,6 +1277,107 @@ app.post('/api/contacts/start', async (req, res) => {
   } catch (error) {
     console.error('[CRM][contacts/start] Falha ao iniciar conversa:', error);
     res.status(502).json({ error: error instanceof Error ? error.message : 'Não foi possível validar o número no WhatsApp.' });
+  }
+});
+
+
+app.get('/api/campaigns', async (req, res) => {
+  const actor = currentUser(req);
+  if (actor.role === 'agent') return res.status(403).json({ error: 'Somente supervisores e administradores podem consultar campanhas.' });
+  if (!isSupabaseAuditConfigured()) return res.status(503).json({ error: 'Configure SUPABASE_URL e SUPABASE_SECRET_KEY no backend para habilitar campanhas compartilhadas.' });
+  try {
+    const campaigns = await listSupabaseCampaigns();
+    return res.json({ campaigns });
+  } catch (error) {
+    console.error('[CRM][campaigns] Falha ao listar campanhas:', error instanceof Error ? error.message : error);
+    return res.status(502).json({ error: error instanceof Error ? error.message : 'Não foi possível consultar as campanhas.' });
+  }
+});
+
+app.post('/api/campaigns', async (req, res) => {
+  const actor = currentUser(req);
+  if (actor.role === 'agent') return res.status(403).json({ error: 'Somente supervisores e administradores podem criar campanhas.' });
+  if (!isSupabaseAuditConfigured()) return res.status(503).json({ error: 'Configure SUPABASE_URL e SUPABASE_SECRET_KEY no backend para habilitar campanhas compartilhadas.' });
+  try {
+    const body = req.body || {};
+    if (!Array.isArray(body.recipients)) return res.status(400).json({ error: 'A lista de destinatários é obrigatória.' });
+    const recipients = body.recipients.map((row: any) => ({
+      phone: String(row?.phone || ''),
+      name: String(row?.name || ''),
+      variables: row?.variables && typeof row.variables === 'object' && !Array.isArray(row.variables) ? row.variables : {},
+      consent: row?.consent === true
+    }));
+    const campaign = await createSupabaseCampaignDraft({
+      name: String(body.name || ''),
+      message: String(body.message || ''),
+      consentColumn: String(body.consentColumn || ''),
+      nameColumn: String(body.nameColumn || ''),
+      phoneColumn: String(body.phoneColumn || ''),
+      createdBy: actor.id,
+      schedule: typeof body.schedule === 'string' && body.schedule ? body.schedule : null,
+      intervalSeconds: Number(body.intervalSeconds) || 90,
+      dailyLimit: Number(body.dailyLimit) || 25,
+      attachmentNames: Array.isArray(body.attachmentNames) ? body.attachmentNames.map((name: unknown) => String(name).slice(0, 200)) : [],
+      recipients
+    });
+    return res.status(201).json({ campaign });
+  } catch (error) {
+    console.error('[CRM][campaigns] Falha ao salvar rascunho:', error instanceof Error ? error.message : error);
+    return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível salvar a campanha.' });
+  }
+});
+
+app.get('/api/recipients/:phone/dossier', async (req, res) => {
+  const actor = currentUser(req);
+  const phone = String(req.params.phone || '').replace(/\D/g, '');
+  if (phone.length < 10 || phone.length > 15) return res.status(400).json({ error: 'Telefone inválido.' });
+  if (actor.role === 'agent') {
+    const allowed = visibleConversations(actor).some(item => item.phone.replace(/\D/g, '') === phone);
+    if (!allowed) return res.status(403).json({ error: 'Você não tem acesso ao dossiê deste destinatário.' });
+  }
+  if (!isSupabaseAuditConfigured()) {
+    return res.status(503).json({ error: 'O banco de evidências Supabase ainda não foi conectado ao CRM.' });
+  }
+  try {
+    const dossier = await getRecipientDossier(phone);
+    if (!dossier.contact && dossier.records.length === 0) return res.status(404).json({ error: 'Nenhum histórico encontrado para este destinatário.' });
+    await appendAuditEvent({
+      actorId: actor.id,
+      action: 'recipient_dossier_viewed',
+      targetType: 'recipient',
+      targetId: phone,
+      requestId: String(req.headers['x-request-id'] || '') || null,
+      after: { campaignRecords: dossier.records.length }
+    });
+    return res.json({ dossier });
+  } catch (error) {
+    console.error('[CRM][dossier] Falha ao consultar dossiê:', error instanceof Error ? error.message : error);
+    return res.status(502).json({ error: error instanceof Error ? error.message : 'Não foi possível consultar o dossiê.' });
+  }
+});
+
+app.post('/api/recipients/:phone/dossier/exported', async (req, res) => {
+  const actor = currentUser(req);
+  const phone = String(req.params.phone || '').replace(/\D/g, '');
+  if (phone.length < 10 || phone.length > 15) return res.status(400).json({ error: 'Telefone inválido.' });
+  if (actor.role === 'agent') {
+    const allowed = visibleConversations(actor).some(item => item.phone.replace(/\D/g, '') === phone);
+    if (!allowed) return res.status(403).json({ error: 'Você não tem acesso ao dossiê deste destinatário.' });
+  }
+  if (!isSupabaseAuditConfigured()) return res.status(503).json({ error: 'O banco de evidências Supabase ainda não foi conectado ao CRM.' });
+  try {
+    await appendAuditEvent({
+      actorId: actor.id,
+      action: 'recipient_dossier_pdf_export_requested',
+      targetType: 'recipient',
+      targetId: phone,
+      requestId: String(req.headers['x-request-id'] || '') || null,
+      after: { format: 'print_to_pdf', userAgent: String(req.headers['user-agent'] || '').slice(0, 240) }
+    });
+    return res.json({ ok: true });
+  } catch (error) {
+    console.error('[CRM][dossier] Falha ao registrar exportação:', error instanceof Error ? error.message : error);
+    return res.status(502).json({ error: 'Não foi possível registrar a exportação do dossiê.' });
   }
 });
 
