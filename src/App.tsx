@@ -793,6 +793,12 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 type AuthUser = { id: string; name: string; email: string; role: 'admin' | 'supervisor' | 'agent'; active: boolean };
 
 export default function App() {
+  const previewAuthDisabled = import.meta.env.VITE_CRM_AUTH_DISABLED === 'true';
+  if (previewAuthDisabled) {
+    const previewUser: AuthUser = { id: 'ai-studio-preview', name: 'Administrador (preview)', email: 'preview@local.test', role: 'admin', active: true };
+    return <CRMApp user={previewUser} onLogout={() => window.location.reload()}/>;
+  }
+
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checking, setChecking] = useState(true);
   const [email, setEmail] = useState('');
