@@ -12,14 +12,13 @@ function getConfig() {
 async function request<T>(table: string, query: Record<string, string>, init: RequestInit = {}): Promise<T> {
   const { baseUrl, secretKey } = getConfig();
   const params = new URLSearchParams(query);
+  const headers = new Headers(init.headers);
+  headers.set('apikey', secretKey);
+  headers.set('Authorization', `Bearer ${secretKey}`);
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const response = await fetch(`${baseUrl}/rest/v1/${table}?${params.toString()}`, {
     ...init,
-    headers: {
-      apikey: secretKey,
-      Authorization: `Bearer ${secretKey}`,
-      'Content-Type': 'application/json',
-      ...(init.headers || {})
-    }
+    headers
   });
   if (!response.ok) {
     const detail = (await response.text()).slice(0, 600);
