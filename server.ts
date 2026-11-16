@@ -1282,10 +1282,10 @@ app.post('/api/contacts/start', async (req, res) => {
 
 app.get('/api/recipients/:phone/dossier', async (req, res) => {
   const actor = currentUser(req);
-  const phone = String(req.params.phone || '').replace(/\\D/g, '');
+  const phone = String(req.params.phone || '').replace(/\D/g, '');
   if (phone.length < 10 || phone.length > 15) return res.status(400).json({ error: 'Telefone inválido.' });
   if (actor.role === 'agent') {
-    const allowed = visibleConversations(actor).some(item => item.phone.replace(/\\D/g, '') === phone);
+    const allowed = visibleConversations(actor).some(item => item.phone.replace(/\D/g, '') === phone);
     if (!allowed) return res.status(403).json({ error: 'Você não tem acesso ao dossiê deste destinatário.' });
   }
   if (!isSupabaseAuditConfigured()) {
@@ -1311,10 +1311,10 @@ app.get('/api/recipients/:phone/dossier', async (req, res) => {
 
 app.post('/api/recipients/:phone/dossier/exported', async (req, res) => {
   const actor = currentUser(req);
-  const phone = String(req.params.phone || '').replace(/\\D/g, '');
+  const phone = String(req.params.phone || '').replace(/\D/g, '');
   if (phone.length < 10 || phone.length > 15) return res.status(400).json({ error: 'Telefone inválido.' });
   if (actor.role === 'agent') {
-    const allowed = visibleConversations(actor).some(item => item.phone.replace(/\\D/g, '') === phone);
+    const allowed = visibleConversations(actor).some(item => item.phone.replace(/\D/g, '') === phone);
     if (!allowed) return res.status(403).json({ error: 'Você não tem acesso ao dossiê deste destinatário.' });
   }
   if (!isSupabaseAuditConfigured()) return res.status(503).json({ error: 'O banco de evidências Supabase ainda não foi conectado ao CRM.' });
