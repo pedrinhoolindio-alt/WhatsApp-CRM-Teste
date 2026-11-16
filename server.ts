@@ -18,7 +18,7 @@ import P from 'pino';
 import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
 import { authenticateRequest, authenticateSocket, initAuthStore, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
-import { appendAuditEvent, getRecipientDossier, isSupabaseAuditConfigured } from './src/campaigns/supabase-audit.js';
+import { appendAuditEvent, createSupabaseCampaignDraft, getRecipientDossier, isSupabaseAuditConfigured, listSupabaseCampaigns } from './src/campaigns/supabase-audit.js';
 
 const makeWASocket: typeof baileysMakeWASocket =
   typeof baileysMakeWASocket === 'function'
@@ -1277,6 +1277,53 @@ app.post('/api/contacts/start', async (req, res) => {
   } catch (error) {
     console.error('[CRM][contacts/start] Falha ao iniciar conversa:', error);
     res.status(502).json({ error: error instanceof Error ? error.message : 'Não foi possível validar o número no WhatsApp.' });
+  }
+});
+
+
+app.get('/api/campaigns', async (req, res) => {
+  const actor = currentUser(req);
+  if (actor.role === 'agent') return res.status(403).json({ error: 'Somente supervisores e administradores podem consultar campanhas.' });
+  if (!isSupabaseAuditConfigured()) return res.status(503).json({ error: 'Configure SUPABASE_URL e SUPABASE_SECRET_KEY no backend para habilitar campanhas compartilhadas.' });
+  try {
+    const campaigns = await listSupabaseCampaigns();
+    return res.json({ campaigns });
+  } catch (error) {
+    console.error('[CRM][campaigns] Falha ao listar campanhas:', error instanceof Error ? error.message : error);
+    return res.status(502).json({ error: error instanceof Error ? error.message : 'Não foi possível consultar as campanhas.' });
+  }
+});
+
+app.post('/api/campaigns', async (req, res) => {
+  const actor = currentUser(req);
+  if (actor.role === 'agent') return res.status(403).json({ error: 'Somente supervisores e administradores podem criar campanhas.' });
+  if (!isSupabaseAuditConfigured()) return res.status(503).json({ error: 'Configure SUPABASE_URL e SUPABASE_SECRET_KEY no backend para habilitar campanhas compartilhadas.' });
+  try {
+    const body = req.body || {};
+    if (!Array.isArray(body.recipients)) return res.status(400).json({ error: 'A lista de destinatários é obrigatória.' });
+    const recipients = body.recipients.map((row: any) => ({
+      phone: String(row?.phone || ''),
+      name: String(row?.name || ''),
+      variables: row?.variables && typeof row.variables === 'object' && !Array.isArray(row.variables) ? row.variables : {},
+      consent: row?.consent === true
+    }));
+    const campaign = await createSupabaseCampaignDraft({
+      name: String(body.name || ''),
+      message: String(body.message || ''),
+      consentColumn: String(body.consentColumn || ''),
+      nameColumn: String(body.nameColumn || ''),
+      phoneColumn: String(body.phoneColumn || ''),
+      createdBy: actor.id,
+      schedule: typeof body.schedule === 'string' && body.schedule ? body.schedule : null,
+      intervalSeconds: Number(body.intervalSeconds) || 90,
+      dailyLimit: Number(body.dailyLimit) || 25,
+      attachmentNames: Array.isArray(body.attachmentNames) ? body.attachmentNames.map((name: unknown) => String(name).slice(0, 200)) : [],
+      recipients
+    });
+    return res.status(201).json({ campaign });
+  } catch (error) {
+    console.error('[CRM][campaigns] Falha ao salvar rascunho:', error instanceof Error ? error.message : error);
+    return res.status(400).json({ error: error instanceof Error ? error.message : 'Não foi possível salvar a campanha.' });
   }
 });
 
