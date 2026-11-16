@@ -10,6 +10,7 @@
         "cors": "^2.8.5",
         "express": "^4.21.2",
         "firebase-admin": "^14.5.1",
+        "@google-cloud/firestore": "^9.4.1",
         "lucide-react": "^0.468.0",
         "pino": "^9.6.0",
         "qrcode": "^1.5.4",
