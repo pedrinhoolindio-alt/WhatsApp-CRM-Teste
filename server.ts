@@ -630,7 +630,7 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
   if (!item?.message || !jid) return;
   if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast') || jid.endsWith('@g.us')) return;
 
-  const messageId = typeof item.key.id === 'string' && item.key.id ? item.key.id : randomUUID();\n  if (item.key.fromMe) { if (autoReplyBot?.isBotSendInProgress(jid)) return; await autoReplyBot?.humanIntervened(jid); }
+  const messageId = typeof item.key.id === 'string' && item.key.id ? item.key.id : randomUUID();\n  if (item.key.fromMe) { if (autoReplyBot?.isBotMessage(messageId) || autoReplyBot?.isBotSendInProgress(jid)) return; await autoReplyBot?.humanIntervened(jid); }
   const processingKey = `${jid}:${messageId}`;
   if (processingIncomingMessageIds.has(processingKey)) return;
   processingIncomingMessageIds.add(processingKey);
