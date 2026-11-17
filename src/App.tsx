@@ -135,7 +135,11 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [newContactName, setNewContactName] = useState('');
   const [newContactPhone, setNewContactPhone] = useState('');
   const [creatingConversation, setCreatingConversation] = useState(false);
-  const [messageStatusById, setMessageStatusById] = useState<Record<string, { status: MessageDeliveryStatus; errorCode?: string }>>({});\n  const [botSettings, setBotSettings] = useState<any>({enabled:false,welcome:'',menu:'',support:'',consent:'',consentAccepted:'',leadReceived:'',handoff:''});\n  const [botLeads, setBotLeads] = useState<any[]>([]);\n  const [botHandoffs, setBotHandoffs] = useState<any[]>([]);\n  const [botSaving, setBotSaving] = useState(false);
+  const [messageStatusById, setMessageStatusById] = useState<Record<string, { status: MessageDeliveryStatus; errorCode?: string }>>({});
+  const [botSettings, setBotSettings] = useState<any>({enabled:false,welcome:'',menu:'',support:'',consent:'',consentAccepted:'',leadReceived:'',handoff:''});
+  const [botLeads, setBotLeads] = useState<any[]>([]);
+  const [botHandoffs, setBotHandoffs] = useState<any[]>([]);
+  const [botSaving, setBotSaving] = useState(false);
 
   useEffect(() => {
     try { localStorage.setItem(kanbanStorageKey, JSON.stringify(kanbanByPhone)); } catch { /* Browser storage may be unavailable */ }
@@ -173,7 +177,10 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   }, [user.id, user.role]);
 
 
-  async function loadBotLeads() { try { const r=await apiFetch('/api/bot/leads'); if(r.ok){const d=await r.json();setBotLeads(d.leads||[]);setBotHandoffs(d.handoffs||[]);} } catch {} }\n  async function saveBotSettings() { setBotSaving(true); try { const r=await apiFetch('/api/bot/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(botSettings)}); const d=await r.json(); if(!r.ok)throw new Error(d.error||'Falha ao salvar bot'); setBotSettings(d); setError('Configurações do bot salvas.'); } catch(e){setError(e instanceof Error?e.message:'Falha ao salvar bot');} finally{setBotSaving(false);} }\n\n  async function createTeamUser(event: React.FormEvent) {
+  async function loadBotLeads() { try { const r=await apiFetch('/api/bot/leads'); if(r.ok){const d=await r.json();setBotLeads(d.leads||[]);setBotHandoffs(d.handoffs||[]);} } catch {} }
+  async function saveBotSettings() { setBotSaving(true); try { const r=await apiFetch('/api/bot/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(botSettings)}); const d=await r.json(); if(!r.ok)throw new Error(d.error||'Falha ao salvar bot'); setBotSettings(d); setError('Configurações do bot salvas.'); } catch(e){setError(e instanceof Error?e.message:'Falha ao salvar bot');} finally{setBotSaving(false);} }
+
+  async function createTeamUser(event: React.FormEvent) {
     event.preventDefault(); setCreatingUser(true); setError('');
     try {
       const response = await apiFetch('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: newAgentName, email: newAgentEmail, password: newAgentPassword, role: newAgentRole }) });
@@ -346,7 +353,9 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
           : msg)
       })));
     });
-    socket.on('bot:lead-created', () => { void loadBotLeads(); });\n    socket.on('bot:handoff', () => { void loadBotLeads(); });\n    socket.on('whatsapp:history', (items: any[]) => {
+    socket.on('bot:lead-created', () => { void loadBotLeads(); });
+    socket.on('bot:handoff', () => { void loadBotLeads(); });
+    socket.on('whatsapp:history', (items: any[]) => {
       if (Array.isArray(items)) setConversations(items);
     });
     socket.connect();
