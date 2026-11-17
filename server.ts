@@ -17,7 +17,7 @@ import baileysDefault, {
 import P from 'pino';
 import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
-import { authenticateRequest, authenticateSocket, initAuthStore, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
+import { authenticateRequest, authenticateSocket, initAuthStore, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, getCrmFirestore, type CrmUser } from './src/auth.js';\nimport { AutoReplyBot } from './src/auto-reply.js';
 
 const makeWASocket: typeof baileysMakeWASocket =
   typeof baileysMakeWASocket === 'function'
@@ -64,7 +64,7 @@ let isStarting = false;
 let latestQr = '';
 let reconnecting = false;
 let lastConnectionDiagnosis: Record<string, any> | null = null;
-let saveCredsQueue: Promise<void> = Promise.resolve();
+let saveCredsQueue: Promise<void> = Promise.resolve();\nlet autoReplyBot: AutoReplyBot | null = null;
 
 type MediaKind = 'image' | 'video' | 'audio' | 'document' | 'sticker';
 
@@ -630,7 +630,7 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
   if (!item?.message || !jid) return;
   if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast') || jid.endsWith('@g.us')) return;
 
-  const messageId = typeof item.key.id === 'string' && item.key.id ? item.key.id : randomUUID();
+  const messageId = typeof item.key.id === 'string' && item.key.id ? item.key.id : randomUUID();\n  if (item.key.fromMe) { if (autoReplyBot?.isBotSendInProgress(jid)) return; await autoReplyBot?.humanIntervened(jid); }
   const processingKey = `${jid}:${messageId}`;
   if (processingIncomingMessageIds.has(processingKey)) return;
   processingIncomingMessageIds.add(processingKey);
@@ -715,7 +715,7 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
       conversations.set(jid, conversation);
     }
 
-    if (!mediaDescriptor) return;
+    if (!mediaDescriptor) { if (!item.key.fromMe) await autoReplyBot?.inbound({jid,phone,text,messageId}); return; }
 
     try {
       const attachment = await downloadIncomingAttachment(item, currentSocket);
@@ -1164,7 +1164,7 @@ app.post('/api/conversations/:id/claim', (req, res) => {
   if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
   const current = assignments.get(conversation.id);
   if (current?.assignedTo && current.assignedTo !== actor.id && actor.role === 'agent') return res.status(409).json({ error: 'Este atendimento já está com outro atendente.' });
-  assignments.set(conversation.id, { assignedTo: actor.id, assignedName: actor.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+  assignments.set(conversation.id, { assignedTo: actor.id, assignedName: actor.name, assignedAt: new Date().toISOString(), status: 'in_progress' });\n  void autoReplyBot?.humanIntervened(conversation.id);
   saveAssignments(); emitConversationHistory();
   return res.json({ ok: true, conversation: withAssignment(conversation) });
 });
@@ -1180,7 +1180,7 @@ app.post('/api/conversations/:id/assign', async (req, res) => {
     try {
       const target = await activeUserById(targetId);
       if (!target || target.role !== 'agent') return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
-      assignments.set(conversation.id, { assignedTo: target.id, assignedName: target.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+      assignments.set(conversation.id, { assignedTo: target.id, assignedName: target.name, assignedAt: new Date().toISOString(), status: 'in_progress' });\n      void autoReplyBot?.humanIntervened(conversation.id);
     } catch (error) {
       console.error('[CRM][assign] Falha ao validar atendente no Firestore:', error);
       return res.status(503).json({ error: 'Não foi possível validar o atendente no momento.' });
@@ -1203,7 +1203,7 @@ app.post('/api/conversations/:id/status', (req, res) => {
   return res.json({ ok: true, conversation: withAssignment(conversation) });
 });
 
-app.get('/api/media/:id', (req, res) => {
+app.get('/api/bot/settings', async (req,res)=>{if(currentUser(req).role!=='admin')return res.status(403).json({error:'Apenas administradores.'});try{return res.json(await autoReplyBot?.getSettings());}catch{return res.status(503).json({error:'Falha ao consultar configurações.'});}});\napp.put('/api/bot/settings',async(req,res)=>{if(currentUser(req).role!=='admin')return res.status(403).json({error:'Apenas administradores.'});try{return res.json(await autoReplyBot?.saveSettings(req.body||{}));}catch{return res.status(503).json({error:'Falha ao salvar configurações.'});}});\napp.get('/api/bot/leads',async(req,res)=>{if(currentUser(req).role!=='admin')return res.status(403).json({error:'Apenas administradores.'});try{return res.json(await autoReplyBot?.listLeads());}catch{return res.status(503).json({error:'Falha ao consultar leads.'});}});\n\napp.get('/api/media/:id', (req, res) => {
   const id = typeof req.params.id === 'string' ? req.params.id : '';
   if (!/^[0-9a-f-]{36}$/i.test(id)) {
     return res.status(400).json({ error: 'Identificador de anexo inválido.' });
@@ -1448,7 +1448,7 @@ app.post('/api/messages/send', async (req, res) => {
     const linkedConversation = [...conversations.values()].find(conversation => conversation.id === requested || (digits && conversation.phone.replace(/\D/g, '') === digits));
     if (!linkedConversation || !canViewConversation(actor, linkedConversation)) return res.status(403).json({ error: 'Você não tem acesso a este atendimento.' });
 
-    console.log('[WhatsApp][send] Resolved recipient', {
+    void autoReplyBot?.humanIntervened(linkedConversation.id);\n    console.log('[WhatsApp][send] Resolved recipient', {
       source: requested.endsWith('@lid') ? 'saved-lid' : digits.length > 0 ? 'phone-mapping' : 'saved-jid',
       destinationType: recipientJid.split('@')[1] || 'unknown',
       hasPhone: digits.length > 0
