@@ -92,4 +92,21 @@ describe('ConversaCRM auto reply — fluxo completo',()=>{
       assert.equal(sent.length,count);
     }finally{globalThis.setTimeout=oldTimeout;globalThis.clearTimeout=oldClear;Date.now=oldNow;}
   });
+  it('não trata a mensagem enviada pelo próprio bot como intervenção humana',async()=>{
+    const db=new MemoryFirestore();
+    const oldTimeout=globalThis.setTimeout,oldClear=globalThis.clearTimeout,oldNow=Date.now;
+    let clock=Date.now();
+    (globalThis as any).setTimeout=(fn:()=>void)=>{queueMicrotask(fn);return 1;};
+    (globalThis as any).clearTimeout=()=>{};
+    Date.now=()=>{clock+=11000;return clock;};
+    try{
+      const bot=new AutoReplyBot(db as any,async()=> 'bot-outgoing-message-id',()=>false,()=>{});
+      await bot.saveSettings({enabled:true});
+      await bot.inbound({jid:'5511555555555@s.whatsapp.net',phone:'5511555555555',text:'Olá',messageId:'human-inbound-1'});
+      await flush();
+      assert.equal(bot.shouldTreatAsHumanMessage('5511555555555@s.whatsapp.net','bot-outgoing-message-id'),false);
+      assert.equal(bot.shouldTreatAsHumanMessage('5511555555555@s.whatsapp.net','human-outgoing-message-id'),true);
+    }finally{globalThis.setTimeout=oldTimeout;globalThis.clearTimeout=oldClear;Date.now=oldNow;}
+  });
+
 });
