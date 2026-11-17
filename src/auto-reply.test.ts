@@ -42,7 +42,7 @@ describe('ConversaCRM auto reply — fluxo completo',()=>{
       await bot.saveSettings({enabled:true});
       const base={jid:'5511999999999@s.whatsapp.net',phone:'5511999999999'};
       await bot.inbound({...base,text:'Olá',messageId:'m1'});await flush();
-      assert.match(sent.at(-1)||/x/ ,/1 – Quero testar/);
+      assert.match(sent.at(-1)||'',/1 – Quero testar/);
       await bot.inbound({...base,text:'1',messageId:'m2'});await flush();assert.match(sent.at(-1)||'',/Qual é o seu nome/);
       await bot.inbound({...base,text:'Maria Silva',messageId:'m3'});await flush();assert.match(sent.at(-1)||'',/e-mail/);
       await bot.inbound({...base,text:'maria@example.com',messageId:'m4'});await flush();assert.match(sent.at(-1)||'',/Responda SIM/);
