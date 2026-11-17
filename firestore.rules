@@ -1,18 +1,13 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Global default-deny safety net: authentication and sessions are server-only via Firebase Admin SDK.
-    match /{document=**} {
-      allow read, write: if false;
-    }
-
-    match /crm_users/{userId} {
-      allow read, write: if false;
-    }
-
-    match /crm_sessions/{sessionId} {
-      allow read, write: if false;
-    }
+    // All CRM collections are server-only through Firebase Admin SDK.
+    match /{document=**} { allow read, write: if false; }
+    match /crm_users/{userId} { allow read, write: if false; }
+    match /crm_sessions/{sessionId} { allow read, write: if false; }
+    match /bot_leads/{leadId} { allow read, write: if false; }
+    match /bot_optouts/{optoutId} { allow read, write: if false; }
+    match /bot_conversations/{conversationId} { allow read, write: if false; }
+    match /bot_settings/{settingsId} { allow read, write: if false; }
   }
 }
