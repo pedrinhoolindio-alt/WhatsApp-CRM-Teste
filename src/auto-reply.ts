@@ -11,7 +11,7 @@ export class AutoReplyBot{
  async getSettings(){const s=await this.settings.get();return {...defaults,...(s.data()||{})};}
  async saveSettings(input:any){const current=await this.getSettings();const next={...current,...input};for(const k of ['welcome','menu','support','consent','consentAccepted','leadReceived','handoff'])next[k]=String(next[k]||defaults[k as keyof typeof defaults]).slice(0,2000);next.enabled=Boolean(next.enabled);await this.settings.set(next,{merge:true});return next;}
  async listLeads(){const [l,h]=await Promise.all([this.leads.orderBy('createdAt','desc').limit(200).get(),this.states.where('stage','==','handoff').limit(200).get()]);return {leads:l.docs.map(d=>d.data()),handoffs:h.docs.map(d=>({id:d.id,...d.data()}))};}
- isBotSendInProgress(jid:string){return this.sending.has(jid);} isBotMessage(id:string){return this.botMessageIds.delete(id);}
+ isBotSendInProgress(jid:string){return this.sending.has(jid);} isBotMessage(id:string){return this.botMessageIds.delete(id);} shouldTreatAsHumanMessage(jid:string,id:string){if(this.isBotMessage(id)||this.isBotSendInProgress(jid))return false;return true;}
  private ref(jid:string){return this.states.doc(hash(jid));}
  private optout(jid:string,phone:string){return this.optouts.doc(hash(phone.replace(/\D/g,'')||jid));}
  private cancel(jid:string){const t=this.timers.get(jid);if(t)clearTimeout(t);this.timers.delete(jid);}
@@ -24,8 +24,8 @@ export class AutoReplyBot{
    const snap=await tx.get(ref);let s=(snap.data()||{stage:'menu',lastInteractionAt:0,lastAutoReplyAt:0,dailyDate:today(),dailyCount:0,invalidCount:0,paused:false,processedIds:[]}) as State;
    if(s.processedIds?.includes(x.messageId))return null;const v=norm(x.text);if((s.paused||s.stage==='handoff')&&v!=='sair'&&v!=='parar')return null;
    if(s.lastInteractionAt&&now-s.lastInteractionAt>12*3600000)s={stage:'menu',lastInteractionAt:0,lastAutoReplyAt:s.lastAutoReplyAt||0,dailyDate:today(),dailyCount:0,invalidCount:0,paused:false,processedIds:[]};
-   if(s.dailyDate!==today()){s.dailyDate=today();s.dailyCount=0;}if(s.dailyCount>=5)return null;
-   const v=norm(x.text);let reply='',lead:any=null;
+   if(s.dailyDate!==today()){s.dailyDate=today();s.dailyCount=0;}if(s.dailyCount>=5&&v!=='sair'&&v!=='parar')return null;
+   let reply='',lead:any=null;
    if(v==='sair'||v==='parar'){tx.set(this.optout(x.jid,x.phone),{jid:x.jid,phone:x.phone,optedOutAt:new Date(now).toISOString(),source:'whatsapp'});s.paused=true;s.pauseReason='optout';s.stage='done';reply='Tudo certo. Você não receberá mais respostas automáticas por aqui.';}
    else if(s.stage==='menu'){
     if(!snap.exists||!s.lastInteractionAt){reply=cfg.welcome+'\n\n'+cfg.menu;}
