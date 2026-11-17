@@ -17,7 +17,8 @@ import baileysDefault, {
 import P from 'pino';
 import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
-import { authenticateRequest, authenticateSocket, initAuthStore, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, getCrmFirestore, type CrmUser } from './src/auth.js';\nimport { AutoReplyBot } from './src/auto-reply.js';
+import { authenticateRequest, authenticateSocket, initAuthStore, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, getCrmFirestore, type CrmUser } from './src/auth.js';
+import { AutoReplyBot } from './src/auto-reply.js';
 
 const makeWASocket: typeof baileysMakeWASocket =
   typeof baileysMakeWASocket === 'function'
@@ -64,7 +65,8 @@ let isStarting = false;
 let latestQr = '';
 let reconnecting = false;
 let lastConnectionDiagnosis: Record<string, any> | null = null;
-let saveCredsQueue: Promise<void> = Promise.resolve();\nlet autoReplyBot: AutoReplyBot | null = null;
+let saveCredsQueue: Promise<void> = Promise.resolve();
+let autoReplyBot: AutoReplyBot | null = null;
 
 type MediaKind = 'image' | 'video' | 'audio' | 'document' | 'sticker';
 
@@ -630,7 +632,8 @@ async function processIncomingMessage(item: any, type: string, currentSocket: an
   if (!item?.message || !jid) return;
   if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast') || jid.endsWith('@g.us')) return;
 
-  const messageId = typeof item.key.id === 'string' && item.key.id ? item.key.id : randomUUID();\n  if (item.key.fromMe) { if (autoReplyBot?.isBotMessage(messageId) || autoReplyBot?.isBotSendInProgress(jid)) return; await autoReplyBot?.humanIntervened(jid); }
+  const messageId = typeof item.key.id === 'string' && item.key.id ? item.key.id : randomUUID();
+  if (item.key.fromMe && autoReplyBot?.shouldTreatAsHumanMessage(jid, messageId)) await autoReplyBot.humanIntervened(jid);
   const processingKey = `${jid}:${messageId}`;
   if (processingIncomingMessageIds.has(processingKey)) return;
   processingIncomingMessageIds.add(processingKey);
@@ -1164,7 +1167,8 @@ app.post('/api/conversations/:id/claim', (req, res) => {
   if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
   const current = assignments.get(conversation.id);
   if (current?.assignedTo && current.assignedTo !== actor.id && actor.role === 'agent') return res.status(409).json({ error: 'Este atendimento já está com outro atendente.' });
-  assignments.set(conversation.id, { assignedTo: actor.id, assignedName: actor.name, assignedAt: new Date().toISOString(), status: 'in_progress' });\n  void autoReplyBot?.humanIntervened(conversation.id);
+  assignments.set(conversation.id, { assignedTo: actor.id, assignedName: actor.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+  void autoReplyBot?.humanIntervened(conversation.id);
   saveAssignments(); emitConversationHistory();
   return res.json({ ok: true, conversation: withAssignment(conversation) });
 });
@@ -1180,7 +1184,8 @@ app.post('/api/conversations/:id/assign', async (req, res) => {
     try {
       const target = await activeUserById(targetId);
       if (!target || target.role !== 'agent') return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
-      assignments.set(conversation.id, { assignedTo: target.id, assignedName: target.name, assignedAt: new Date().toISOString(), status: 'in_progress' });\n      void autoReplyBot?.humanIntervened(conversation.id);
+      assignments.set(conversation.id, { assignedTo: target.id, assignedName: target.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+      void autoReplyBot?.humanIntervened(conversation.id);
     } catch (error) {
       console.error('[CRM][assign] Falha ao validar atendente no Firestore:', error);
       return res.status(503).json({ error: 'Não foi possível validar o atendente no momento.' });
@@ -1203,7 +1208,11 @@ app.post('/api/conversations/:id/status', (req, res) => {
   return res.json({ ok: true, conversation: withAssignment(conversation) });
 });
 
-app.get('/api/bot/settings', async (req,res)=>{if(currentUser(req).role!=='admin')return res.status(403).json({error:'Apenas administradores.'});try{return res.json(await autoReplyBot?.getSettings());}catch{return res.status(503).json({error:'Falha ao consultar configurações.'});}});\napp.put('/api/bot/settings',async(req,res)=>{if(currentUser(req).role!=='admin')return res.status(403).json({error:'Apenas administradores.'});try{return res.json(await autoReplyBot?.saveSettings(req.body||{}));}catch{return res.status(503).json({error:'Falha ao salvar configurações.'});}});\napp.get('/api/bot/leads',async(req,res)=>{if(currentUser(req).role!=='admin')return res.status(403).json({error:'Apenas administradores.'});try{return res.json(await autoReplyBot?.listLeads());}catch{return res.status(503).json({error:'Falha ao consultar leads.'});}});\n\napp.get('/api/media/:id', (req, res) => {
+app.get('/api/bot/settings', async (req,res)=>{if(currentUser(req).role!=='admin')return res.status(403).json({error:'Apenas administradores.'});try{return res.json(await autoReplyBot?.getSettings());}catch{return res.status(503).json({error:'Falha ao consultar configurações.'});}});
+app.put('/api/bot/settings',async(req,res)=>{if(currentUser(req).role!=='admin')return res.status(403).json({error:'Apenas administradores.'});try{return res.json(await autoReplyBot?.saveSettings(req.body||{}));}catch{return res.status(503).json({error:'Falha ao salvar configurações.'});}});
+app.get('/api/bot/leads',async(req,res)=>{if(currentUser(req).role!=='admin')return res.status(403).json({error:'Apenas administradores.'});try{return res.json(await autoReplyBot?.listLeads());}catch{return res.status(503).json({error:'Falha ao consultar leads.'});}});
+
+app.get('/api/media/:id', (req, res) => {
   const id = typeof req.params.id === 'string' ? req.params.id : '';
   if (!/^[0-9a-f-]{36}$/i.test(id)) {
     return res.status(400).json({ error: 'Identificador de anexo inválido.' });
@@ -1448,7 +1457,8 @@ app.post('/api/messages/send', async (req, res) => {
     const linkedConversation = [...conversations.values()].find(conversation => conversation.id === requested || (digits && conversation.phone.replace(/\D/g, '') === digits));
     if (!linkedConversation || !canViewConversation(actor, linkedConversation)) return res.status(403).json({ error: 'Você não tem acesso a este atendimento.' });
 
-    void autoReplyBot?.humanIntervened(linkedConversation.id);\n    console.log('[WhatsApp][send] Resolved recipient', {
+    void autoReplyBot?.humanIntervened(linkedConversation.id);
+    console.log('[WhatsApp][send] Resolved recipient', {
       source: requested.endsWith('@lid') ? 'saved-lid' : digits.length > 0 ? 'phone-mapping' : 'saved-jid',
       destinationType: recipientJid.split('@')[1] || 'unknown',
       hasPhone: digits.length > 0
@@ -1489,9 +1499,32 @@ io.on('connection', (socket) => {
 });
 
 async function startServer() {
-  initAuthStore().catch((error) => {
-    console.error('[CRM Auth] Falha ao inicializar autenticação no Firestore:', error instanceof Error ? error.message : error);
-  });
+  await initAuthStore();
+  const firestore = getCrmFirestore();
+  autoReplyBot = new AutoReplyBot(
+    firestore,
+    async (jid, phone, text) => {
+      if (!sock || !isConnected) throw new Error('WhatsApp não está conectado.');
+      const digits = phone.replace(/\D/g, '');
+      let recipientJid = '';
+      if (digits.length >= 10 && digits.length <= 15) {
+        const resolved = await resolveRecipientJidFromPhone(digits);
+        if (resolved) recipientJid = resolved;
+        else if (validRecipientJid(jid)) recipientJid = jid;
+        else throw new Error('O WhatsApp não confirmou esse número como destinatário.');
+      } else if (validRecipientJid(jid)) {
+        recipientJid = jid;
+      } else {
+        throw new Error('A conversa não possui um número válido para envio.');
+      }
+      const sent = await sock.sendMessage(recipientJid, { text });
+      if (!sent?.key?.id) throw new Error('O WhatsApp não confirmou o envio da resposta automática.');
+      cacheMessageForRetry(sent);
+      return sent.key.id;
+    },
+    (jid) => Boolean(assignments.get(jid)?.assignedTo),
+    (event, payload) => emitAdminEvent(event, payload)
+  );
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
