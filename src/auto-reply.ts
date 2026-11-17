@@ -22,7 +22,7 @@ export class AutoReplyBot{
   const now=Date.now(),ref=this.ref(x.jid);
   const result=await this.db.runTransaction(async tx=>{
    const snap=await tx.get(ref);let s=(snap.data()||{stage:'menu',lastInteractionAt:0,lastAutoReplyAt:0,dailyDate:today(),dailyCount:0,invalidCount:0,paused:false,processedIds:[]}) as State;
-   if(s.processedIds?.includes(x.messageId)||s.paused||s.stage==='handoff')return null;
+   if(s.processedIds?.includes(x.messageId))return null;const v=norm(x.text);if((s.paused||s.stage==='handoff')&&v!=='sair'&&v!=='parar')return null;
    if(s.lastInteractionAt&&now-s.lastInteractionAt>12*3600000)s={stage:'menu',lastInteractionAt:0,lastAutoReplyAt:s.lastAutoReplyAt||0,dailyDate:today(),dailyCount:0,invalidCount:0,paused:false,processedIds:[]};
    if(s.dailyDate!==today()){s.dailyDate=today();s.dailyCount=0;}if(s.dailyCount>=5)return null;
    const v=norm(x.text);let reply='',lead:any=null;
