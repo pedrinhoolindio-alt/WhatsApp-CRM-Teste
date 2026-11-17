@@ -254,7 +254,7 @@ async function bootstrapInitialAdminIfEmpty(db: Firestore): Promise<void> {
   }
 }
 
-export async function initAuthStore(): Promise<void> {
+export function getCrmFirestore(): Firestore { return getDb(); }\n\nexport async function initAuthStore(): Promise<void> {
   if (initPromise) return initPromise;
   initPromise = (async () => {
     const db = getDb();
