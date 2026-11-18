@@ -8,7 +8,8 @@
     "start": "tsx server.ts",
     "build": "tsc -b && vite build",
     "lint": "tsc --noEmit",
-    "postinstall": "node scripts/patch-baileys-media-stream.mjs"
+    "postinstall": "node scripts/patch-baileys-media-stream.mjs",
+    "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.3.4",
@@ -22,7 +23,8 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "socket.io": "^4.8.1",
-    "socket.io-client": "^4.8.1"
+    "socket.io-client": "^4.8.1",
+    "content-disposition": "^0.5.4"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
@@ -36,6 +38,7 @@
     "tailwindcss": "^3.4.17",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vite": "^6.0.7"
+    "vite": "^6.0.7",
+    "@types/content-disposition": "^0.5.8"
   }
 }

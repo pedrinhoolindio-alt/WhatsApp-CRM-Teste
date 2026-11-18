@@ -50,6 +50,8 @@ O projeto foi estruturado para importação de código, mas a conexão Baileys p
 
 ## Configuração obrigatória de autenticação
 
+Por padrão, a autenticação permanece ativa também em desenvolvimento e preview. O bypass de autenticação só pode ser habilitado explicitamente em um ambiente isolado, definindo `ALLOW_PREVIEW_WITHOUT_AUTH=true`. Não habilite essa variável em produção nem exponha um preview sem autenticação.
+
 Antes do primeiro início do servidor, configure as variáveis de ambiente:
 
 - `CRM_ADMIN_NAME`: nome do administrador inicial (opcional).

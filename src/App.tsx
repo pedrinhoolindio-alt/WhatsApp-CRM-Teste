@@ -35,6 +35,19 @@ function formatAttachmentSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function attachmentListPreview(message: Message, attachment: MessageAttachment): string {
+  const labels: Record<MediaKind, string> = {
+    image: 'Imagem',
+    video: 'Vídeo',
+    audio: 'Áudio',
+    document: 'Documento',
+    sticker: 'Figurinha'
+  };
+  const text = message.text.trim();
+  const isPlaceholder = /^\[(Imagem|Vídeo|Áudio|Figurinha|Documento) recebid[oa]\]$/.test(text);
+  return text && !isPlaceholder ? text : `[${labels[attachment.kind]}]`;
+}
+
 function canPreviewAttachment(attachment: MessageAttachment): boolean {
   const previewableMimeTypes: Record<MediaKind, string[]> = {
     image: ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'],
@@ -287,9 +300,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
             id: incoming.chatId || old.id,
             name: incoming.name && (!old.name || old.name === old.phone || old.name === 'Contato do WhatsApp') ? incoming.name : old.name,
             whatsappName: incoming.contact?.whatsappName || old.whatsappName || '',
-            lastMessage: incoming.attachment
-              ? `[${incoming.attachment.kind === 'image' ? 'Imagem' : incoming.attachment.kind === 'video' ? 'Vídeo' : incoming.attachment.kind === 'audio' ? 'Áudio' : incoming.attachment.kind === 'sticker' ? 'Figurinha' : 'Documento'}]`
-              : msg.text,
+            lastMessage: incoming.attachment ? attachmentListPreview(msg, incoming.attachment) : msg.text,
             time: msg.time,
             unread: incoming.fromMe ? old.unread : old.unread + 1,
             messages: [...old.messages, msg]
@@ -301,7 +312,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
           name: incoming.name || incoming.phone,
           phone: incoming.phone,
           whatsappName: incoming.contact?.whatsappName || '',
-          lastMessage: incoming.attachment ? `[${incoming.attachment.kind}]` : msg.text,
+          lastMessage: incoming.attachment ? attachmentListPreview(msg, incoming.attachment) : msg.text,
           time: msg.time,
           unread: incoming.fromMe ? 0 : 1,
           messages: [msg]
@@ -746,7 +757,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
                       </a>}
                     </div>}
                     {m.attachmentError && <div className="message-attachment-error"><AlertCircle size={14}/>{m.attachmentError}</div>}
-                    {m.text && !(m.attachment && /^\[(Imagem|Vídeo|Áudio|Figurinha|Documento) recebida\]$/.test(m.text)) && <p>{m.text}</p>}
+                    {m.text && !(m.attachment && /^\[(Imagem|Vídeo|Áudio|Figurinha|Documento) recebid[oa]\]$/.test(m.text)) && <p>{m.text}</p>}
                     <span>{m.time} {m.fromMe && (() => {
                       const deliveryStatus = messageStatusById[m.id]?.status || m.deliveryStatus || 'sent';
                       const errorCode = messageStatusById[m.id]?.errorCode || m.deliveryErrorCode;

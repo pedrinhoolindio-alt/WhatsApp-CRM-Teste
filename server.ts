@@ -5,8 +5,9 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
+import { Readable } from 'node:stream';
 import { Server } from 'socket.io';
+import { assertIncomingMediaLength, pipelineIncomingMedia, resolveMediaFilePath, sanitizeIncomingFilename, sendMediaFile } from './src/incoming-media.js';
 import baileysDefault, {
   makeWASocket as baileysMakeWASocket,
   DisconnectReason,
@@ -37,7 +38,7 @@ app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
 // Bypass de autenticação restrito ao servidor de desenvolvimento/preview. Produção exige sessão.
-const AUTH_DISABLED = process.env.NODE_ENV !== 'production';
+const AUTH_DISABLED = process.env.ALLOW_PREVIEW_WITHOUT_AUTH === 'true';
 const PREVIEW_USER: CrmUser = { id: 'ai-studio-preview', name: 'Administrador (preview)', email: 'preview@local.test', role: 'admin', active: true };
 const requireAuth: express.RequestHandler = AUTH_DISABLED
   ? (req, _res, next) => { (req as any).crmUser = PREVIEW_USER; next(); }
@@ -410,18 +411,6 @@ function extractText(message: any): string {
   return '[Mensagem não textual]';
 }
 
-function sanitizeIncomingFilename(value: unknown, fallback: string): string {
-  const raw = typeof value === 'string' && value.trim() ? value : fallback;
-  const leaf = raw.replace(/\\/g, '/').split('/').pop() || fallback;
-  const cleaned = leaf
-    .replace(/[\u0000-\u001f\u007f]/g, '')
-    .replace(/[<>:"|?*]/g, '_')
-    .replace(/^\.+/, '')
-    .trim()
-    .slice(0, 120);
-  return cleaned || fallback;
-}
-
 function normalizeIncomingMimeType(value: unknown, kind: MediaKind): string {
   const mime = typeof value === 'string' ? value.split(';')[0].trim().toLowerCase() : '';
   const allowed: Record<Exclude<MediaKind, 'document'>, string[]> = {
@@ -468,7 +457,7 @@ function extensionForIncomingMedia(kind: MediaKind, mimetype: string, originalNa
   return mimeExtensions[mimetype] || '.bin';
 }
 
-function getIncomingMediaDescriptor(message: any): { kind: MediaKind; originalName: string; mimetype: string; extension: string } | null {
+function getIncomingMediaDescriptor(message: any): { kind: MediaKind; originalName: string; mimetype: string; extension: string; fileLength?: unknown } | null {
   const content = unwrapMessage(message);
   const candidates: Array<{ key: string; kind: MediaKind }> = [
     { key: 'imageMessage', kind: 'image' },
@@ -500,7 +489,8 @@ function getIncomingMediaDescriptor(message: any): { kind: MediaKind; originalNa
     kind: candidate.kind,
     originalName,
     mimetype,
-    extension: extensionForIncomingMedia(candidate.kind, mimetype, originalName)
+    extension: extensionForIncomingMedia(candidate.kind, mimetype, originalName),
+    fileLength: media.fileLength
   };
 }
 
@@ -512,6 +502,8 @@ function toPublicMediaAttachment(media: StoredMediaAttachment): PublicMediaAttac
 async function downloadIncomingAttachment(message: any, currentSocket: any): Promise<PublicMediaAttachment | undefined> {
   const descriptor = getIncomingMediaDescriptor(message);
   if (!descriptor) return undefined;
+
+  assertIncomingMediaLength(descriptor.fileLength, MAX_INCOMING_MEDIA_BYTES);
 
   const id = randomUUID();
   const storageName = id + descriptor.extension;
@@ -534,21 +526,7 @@ async function downloadIncomingAttachment(message: any, currentSocket: any): Pro
   let totalBytes = 0;
 
   try {
-    for await (const rawChunk of mediaStream as AsyncIterable<Buffer>) {
-      const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
-      totalBytes += chunk.length;
-
-      if (totalBytes > MAX_INCOMING_MEDIA_BYTES) {
-        mediaStream.destroy();
-        throw new Error(`Anexo excede o limite de ${Math.round(MAX_INCOMING_MEDIA_BYTES / 1024 / 1024)} MB.`);
-      }
-
-      if (!output.write(chunk)) await once(output, 'drain');
-    }
-
-    const finished = once(output, 'finish');
-    output.end();
-    await finished;
+    totalBytes = await pipelineIncomingMedia(mediaStream as Readable, output, MAX_INCOMING_MEDIA_BYTES);
     await fs.promises.rename(tempPath, finalPath);
 
     const stored: StoredMediaAttachment = {
@@ -1217,9 +1195,8 @@ app.get('/api/media/:id', (req, res) => {
     if (!owningConversation || !canViewConversation(actor, owningConversation)) return res.status(403).json({ error: 'Você não tem acesso a este anexo.' });
   }
 
-  const mediaRoot = path.resolve(MEDIA_DIR);
-  const filePath = path.resolve(MEDIA_DIR, media.storageName);
-  if (!filePath.startsWith(mediaRoot + path.sep)) {
+  const filePath = resolveMediaFilePath(MEDIA_DIR, media.storageName);
+  if (!filePath) {
     return res.status(400).json({ error: 'Caminho de anexo inválido.' });
   }
 
@@ -1227,21 +1204,9 @@ app.get('/api/media/:id', (req, res) => {
     return res.status(404).json({ error: 'Arquivo do anexo não está disponível no armazenamento.' });
   }
 
-  const disposition = ['image', 'video', 'audio', 'sticker'].includes(media.kind) ? 'inline' : 'attachment';
-  const safeFallbackName = media.originalName.replace(/["\\\\\r\n]/g, '_');
-  res.setHeader('Content-Type', media.mimetype);
-  res.setHeader('Content-Length', String(fs.statSync(filePath).size));
-  res.setHeader('Content-Disposition', `${disposition}; filename="${safeFallbackName}"; filename*=UTF-8''${encodeURIComponent(media.originalName)}`);
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Cache-Control', 'private, no-store');
-
-  const stream = fs.createReadStream(filePath);
-  stream.on('error', error => {
-    console.error('[CRM][media] Erro ao ler anexo:', { id, detail: error.message });
-    if (!res.headersSent) res.status(500).json({ error: 'Não foi possível ler o anexo.' });
-    else res.destroy(error);
+  sendMediaFile(res, filePath, media, error => {
+    console.error('[CRM][media] Erro ao enviar anexo:', { id, detail: error.message });
   });
-  stream.pipe(res);
 });
 
 app.post('/api/contacts/start', async (req, res) => {
