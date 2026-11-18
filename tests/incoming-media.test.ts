@@ -7,7 +7,7 @@ import path from 'node:path';
 import express from 'express';
 import { Readable, Writable } from 'node:stream';
 import { after, before, test } from 'node:test';
-import { pipelineIncomingMedia, resolveMediaFilePath, sanitizeIncomingFilename, sendMediaFile } from '../src/incoming-media.js';
+import { assertIncomingMediaLength, pipelineIncomingMedia, resolveMediaFilePath, sanitizeIncomingFilename, sendMediaFile } from '../src/incoming-media.js';
 
 let tempDir: string;
 let mediaPath: string;
@@ -43,13 +43,16 @@ test('sanitiza controles bidirecionais e trunca por caractere Unicode', () => {
   assert.equal(sanitizeIncomingFilename('../contrato.pdf', 'arquivo'), 'contrato.pdf');
 });
 
+test('recusa fileLength declarado acima do limite antes do download', () => {
+  assert.throws(() => assertIncomingMediaLength(1025, 1024), /excede o limite/);
+  assert.doesNotThrow(() => assertIncomingMediaLength(1024, 1024));
+});
+
 test('pipeline propaga erro de escrita sem derrubar o processo', async () => {
   const source = Readable.from([Buffer.from('conteúdo')]);
-  const diskFailure = new Writable({
-    write(_chunk, _encoding, callback) { callback(new Error('ENOSPC')); }
-  });
-  await assert.rejects(pipelineIncomingMedia(source, diskFailure, 1024), /ENOSPC/);
-  assert.equal(2 + 2, 4, 'o processo de teste continua executando após a falha do stream');
+  const diskFailure = fs.createWriteStream(path.join(tempDir, 'missing-directory', 'unwritable.part'));
+  await assert.rejects(pipelineIncomingMedia(source, diskFailure, 1024), /ENOENT/);
+  assert.ok((await fsp.stat(tempDir)).isDirectory(), 'o processo continua executando após a falha real de escrita');
 });
 
 test('GET de mídia retorna HTTP 200 e Content-Disposition Unicode', async () => {
@@ -58,6 +61,8 @@ test('GET de mídia retorna HTTP 200 e Content-Disposition Unicode', async () =>
   const disposition = response.headers.get('content-disposition') || '';
   assert.match(disposition, /filename\*=UTF-8''/);
   assert.match(disposition, /Relat%C3%B3rio/);
+  assert.match(disposition, /Jo%C3%A3o/);
+  assert.match(disposition, /%F0%9F%93%8E/);
   await response.arrayBuffer();
 });
 
