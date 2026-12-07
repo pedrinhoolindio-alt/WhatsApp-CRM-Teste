@@ -42,6 +42,8 @@ Se qualquer etapa falhar, o fluxo responde 500 e o CRM mostra erro. Ele nunca fi
 
 ### Acrescentar o caso `find` a um fluxo que já existe
 
+> **07/12/2026:** já acrescentado ao fluxo do Pedro e testado com arquivo fictício: arquivo existente → 200 com `id` e `size`; inexistente → 404 `nao_encontrado`. No mesmo teste, `upload` com nome repetido substituiu o conteúdo e manteve o id.
+
 O caso `find` evita arquivo duplicado na pasta quando o servidor cai no meio de um envio. Sem ele, o CRM continua copiando contatos, conversas e mensagens, mas deixa os anexos pendentes com um aviso no status.
 
 1. Abra o fluxo **CRM - Armazenamento** e clique em **Editar**.

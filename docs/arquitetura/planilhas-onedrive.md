@@ -76,7 +76,8 @@ Cada gravação é idempotente pelo id, então repetir depois de uma queda não 
 | Registro local apagado | O espelho não presume que a planilha está vazia. No primeiro ciclo ele relê a planilha e adota o que já está lá (versões de contatos e conversas, mensagens e anexos já gravados). Só depois grava o que falta. O status mostra `checkpoint: "novo"` e `reconciledAt`. |
 | Registro local corrompido | O arquivo ruim é guardado ao lado (`planilhas-espelho.json.corrompido-<data>`) para análise e não é apagado. Depois o espelho reconcilia como acima. O status mostra `checkpoint: "corrompido"`. |
 | Anexo com o mesmo id e conteúdo diferente, ou arquivo com o mesmo nome e tamanho diferente | Nada é sobrescrito. O anexo fica retido e aparece em `attention` no status para alguém conferir. Os outros dados continuam sendo copiados. |
-| Fluxo sem a ação `find` | Os anexos ficam pendentes com aviso em `attention`, e o restante é copiado. Para liberar, acrescente o caso `find` ao fluxo (ver `power-automate/README.md`). |
+| Envio com nome que já existe na pasta | Teste real (07/12/2026): o OneDrive **substitui** o conteúdo e mantém o mesmo id; não cria "nome (1)". Por isso o servidor confere antes com `find` e só reaproveita o arquivo se o tamanho bater; se não bater, retém o anexo em vez de sobrescrever. |
+| Fluxo sem a ação `find` | Os anexos ficam pendentes com aviso em `attention`, e o restante é copiado. Para liberar, acrescente o caso `find` ao fluxo (ver `power-automate/README.md`). O fluxo do Pedro já tem esse caso desde 07/12/2026. |
 
 `pending` no status é calculado pelo registro local, não por uma contagem lida da planilha. A conferência com a planilha acontece quando o registro local não é confiável (ausente ou corrompido).
 

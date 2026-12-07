@@ -57,7 +57,9 @@ export function createFakeFlow({ throttleFirst = 0, supportsFind = true, failWhe
         return reply(200, { ok: true });
       }
       case 'upload': {
-        if ([...files.values()].some(f => f.name === body.name)) return reply(409, { error: { code: 'FileExists' } });
+        // Como o OneDrive real (teste de 07/12/2026): mesmo nome substitui o conteúdo e mantém o id.
+        const same = [...files.entries()].find(([, f]) => f.name === body.name);
+        if (same) { same[1].data = Buffer.from(body.contentBase64, 'base64'); return reply(200, { id: same[0] }); }
         const id = 'item-' + nextId++;
         files.set(id, { name: body.name, data: Buffer.from(body.contentBase64, 'base64') });
         return reply(200, { id });
