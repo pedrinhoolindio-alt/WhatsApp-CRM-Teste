@@ -9,7 +9,7 @@ Os testes automáticos em `tests/characterization.test.mjs` reproduzem cada linh
 ## Como foi observado
 
 ```bash
-npm install && npm run lint && npm run build   # todos passam
+npm ci && npm run lint && npm run build        # Node 22; todos passam
 npm test                                        # 21 testes passam, 1 pendente (todo)
 ```
 

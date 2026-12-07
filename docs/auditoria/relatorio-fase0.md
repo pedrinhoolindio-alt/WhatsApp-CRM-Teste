@@ -40,7 +40,7 @@ src/campaigns/engine.ts ─► Firestore (crmCampaigns...)  ⚠️ não é impor
 - **Execução:** `npm start` = `tsx server.ts`. Em modo dev, o Vite roda como middleware dentro do Express; em produção, serve `dist/`.
 - **Deploy:** a documentação aponta Cloud Run + Firestore (`roles/datastore.user`). Não há Dockerfile nem configuração de deploy no repositório.
 - **Firebase:** `firebase-applet-config.json` aponta para o projeto `relatorio-ouvidoria` (banco nomeado do AI Studio). O `apiKey` web não é segredo, mas o projeto parece ser compartilhado com outro sistema.
-- **Lockfile:** só `bun.lock`; o CI usa `npm install` sem lock, então cada build pode resolver versões diferentes.
+- **Lockfile:** no commit auditado havia só `bun.lock`, e o CI usava `npm install` sem lock. **Estado após este PR:** `package-lock.json` é o lockfile oficial do npm e do CI, o workflow usa `npm ci` em Node 22, e o `bun.lock` permanece temporariamente, sem ser usado pelo workflow, até a compatibilidade com o Google AI Studio ser validada (tarefa F0.1, ver R13).
 
 ## 2. Inventário de funcionalidades
 
