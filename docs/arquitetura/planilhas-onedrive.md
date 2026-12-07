@@ -52,9 +52,26 @@ O fluxo "CRM - Armazenamento" foi montado à mão no editor do Power Automate da
 - Toda tabela do Excel tem ao menos uma linha; a linha vazia volta na listagem com `organizationId` vazio e é descartada pelo filtro de organização.
 - Ficaram três arquivos de teste `teste-claude--*` em `/CRM/Anexos`; podem ser apagados.
 
+## Ligação ao servidor (modo espelho)
+
+Com `CRM_STORAGE_BACKEND=planilhas`, o servidor continua gravando nos arquivos locais (`data/`) como hoje e, além disso, copia para a planilha e para a pasta `/CRM/Anexos`:
+
+- contatos (tabela Contatos), conversas com atribuição e status (Conversas), mensagens (Mensagens) e anexos recebidos ou enviados (arquivo na pasta + linha em Anexos);
+- a cópia roda em segundo plano a cada 15 segundos (ajustável), no máximo 50 gravações por ciclo; o atendimento nunca espera o Power Automate;
+- um item só conta como copiado depois que o fluxo confirmou; se o fluxo falhar, ele fica pendente e o servidor tenta de novo com espera crescente (até 10 minutos);
+- o que já foi copiado fica registrado em `data/planilhas-espelho.json`, então reiniciar o servidor não duplica linhas nem perde pendências;
+- se alguém editar uma linha à mão, a próxima alteração vinda do servidor grava por cima (a fonte, nesta etapa, é o servidor);
+- o administrador vê o andamento em `GET /api/storage/status` (pendências, último sucesso, último erro, sem URL nem dados pessoais).
+
+O que ainda não faz (próximas etapas): ler da planilha ao iniciar (hoje as conversas em memória somem ao reiniciar, como antes), servir anexos a partir do OneDrive, e copiar usuários e campanhas, que continuam no Firestore. A data de criação das mensagens na planilha é a hora em que o espelho as viu, porque o CRM hoje guarda só a hora local da mensagem.
+
 ## Variáveis
 
 | Variável | Uso | Segredo? |
 |---|---|---|
-| `CRM_STORAGE_BACKEND` | `legacy` (atual) ou `planilhas` (quando ligado ao servidor) | Não |
-| `CRM_POWER_AUTOMATE_URL` | URL do gatilho HTTP do fluxo | **Sim** |
+| `CRM_STORAGE_BACKEND` | `legacy` (padrão, só arquivos locais) ou `planilhas` (arquivos locais + cópia para as planilhas) | Não |
+| `CRM_POWER_AUTOMATE_URL` | URL do gatilho HTTP do fluxo; obrigatória com `planilhas`, precisa ser https | **Sim** |
+| `CRM_ORGANIZATION_ID` | Identificador da organização gravado em cada linha, ex.: `senac-ce`; obrigatório com `planilhas` | Não |
+| `CRM_PLANILHAS_INTERVALO_SEGUNDOS` | Intervalo entre ciclos de cópia (5 a 3600, padrão 15) | Não |
+
+Com `planilhas` e alguma variável faltando, o servidor não sobe e diz qual falta. Ele não segue em frente fingindo que copia.
