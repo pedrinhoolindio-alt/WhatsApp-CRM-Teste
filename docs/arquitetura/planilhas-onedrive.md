@@ -38,7 +38,19 @@ Usuários, sessões e campanhas continuam no armazenamento atual nesta etapa. Mo
 - **Velocidade:** cada chamada ao fluxo leva de 1 a 3 segundos. O backend vai manter uma cópia em memória e gravar em segundo plano (PR de ligação ao servidor).
 - **Licença:** o gatilho HTTP é Premium.
 - **Edição manual:** editar a planilha à mão enquanto o CRM grava pode causar conflito.
-- **A confirmar no primeiro teste real:** se o conector do Excel respeita o apóstrofo como no Excel (proteção de fórmula) e se a importação do pacote funciona no seu ambiente.
+- **Leitura limitada a 5.000 linhas por tabela:** é o máximo de paginação que a licença aceitou no fluxo (100.000 foi recusado ao salvar). Passando disso, as mensagens precisam ir para arquivos mensais.
+
+## Resultado do primeiro teste real (07/12/2026, dados fictícios)
+
+O fluxo "CRM - Armazenamento" foi montado à mão no editor do Power Automate da conta Sesc do Pedro. A importação do pacote .zip travou e não criou nada, então o pacote serve só como referência.
+
+- Ação inválida responde 400; falha em qualquer ação responde 500 sem detalhes. Confirmado.
+- `list`, `add`, `update` (chave `rowKey`), `upload` (em `/CRM/Anexos`) e `download` funcionaram. O conteúdo baixado bateu byte a byte com o enviado, em texto e em binário.
+- O apóstrofo funciona como no Excel: `'=teste` foi gravado como texto e voltou como `=teste`; `'5585...` voltou como texto sem o apóstrofo. Assim `fromCell` não precisa remover nada.
+- As colunas das quatro tabelas precisam estar no formato **Texto**. Antes disso, `"2"` virou número e `"false"` virou o booleano FALSO. Já estão em Texto na planilha real.
+- No "Obter conteúdo do arquivo", "Inferir tipo de conteúdo" fica em **Não**. Com "Sim", arquivo de texto volta como texto puro e a resposta quebra.
+- Toda tabela do Excel tem ao menos uma linha; a linha vazia volta na listagem com `organizationId` vazio e é descartada pelo filtro de organização.
+- Ficaram três arquivos de teste `teste-claude--*` em `/CRM/Anexos`; podem ser apagados.
 
 ## Variáveis
 

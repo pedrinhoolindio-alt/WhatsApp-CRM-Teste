@@ -11,6 +11,8 @@ Arquivos desta pasta:
 | `pacote/` | O mesmo conteúdo do .zip, legível, para revisão |
 | `gerar.py` | Gera de novo o .xlsx e o .zip (`python3 power-automate/gerar.py`) |
 
+> **Situação em 07/12/2026:** o fluxo já existe na conta Sesc do Pedro, montado à mão, e foi testado com dados fictícios (ver `docs/arquitetura/planilhas-onedrive.md`). A importação do .zip travou no ambiente do Sesc. Use o passo a passo abaixo só para recriar o fluxo, e prefira montar à mão pela tabela "O que o fluxo faz". Ao montar à mão: paginação de "Listar linhas" com limite 5000, "Inferir tipo de conteúdo" = Não em "Obter conteúdo do arquivo", e colunas da planilha no formato Texto.
+
 ## Passo a passo (cerca de 10 minutos)
 
 1. **Planilha e pasta.** No OneDrive da sua conta, crie a pasta `CRM`, coloque nela o `crm-dados.xlsx` e crie dentro dela a pasta `Anexos`. Não renomeie as tabelas nem as colunas da planilha.
