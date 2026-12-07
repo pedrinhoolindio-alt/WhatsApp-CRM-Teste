@@ -83,3 +83,31 @@ test('npm start recusa CRM_DEV_AUTH_BYPASS=true em produção', async () => {
   assert.equal(exitCode, 1);
   assert.match(logs, /CRM_DEV_AUTH_BYPASS=true não é permitido em produção/);
 });
+
+test('npm start serve build de produção com autenticação obrigatória', async () => {
+  const port = await freePort();
+  const workDir = mkdtempSync(path.join(tmpdir(), 'crm-prod-script-'));
+  const env = { ...process.env, NODE_ENV: 'development', PORT: String(port),
+    CRM_DATA_DIR: path.join(workDir, 'data'), WHATSAPP_AUTH_DIR: path.join(workDir, 'baileys'),
+    GOOGLE_APPLICATION_CREDENTIALS: '' };
+  delete env.CRM_DEV_AUTH_BYPASS;
+  const child = spawn(process.execPath, ['scripts/run-server.mjs', 'production'], {
+    cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let logs = '';
+  child.stdout.on('data', chunk => { logs += chunk; });
+  child.stderr.on('data', chunk => { logs += chunk; });
+  const base = 'http://127.0.0.1:' + port;
+  try {
+    await waitForHealth(base, child, () => logs);
+    const response = await fetch(base + '/api/auth/me');
+    assert.equal(response.status, 401);
+    assert.deepEqual(await response.json(), { user: null });
+  } finally {
+    if (child.exitCode === null) {
+      child.kill('SIGTERM');
+      await new Promise(resolve => child.once('exit', resolve));
+    }
+    rmSync(workDir, { recursive: true, force: true });
+  }
+});
