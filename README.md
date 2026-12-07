@@ -25,24 +25,26 @@ Protótipo de painel de atendimento WhatsApp com interface web, QR Code, recebim
 Terminal 1 — interface:
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
-Terminal 2 — backend:
+O comando `npm run dev` inicia o servidor integrado com Vite em modo de desenvolvimento. Por padrão, **a autenticação continua obrigatória**. Para habilitar o usuário de preview local, configure explicitamente `CRM_DEV_AUTH_BYPASS=true` antes de iniciar; nunca use essa variável em produção.
+
+Para validar o build de preview com bypass explícito:
 
 ```bash
-npm run server
+CRM_DEV_AUTH_BYPASS=true npm run build:dev
 ```
 
-Para desenvolvimento, configure o proxy do Vite ou sirva o frontend pelo mesmo servidor. O caminho mais simples para execução integrada é compilar e iniciar o servidor:
+Para compilar e iniciar em produção:
 
 ```bash
 npm run build
 npm start
 ```
 
-Abra `http://localhost:3001`.
+`npm start` define `NODE_ENV=production` e serve somente `dist/`. Se `CRM_DEV_AUTH_BYPASS=true` estiver configurada, a inicialização é recusada. Abra `http://localhost:3000`.
 
 ## Observações sobre Google AI Studio
 
