@@ -15,8 +15,20 @@ if (process.env.CRM_DEV_AUTH_BYPASS === 'true' && process.env.NODE_ENV === 'prod
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cli = path.join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 const child = spawn(process.execPath, [cli, 'server.ts'], { cwd: root, env: process.env, stdio: 'inherit' });
+let shuttingDown = false;
+
 child.on('exit', (code, signal) => {
-  if (signal) process.kill(process.pid, signal);
-  else process.exit(code ?? 1);
+  if (signal) {
+    const signalExitCode = 128 + ({ SIGINT: 2, SIGTERM: 15 }[signal] ?? 1);
+    process.exit(signalExitCode);
+  }
+  process.exit(code ?? 1);
 });
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    child.kill(signal);
+  });
+}
