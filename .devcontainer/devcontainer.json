@@ -17,8 +17,14 @@
     "CRM_DEV_AUTH_BYPASS": {
       "description": "Opcional. 'true' pula o login no modo dev. Só com a porta 3000 privada (padrão do Codespaces)."
     },
-    "FIREBASE_SERVICE_ACCOUNT_JSON": {
-      "description": "Opcional. JSON da conta de serviço do Firebase em uma linha, para testar o login de verdade."
+    "CRM_OWNER_EMAIL": {
+      "description": "E-mail de login do proprietário do CRM."
+    },
+    "CRM_OWNER_NAME": {
+      "description": "Opcional. Nome exibido do proprietário."
+    },
+    "CRM_OWNER_PASSWORD_HASH": {
+      "description": "Hash da senha do proprietário (nunca a senha). Gere no terminal com: npm run owner:hash"
     },
     "CRM_STORAGE_BACKEND": {
       "description": "Opcional. 'planilhas' liga a cópia para o OneDrive; vazio mantém só arquivos locais."

@@ -1,6 +1,6 @@
 // Contrato executável das interfaces de src/persistence/repositories.ts.
 //
-// Todo adaptador (legado/Firestore, SharePoint/Graph ou outro aprovado) deve passar por
+// Todo adaptador (arquivos locais, planilhas, SharePoint/Graph ou outro aprovado) deve passar por
 // esta mesma suíte, chamando runRepositoryContract(nome, fábrica). A fábrica devolve um
 // CrmRepositories novo e vazio. Adaptadores remotos só rodam em ambiente de homologação
 // autorizado e com dados fictícios; nunca contra dados reais.

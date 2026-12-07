@@ -2,7 +2,7 @@
 //
 // As funções normalizePhone, validPhone, phoneKey, isOptOutMessage, campaignRecipientId
 // e isWithinFortalezaSendWindow foram movidas de src/campaigns/engine.ts SEM mudança de
-// comportamento (o motor de campanhas passa a importá-las daqui). Os testes em
+// comportamento (o motor antigo, baseado em Firestore, foi removido na Issue #51). Os testes em
 // tests/domain.test.mjs fixam o comportamento atual.
 import { createHash } from 'node:crypto';
 

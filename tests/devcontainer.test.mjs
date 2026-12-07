@@ -19,7 +19,7 @@ test('devcontainer usa Node 22 e instala com npm ci', () => {
 
 test('devcontainer não fixa segredos nem liga o bypass', () => {
   const env = config.containerEnv ?? {};
-  for (const name of ['CRM_DEV_AUTH_BYPASS', 'FIREBASE_SERVICE_ACCOUNT_JSON', 'CRM_POWER_AUTOMATE_URL', 'CRM_ADMIN_PASSWORD']) {
+  for (const name of ['CRM_DEV_AUTH_BYPASS', 'CRM_OWNER_PASSWORD_HASH', 'CRM_POWER_AUTOMATE_URL']) {
     assert.equal(env[name], undefined, `${name} não pode ter valor no devcontainer.json`);
   }
   for (const [name, spec] of Object.entries(config.secrets ?? {})) {
