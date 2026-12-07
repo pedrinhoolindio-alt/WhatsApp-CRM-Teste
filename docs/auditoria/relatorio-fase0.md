@@ -9,7 +9,7 @@
 ## Resumo no formato da seção 10
 
 - **Objetivo:** auditar o código atual sem alterar funcionalidades, registrar o comportamento real e criar uma rede de segurança (testes + CI) para as próximas etapas.
-- **Arquivos alterados:** nenhum arquivo do aplicativo. Adicionados `tests/`, `docs/auditoria/`, script `test` no `package.json`; `.github/workflows/validate.yml` passa a rodar em todo PR e na main, com lint, build e testes.
+- **Arquivos alterados:** nenhum arquivo do aplicativo. Adicionados `tests/`, `docs/auditoria/`, script `test` no `package.json` e `package-lock.json`; `.github/workflows/validate.yml` passa a rodar em todo PR e na main, com Node 22, `npm ci`, lint, build e testes.
 - **Banco/migrações:** nenhuma.
 - **Segurança:** nenhum controle novo nesta etapa. 1 risco crítico e 5 altos registrados (seção 3), nenhum corrigido, aguardando autorização.
 - **Testes:** `npm test` → 21 passam, 0 falham, 1 pendente (todo do risco R2). Duração ~14 s.
@@ -79,7 +79,7 @@ Ordenados por gravidade. Nenhum foi corrigido.
 | R10 | Médio | O motor de campanhas e `docs/CAMPAIGNS_API.md` descrevem uma API que **não está ativa**. O commit `21bb083`, intitulado "remove development preview authentication", também removeu a ligação das campanhas e a dependência `@google-cloud/firestore` (o `engine.ts` só compila porque o pacote vem junto com o firebase-admin). | `git show 21bb083` |
 | R11 | Médio | Baileys é uma biblioteca não oficial, em versão *release candidate*, com patch aplicado no `postinstall`. Existe risco de bloqueio do número e de quebra quando o WhatsApp mudar. | `package.json`, `scripts/` |
 | R12 | Baixo | `npm audit`: 3 vulnerabilidades altas em `ws` via `socket.io-client` (usado só no navegador; impacto real baixo). | `npm audit --omit=dev` |
-| R13 | Baixo | Builds não reproduzíveis (sem `package-lock.json`; o CI usa npm e o repositório tem `bun.lock`). | `.github/workflows/validate.yml` |
+| R13 | Baixo | Builds não reproduzíveis (sem `package-lock.json`; o CI usava `npm install` e o repositório só tinha `bun.lock`). **Tratado neste PR:** npm padronizado, `package-lock.json` versionado e CI com `npm ci`. O `bun.lock` continua no repositório até vocês confirmarem a remoção. | `.github/workflows/validate.yml` |
 | R14a | Médio | `firebase-admin` 14 exige **Node 22 ou superior**, mas o README e o CI usavam Node 20. Em Node 20 a verificação de tipos falha em `src/auth.ts` (8 erros). Corrigido só no CI deste PR (Node 22); o ambiente de produção precisa ser conferido. | log do CI do PR #42, primeira execução |
 | R14 | Baixo | O README está desatualizado (também cita Node 20): cita a porta 3001, o script `npm run server` (que não existe) e o arquivo `data/crm-auth.json` (substituído pelo Firestore). | `README.md` |
 | R15 | Baixo | Todo o frontend está em um único componente de 860 linhas, o que dificulta testar e evoluir as telas. | `src/App.tsx` |
@@ -103,6 +103,8 @@ Evolução incremental do mesmo repositório, sem reescrita:
 6. **WhatsApp** continua no Baileys durante o piloto, isolado atrás de uma interface de "canal", para permitir trocar depois pela API oficial (Cloud API) sem mexer no CRM.
 
 ## 5. Banco de dados e estratégia de migração
+
+**Decisão preliminar (revisão do PR #42): PostgreSQL.** Provedor e ADR ficam para a F1.5.
 
 **Recomendação: PostgreSQL gerenciado** (Cloud SQL, por já estarmos no Google Cloud, ou Supabase / Neon), com migrações versionadas e reversíveis em SQL.
 
@@ -132,8 +134,8 @@ Cada tarefa é um PR pequeno; todos passam pelo CI e pela revisão do ChatGPT an
 
 | Tarefa | Depende de | Critério de aceite |
 |---|---|---|
-| **F1.1** Fechar o bypass: só liga com `CRM_DEV_AUTH_BYPASS=true` explícito **e** fora de produção; `npm start` passa a definir `NODE_ENV=production` | — | Teste: sem a variável, todas as rotas e o Socket.IO exigem login em qualquer `NODE_ENV`. Os testes "COMPORTAMENTO ATUAL" de bypass são atualizados no mesmo PR. |
-| **F1.2** Tratar falha do Firestore sem derrubar o processo (R2) | — | Teste: login e cookie inválido com Firestore indisponível respondem 503 e o servidor continua de pé (o `todo` vira teste). |
+| **F1.1** Fechar o bypass nos **três caminhos**: middleware HTTP/API (incluindo `/api/auth/me`), Socket.IO e frontend (`import.meta.env.DEV`). O bypass só liga com `CRM_DEV_AUTH_BYPASS=true` explícito, e o servidor **recusa iniciar** se essa variável estiver ligada junto com `NODE_ENV=production`. Scripts separados e explícitos: `dev` (Vite como middleware, como hoje) e `start` / `start:prod` (`NODE_ENV=production`, serve `dist/`), sem mudar o fluxo local. | — | Testes: (a) sem a variável, em qualquer `NODE_ENV`, rotas `/api`, `/api/auth/me` e Socket.IO exigem login; (b) o build do frontend só pula o login se a mesma flag estiver ligada no build de desenvolvimento; (c) flag + produção impede o servidor de subir; (d) os dois scripts são exercitados no CI (dev serve a SPA pelo Vite; prod serve `dist/`). Os testes "COMPORTAMENTO ATUAL" de bypass são atualizados no mesmo PR. |
+| **F1.2** Tratar falha do Firestore sem derrubar o processo (R2) | — | O `todo` de R2 vira teste isolado (servidor próprio): login, `/api/users` e cookie inventado com Firestore indisponível respondem 503, e o processo continua vivo e respondendo `/api/health` depois. |
 | **F1.3** Limite de tentativas no login e CORS com lista de origens | F1.1 | Testes de 429 após N tentativas e de origem recusada. |
 | **F1.4** Separar `server.ts` em módulos, sem mudar comportamento | F1.1 | Todos os testes de caracterização continuam passando sem alteração. |
 | **F1.5** Decisão de banco registrada em ADR + infraestrutura local de testes (Postgres em container no CI) | sua decisão | ADR aprovado; CI sobe o banco e roda as migrações para cima e para baixo. |

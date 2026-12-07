@@ -139,10 +139,11 @@ describe('modo desenvolvimento (NODE_ENV diferente de production)', () => {
     const events = await new Promise((resolve, reject) => {
       const seen = {};
       const client = io(srv.base, { transports: ['websocket'], reconnection: false });
+      const timer = setTimeout(() => finish(reject, new Error('sem eventos em 10s')), 10_000);
+      const finish = (fn, value) => { clearTimeout(timer); client.close(); fn(value); };
       client.on('whatsapp:status', payload => { seen.status = payload; });
-      client.on('whatsapp:history', payload => { seen.history = payload; client.close(); resolve(seen); });
-      client.on('connect_error', error => { client.close(); reject(error); });
-      setTimeout(() => { client.close(); reject(new Error('sem eventos em 10s')); }, 10_000);
+      client.on('whatsapp:history', payload => { seen.history = payload; finish(resolve, seen); });
+      client.on('connect_error', error => finish(reject, error));
     });
     assert.deepEqual(events.status, { connected: false, connecting: false, status: 'disconnected' });
     assert.deepEqual(events.history, []);
@@ -180,9 +181,10 @@ describe('modo produção (NODE_ENV=production), sem credenciais do Firestore', 
   test('Socket.IO sem cookie é recusado', async () => {
     const error = await new Promise(resolve => {
       const client = io(srv.base, { transports: ['websocket'], reconnection: false });
-      client.on('connect', () => { client.close(); resolve(null); });
-      client.on('connect_error', err => { client.close(); resolve(err); });
-      setTimeout(() => { client.close(); resolve(new Error('timeout')); }, 10_000);
+      const timer = setTimeout(() => finish(new Error('timeout')), 10_000);
+      const finish = value => { clearTimeout(timer); client.close(); resolve(value); };
+      client.on('connect', () => finish(null));
+      client.on('connect_error', err => finish(err));
     });
     assert.ok(error, 'deveria recusar a conexão');
     assert.equal(error.message, 'Não autenticado');

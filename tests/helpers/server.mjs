@@ -48,13 +48,22 @@ export async function startServer({ env = {} } = {}) {
 
   const base = `http://127.0.0.1:${port}`;
   const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error('Servidor encerrou ao iniciar:\n' + output);
+  let ready = false;
+  while (!ready && Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      rmSync(workDir, { recursive: true, force: true });
+      throw new Error('Servidor encerrou ao iniciar:\n' + output);
+    }
     try {
       const response = await fetch(base + '/api/health');
-      if (response.ok) break;
+      ready = response.ok;
     } catch { /* ainda subindo */ }
-    await new Promise(resolve => setTimeout(resolve, 300));
+    if (!ready) await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  if (!ready) {
+    child.kill('SIGKILL');
+    rmSync(workDir, { recursive: true, force: true });
+    throw new Error('Servidor não ficou pronto em 60 segundos:\n' + output);
   }
 
   return {
@@ -65,7 +74,10 @@ export async function startServer({ env = {} } = {}) {
     async stop() {
       if (child.exitCode === null) {
         child.kill('SIGTERM');
-        await new Promise(resolve => { child.once('exit', resolve); setTimeout(resolve, 5000); });
+        await new Promise(resolve => {
+          const timer = setTimeout(resolve, 5000);
+          child.once('exit', () => { clearTimeout(timer); resolve(); });
+        });
       }
       rmSync(workDir, { recursive: true, force: true });
     }
