@@ -36,8 +36,11 @@ const io = new Server(server, { cors: { origin: true, credentials: true } });
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
-// Bypass de autenticação restrito ao servidor de desenvolvimento/preview. Produção exige sessão.
-const AUTH_DISABLED = process.env.NODE_ENV !== 'production';
+// O bypass nunca é inferido de NODE_ENV: exige opt-in explícito e é proibido em produção.
+const AUTH_DISABLED = process.env.CRM_DEV_AUTH_BYPASS === 'true';
+if (AUTH_DISABLED && process.env.NODE_ENV === 'production') {
+  throw new Error('CRM_DEV_AUTH_BYPASS=true não é permitido com NODE_ENV=production.');
+}
 const PREVIEW_USER: CrmUser = { id: 'ai-studio-preview', name: 'Administrador (preview)', email: 'preview@local.test', role: 'admin', active: true };
 const requireAuth: express.RequestHandler = AUTH_DISABLED
   ? (req, _res, next) => { (req as any).crmUser = PREVIEW_USER; next(); }
@@ -1489,6 +1492,9 @@ io.on('connection', (socket) => {
 });
 
 async function startServer() {
+  if (AUTH_DISABLED && process.env.NODE_ENV === 'production') {
+    throw new Error('CRM_DEV_AUTH_BYPASS=true não é permitido com NODE_ENV=production.');
+  }
   initAuthStore().catch((error) => {
     console.error('[CRM Auth] Falha ao inicializar autenticação no Firestore:', error instanceof Error ? error.message : error);
   });
