@@ -1,5 +1,9 @@
 import { Firestore, FieldValue, type DocumentReference, type DocumentData } from '@google-cloud/firestore';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import {
+  normalizePhone, validPhone, phoneKey as phoneDocId, isOptOutMessage as isOptOut,
+  isWithinFortalezaSendWindow as fortalezaWindowOpen, campaignRecipientId
+} from '../domain/send-policy.js';
 
 type RecipientInput = {
   phone: string;
@@ -34,30 +38,6 @@ function requireDb(): Firestore {
   if (!db) throw new Error('Campanhas indisponíveis: configure FIRESTORE_PROJECT_ID e as permissões do Firestore.');
   return db;
 }
-function normalizePhone(value: string): string {
-  const digits = String(value || '').replace(/\D/g, '');
-  return digits.length === 10 || digits.length === 11 ? '55' + digits : digits;
-}
-function validPhone(phone: string): boolean {
-  return phone.length >= 10 && phone.length <= 15;
-}
-function phoneDocId(phone: string): string {
-  return createHash('sha256').update(phone).digest('hex');
-}
-function isOptOut(text: string): boolean {
-  const normalized = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLocaleUpperCase('pt-BR');
-  return /^(SAIR|PARAR|STOP|CANCELAR|REMOVER)(?:\b|[.! ,\s])/.test(normalized)
-    || /^(NAO QUERO|NAO ME ENVIE|NAO QUERO RECEBER)(?:\b|[.! ,\s])/.test(normalized);
-}
-function fortalezaWindowOpen(now = new Date()): boolean {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/Fortaleza', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-  }).formatToParts(now);
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  const day = values.weekday;
-  const minutes = Number(values.hour) * 60 + Number(values.minute);
-  return ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(day) && minutes >= 510 && minutes < 1110;
-}
 function renderTemplate(template: string, recipient: RecipientInput): string {
   const variables = Object.fromEntries(
     Object.entries(recipient.variables || {}).map(([key, value]) => [key, value === null || value === undefined ? '' : String(value)])
@@ -71,9 +51,6 @@ function renderTemplate(template: string, recipient: RecipientInput): string {
     const value = values[key];
     return value === undefined || value === null ? '' : String(value);
   }).trim();
-}
-function campaignRecipientId(campaignId: string, phone: string): string {
-  return createHash('sha256').update(campaignId + ':' + phone).digest('hex');
 }
 function currentDayKey(): string {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Fortaleza', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
