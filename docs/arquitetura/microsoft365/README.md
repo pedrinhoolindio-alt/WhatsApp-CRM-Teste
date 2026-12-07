@@ -21,3 +21,5 @@
 - Firebase não foi apagado nem desligado; nenhum dado real foi lido ou migrado.
 - Nenhuma autenticação fictícia: o código novo só valida variáveis e diz explicitamente "conexão ainda não verificada".
 - O bloqueio atual de acesso institucional (`AADSTS50105`) não foi contornado. Ele é tratado como pendência da TI.
+
+> **Atualização (07/12/2026):** Pedro decidiu seguir **sem a TI do Sesc**, com dados em planilhas Excel e anexos numa pasta do OneDrive dele, via Power Automate. O ADR-001 foi reescrito com essa decisão e a implementação está no PR #47. Os documentos desta pasta sobre Entra ID, Graph e SharePoint Lists ficam como referência caso a TI participe no futuro; as partes que não dependem do tenant (diagnóstico, riscos, opt-out, contratos de evento) continuam valendo.

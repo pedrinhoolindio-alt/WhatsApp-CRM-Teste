@@ -1,37 +1,39 @@
-# ADR-001: Microsoft 365 institucional substitui a decisão preliminar por PostgreSQL
+# ADR-001: dados em planilhas Excel e anexos em pasta do OneDrive, via Power Automate
 
 - **Data:** 07/12/2026
 - **Status:** proposto (aguarda aprovação do Pedro no PR)
-- **Pedido por:** Pedro, na tarefa "Migração Microsoft 365"
-- **Substitui:** decisão preliminar "PostgreSQL" registrada na revisão do PR #42 (relatório da Fase 0, seção 5) e as tarefas F1.5/F1.6.
+- **Decidido por:** Pedro, no thread do projeto
+- **Substitui:** a decisão preliminar "PostgreSQL" (revisão do PR #42, tarefas F1.5/F1.6) e a primeira versão deste ADR (SharePoint Lists + Graph + Entra ID).
 
 ## Contexto
 
-Na Fase 0 a recomendação foi PostgreSQL como banco principal. O responsável redirecionou a arquitetura para o ecossistema Microsoft 365 que o Sesc já usa: Entra ID, Microsoft Graph, SharePoint, Outlook e Power Automate. O PR #44 descreve o modelo de dados proposto no SharePoint. O acesso institucional está hoje bloqueado por `AADSTS50105`.
+Pedro pediu a migração para o Microsoft 365 do Sesc. A primeira proposta (Entra ID, Graph, SharePoint Lists) depende de um administrador do tenant: registro de app, consentimento do Graph e a correção do `AADSTS50105`. Pedro decidiu **não envolver a TI** e quer os dados em planilhas e as imagens numa pasta, como nos apps que ele já faz com Power Automate.
 
 ## Decisão
 
-1. Firebase/Firestore sai da arquitetura-alvo. Ele **continua em uso** até a migração ser aceita; nada é apagado antes disso.
-2. Identidade: Microsoft Entra ID (SSO) com papéis por app roles/grupos. Sem senha local no estado final.
-3. Arquivos e anexos: biblioteca SharePoint, acessada só pelo backend via Graph.
-4. Dados operacionais: SharePoint Lists **somente se aprovadas na prova de capacidade** (P7): concorrência por ETag, volume, throttling e latência com dados sintéticos.
-5. Automações assíncronas e e-mail: Power Automate com conexão Outlook institucional. Nunca como API síncrona da interface.
-6. Todo acesso a dados passa pelas interfaces de `src/persistence`. Trocar de armazenamento é trocar de adaptador, não reescrever regra de negócio.
+1. Dados operacionais (contatos, conversas, mensagens, metadados de anexos) em tabelas da planilha `/CRM/crm-dados.xlsx` no OneDrive da conta do Pedro.
+2. Imagens e anexos na pasta `/CRM/Anexos` do mesmo OneDrive.
+3. Acesso pelo fluxo "CRM - Armazenamento" do Power Automate, na conta do Pedro, chamado pelo backend por gatilho HTTP. Sem registro de app no Entra ID; nada contorna a política do tenant.
+4. A URL do gatilho é segredo e fica só no backend (`CRM_POWER_AUTOMATE_URL`).
+5. Todo acesso passa pelas interfaces de `src/persistence` (#46). Usuários, sessões e campanhas continuam no armazenamento atual até PRs próprios.
+6. Firebase continua em uso até o novo armazenamento ser testado e aceito; nada é apagado antes.
+
+Implementação: PR #47 (`src/storage/onedrive`, `power-automate/`, `docs/arquitetura/planilhas-onedrive.md`).
 
 ## Alternativas consideradas
 
-| Alternativa | Por que não agora |
+| Alternativa | Por que não |
 |---|---|
-| PostgreSQL (decisão anterior) | Exige infraestrutura e operação fora do ecossistema institucional que o responsável escolheu. Continua tecnicamente superior para transações; fica como referência caso o Sesc aprove hospedagem própria. |
-| Excel Online como base | Sem controle de concorrência adequado para vários atendentes. Fica só para importação, exportação e relatórios. |
-| Dataverse / Azure SQL | São o **plano B** se a prova de capacidade reprovar SharePoint Lists. Dependem de licenciamento e aprovação da TI (pendência T19). |
+| SharePoint Lists + Graph + Entra ID (versão anterior deste ADR) | Exige administrador do tenant; Pedro não vai envolver a TI. |
+| Excel pelo Graph direto | Também exige app autorizado no tenant. |
+| PostgreSQL | Pedro escolheu planilhas, que ele consegue ver e manter. Continua possível atrás das mesmas interfaces se o volume crescer. |
+| Google Sheets/Drive | Pedro escolheu o OneDrive da conta Sesc. |
 
 ## Consequências
 
-- Positivas: SSO institucional, governança e retenção do próprio Sesc, sem novo fornecedor.
-- Negativas: SharePoint Lists não têm transação entre itens; o motor de campanhas precisa ser redesenhado com claim por item e lease (risco M1). Throttling do Graph exige retry e paginação. O trabalho com o tenant fica parado até a TI resolver `AADSTS50105`.
-- Neutras: as interfaces de repositório (PR M365-P1) valem para qualquer uma das alternativas.
+- Positivas: sem TI, sem infraestrutura nova, dados visíveis para o Pedro em Excel.
+- Negativas: planilha não tem transação nem trava por linha (uma instância do backend grava, com controle de versão); leitura traz a tabela inteira (adequado ao piloto); cada chamada leva segundos (cópia em memória + gravação em segundo plano); gatilho HTTP é Premium; os dados ficam na conta pessoal institucional do Pedro e dependem dela (continuidade e LGPD são responsabilidade do Pedro como dono do projeto).
 
-## Critério para rever esta decisão
+## Critério para rever
 
-Reprovação da prova de capacidade (P7), ou negativa da TI para `Sites.Selected`/app registration.
+Volume ou concorrência além do que a planilha aguenta no teste do piloto, ou perda de acesso à licença Premium.
