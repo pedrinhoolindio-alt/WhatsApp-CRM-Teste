@@ -38,7 +38,7 @@ app.use(express.json({ limit: '1mb' }));
 
 // O bypass nunca é inferido de NODE_ENV: exige opt-in explícito e é proibido em produção.
 const AUTH_DISABLED = process.env.NODE_ENV === 'development' && process.env.CRM_DEV_AUTH_BYPASS === 'true';
-if (AUTH_DISABLED && process.env.NODE_ENV === 'production') {
+if (process.env.CRM_DEV_AUTH_BYPASS === 'true' && process.env.NODE_ENV === 'production') {
   throw new Error('CRM_DEV_AUTH_BYPASS=true não é permitido com NODE_ENV=production.');
 }
 const PREVIEW_USER: CrmUser = { id: 'ai-studio-preview', name: 'Administrador (preview)', email: 'preview@local.test', role: 'admin', active: true };
