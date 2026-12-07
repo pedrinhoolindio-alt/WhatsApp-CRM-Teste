@@ -5,7 +5,11 @@
 // "texto" e não é guardado; texto com "=" viraria fórmula; texto só com dígitos viraria número.
 export const FAKE_FLOW_URL = 'https://fluxo.exemplo.invalid/workflows/teste/triggers/manual/paths/invoke?sig=assinatura-ficticia';
 
-export function createFakeFlow({ throttleFirst = 0 } = {}) {
+// Opções para simular falhas:
+// - supportsFind: false imita o fluxo antigo, sem a ação "find" (responde 400 acao_invalida);
+// - failWhen(body): devolve 500 sem executar a ação (fluxo fora do ar);
+// - dropReplyWhen(body): executa a ação e "perde" a resposta (conexão cai depois da gravação).
+export function createFakeFlow({ throttleFirst = 0, supportsFind = true, failWhen = null, dropReplyWhen = null } = {}) {
   const tables = new Map();
   const files = new Map();
   const calls = [];
@@ -31,6 +35,13 @@ export function createFakeFlow({ throttleFirst = 0 } = {}) {
     calls.push({ url, body });
     if (url !== FAKE_FLOW_URL) return reply(401, { error: { code: 'DirectApiAuthorizationRequired' } });
     if (throttles > 0) { throttles--; return reply(429, { error: { code: 'TooManyRequests' } }, { 'Retry-After': '1' }); }
+    if (failWhen?.(body)) return reply(500, { error: 'falha_no_fluxo' });
+    const result = perform(body);
+    if (dropReplyWhen?.(body)) throw new Error('conexão perdida');
+    return result;
+  }
+
+  function perform(body) {
     const rows = () => { if (!tables.has(body.table)) tables.set(body.table, []); return tables.get(body.table); };
     switch (body.action) {
       case 'list':
@@ -50,6 +61,11 @@ export function createFakeFlow({ throttleFirst = 0 } = {}) {
         const id = 'item-' + nextId++;
         files.set(id, { name: body.name, data: Buffer.from(body.contentBase64, 'base64') });
         return reply(200, { id });
+      }
+      case 'find': {
+        if (!supportsFind) return reply(400, { error: 'acao_invalida' });
+        const entry = [...files.entries()].find(([, f]) => f.name === body.name);
+        return entry ? reply(200, { id: entry[0], size: entry[1].data.length }) : reply(404, { error: 'nao_encontrado' });
       }
       case 'download': {
         const file = files.get(body.itemId);

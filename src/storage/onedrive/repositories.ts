@@ -133,34 +133,69 @@ export class ExcelMessageRepository implements MessageRepository {
   }
 }
 
+function toAttachment(row: Record<string, string>): AttachmentRecord {
+  return {
+    organizationId: row.organizationId, id: row.id, kind: row.kind as AttachmentKind, originalName: row.originalName,
+    mimetype: row.mimetype, size: Number(row.size), sha256: row.sha256, createdAt: row.createdAt
+  };
+}
+
+/** Nome fixo do arquivo de um anexo na pasta: o mesmo id sempre dá o mesmo nome. */
+export function attachmentFileName(organizationId: string, id: string, originalName: string) {
+  return `${safeFileName(organizationId)}--${safeFileName(id)}-${safeFileName(originalName)}`;
+}
+
 /** Nome de arquivo seguro para o OneDrive (sem caminhos nem caracteres proibidos). */
 export function safeFileName(name: string): string {
   const cleaned = name.normalize('NFKC').replace(/[\\/:*?"<>|#%\u0000-\u001f]/g, '_').replace(/^\.+/, '').trim().slice(0, 120);
   return cleaned || 'arquivo';
 }
 
+/** Já existe outro conteúdo com o mesmo id de anexo; precisa de conferência humana. */
+export class AttachmentConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AttachmentConflictError';
+  }
+}
+
 export class OneDriveAttachmentStore implements AttachmentStore {
   constructor(private readonly files: FileTransport, private readonly table: ExcelTable) {}
 
+  /**
+   * Idempotente pelo id do anexo, mesmo se o processo cair no meio:
+   * 1. se a linha Anexos já existe, não envia de novo (e confere que é o mesmo conteúdo);
+   * 2. o nome do arquivo na pasta é fixo para o id; antes de enviar, procura esse nome.
+   *    Se o envio anterior chegou ao OneDrive mas a linha não foi gravada, reaproveita o
+   *    arquivo em vez de criar outro;
+   * 3. só então grava a linha com o identificador do arquivo.
+   */
   async put(ctx: ActorContext, input: { id: string; kind: AttachmentKind; originalName: string; mimetype: string }, content: Uint8Array) {
     // Prefixo da organização no nome: separa os arquivos de cada organização na pasta.
-    const fileName = `${safeFileName(ctx.organizationId)}--${input.id}-${safeFileName(input.originalName)}`;
-    const driveItemId = await this.files.upload(fileName, content);
-    const record: AttachmentRecord = {
-      ...input, organizationId: ctx.organizationId, size: content.byteLength,
-      sha256: createHash('sha256').update(content).digest('hex'), createdAt: new Date().toISOString()
-    };
-    await this.table.exclusive(() => this.table.append({ ...record, driveItemId }));
-    return record;
+    const fileName = attachmentFileName(ctx.organizationId, input.id, input.originalName);
+    const sha256 = createHash('sha256').update(content).digest('hex');
+    return this.table.exclusive(async () => {
+      const existing = (await rowsOf(this.table, ctx)).find(r => r.id === input.id);
+      if (existing) {
+        if (existing.sha256 !== sha256) throw new AttachmentConflictError('A planilha já tem um anexo com este id e conteúdo diferente.');
+        return toAttachment(existing);
+      }
+      const found = await this.files.find(fileName);
+      if (found && found.size !== content.byteLength) {
+        throw new AttachmentConflictError('Já existe na pasta Anexos um arquivo com o nome deste anexo e tamanho diferente.');
+      }
+      const driveItemId = found ? found.id : await this.files.upload(fileName, content);
+      const record: AttachmentRecord = {
+        ...input, organizationId: ctx.organizationId, size: content.byteLength, sha256, createdAt: new Date().toISOString()
+      };
+      await this.table.append({ ...record, driveItemId });
+      return record;
+    });
   }
 
   async getMetadata(ctx: ActorContext, id: string) {
     const row = (await rowsOf(this.table, ctx)).find(r => r.id === id);
-    if (!row) return null;
-    return {
-      organizationId: row.organizationId, id: row.id, kind: row.kind as AttachmentKind, originalName: row.originalName,
-      mimetype: row.mimetype, size: Number(row.size), sha256: row.sha256, createdAt: row.createdAt
-    } satisfies AttachmentRecord;
+    return row ? toAttachment(row) : null;
   }
 
   async read(ctx: ActorContext, id: string) {

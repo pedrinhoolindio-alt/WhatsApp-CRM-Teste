@@ -10,12 +10,20 @@
 //   falhar, o item continua pendente e volta no próximo ciclo (com espera crescente).
 // - O registro do que já foi copiado fica em disco (planilhas-espelho.json), então reiniciar
 //   o servidor não duplica linhas nem perde pendências.
+// - Se esse registro sumir ou estiver corrompido, o espelho NÃO presume que a planilha está
+//   vazia: guarda o arquivo ruim para análise, relê a planilha e adota o que já está lá
+//   (reconciliação) antes de gravar qualquer coisa.
+// - Toda gravação é idempotente pelo id: contato e conversa por versão, mensagem por
+//   (conversa, id externo), anexo por nome fixo de arquivo + linha Anexos.
+// - Só um processo por pasta de dados copia (trava planilhas-espelho.lock).
 // - Erros mostrados no status nunca incluem a URL do fluxo nem dados pessoais.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AttachmentStore, ContactRepository, ConversationRepository, MessageRepository } from '../persistence/repositories.js';
-import { VersionConflictError, NotFoundError, type ActorContext, type AttachmentKind, type ConversationStatus } from '../persistence/types.js';
+import { VersionConflictError, NotFoundError, type ActorContext, type AttachmentKind, type ConversationStatus, type Page, type PageRequest } from '../persistence/types.js';
+import { FlowActionMissingError } from './onedrive/power-automate.js';
+import { AttachmentConflictError } from './onedrive/repositories.js';
 
 export type MirrorContact = { id: string; jid: string; phone: string; whatsappName: string; crmName: string; updatedAt: string };
 export type MirrorMessage = { id: string; fromMe: boolean; text: string; attachmentId?: string | null };
@@ -34,10 +42,24 @@ export type MirrorRepositories = {
   attachments: AttachmentStore;
 };
 
+/**
+ * Situação do registro local do que já foi copiado:
+ * - ok: lido normalmente;
+ * - novo: não existia (primeira execução ou arquivo apagado) → reconcilia com a planilha;
+ * - corrompido: ilegível; foi guardado como .corrompido-<data> → reconcilia com a planilha.
+ */
+export type CheckpointState = 'ok' | 'novo' | 'corrompido';
+
 export type MirrorStatus = {
   backend: 'planilhas';
   running: boolean;
+  /** Pendências calculadas pelo registro local (não é uma contagem lida da planilha). */
   pending: { contacts: number; conversations: number; messages: number; attachments: number };
+  checkpoint: CheckpointState;
+  /** Quando o registro local foi conferido com a planilha pela última vez (null = nunca nesta execução). */
+  reconciledAt: string | null;
+  /** Problemas que precisam de alguém (ex.: fluxo sem a ação find, anexo em conflito). */
+  attention: string[];
   lastRunAt: string | null;
   lastSuccessAt: string | null;
   consecutiveFailures: number;
@@ -61,6 +83,11 @@ export type SpreadsheetMirrorOptions = {
   stateFile: string;
   snapshot: () => MirrorSnapshot;
   intervalMs?: number;
+  /** Trava de processo único. Padrão: stateFile com extensão .lock. */
+  lockFile?: string;
+  /** Identificação deste processo na trava (testes). */
+  processId?: number;
+  isProcessAlive?: (pid: number) => boolean;
   /** Máximo de gravações por ciclo, para não monopolizar o fluxo. */
   batchSize?: number;
   now?: () => Date;
@@ -72,15 +99,44 @@ const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringi
 
 /** Mensagem de erro segura: só o tipo e o texto de erros nossos, que não carregam URL nem dados. */
 function safeError(error: unknown): string {
-  if (error instanceof Error && ['FlowError', 'StorageUnavailableError', 'VersionConflictError', 'NotFoundError'].includes(error.name)) {
+  if (error instanceof Error && ['FlowError', 'StorageUnavailableError', 'VersionConflictError', 'NotFoundError', 'FlowActionMissingError', 'AttachmentConflictError', 'MirrorLockError'].includes(error.name)) {
     return error.message;
   }
   if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT') return 'Arquivo de anexo não encontrado no disco.';
   return 'Falha inesperada ao copiar para as planilhas.';
 }
 
+/** Outro processo já está copiando para as planilhas a partir desta pasta de dados. */
+export class MirrorLockError extends Error {
+  constructor() {
+    super('Outro processo do CRM já está copiando para as planilhas (trava planilhas-espelho.lock). Só uma instância pode gravar.');
+    this.name = 'MirrorLockError';
+  }
+}
+
+type Job = { kind: 'attachment' | 'contact' | 'conversation' | 'message'; id: string; run: () => Promise<void> };
+
+async function listAll<T>(fetchPage: (page: PageRequest) => Promise<Page<T>>): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: string | null | undefined;
+  do {
+    const page = await fetchPage({ limit: 500, cursor: cursor ?? undefined });
+    items.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return items;
+}
+
 export class SpreadsheetMirror {
   private state: MirrorState;
+  private checkpoint: CheckpointState;
+  private needsReconcile: boolean;
+  private reconciledAt: string | null = null;
+  /** Anexos que não serão tentados de novo até reiniciar (conflito que precisa de gente). */
+  private readonly heldAttachments = new Map<string, string>();
+  private attachmentsBlocked: string | null = null;
+  private readonly lockFile: string;
+  private hasLock = false;
   private readonly ctx: ActorContext;
   private readonly intervalMs: number;
   private readonly batchSize: number;
@@ -105,11 +161,23 @@ export class SpreadsheetMirror {
     this.now = options.now ?? (() => new Date());
     this.readFile = options.readFile ?? (filePath => fs.readFileSync(filePath));
     this.log = options.log ?? (message => console.log(message));
-    this.state = this.loadState();
+    this.lockFile = options.lockFile ?? options.stateFile.replace(/\.json$/, '') + '.lock';
+    const loaded = this.loadState();
+    this.state = loaded.state;
+    this.checkpoint = loaded.checkpoint;
+    this.needsReconcile = loaded.checkpoint !== 'ok';
   }
 
+  /** Começa a copiar em segundo plano. Recusa se outro processo vivo tiver a trava. */
   start() {
     if (!this.stopped) return;
+    try {
+      this.acquireLock();
+    } catch (error) {
+      this.lastError = safeError(error);
+      this.log(`[CRM][planilhas] Espelho NÃO iniciado: ${this.lastError}`);
+      return;
+    }
     this.stopped = false;
     this.schedule(1_000);
   }
@@ -118,11 +186,14 @@ export class SpreadsheetMirror {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.releaseLock();
   }
 
   status(): MirrorStatus {
+    const attention = [...new Set([...(this.attachmentsBlocked ? [this.attachmentsBlocked] : []), ...this.heldAttachments.values()])];
     return {
       backend: 'planilhas', running: !this.stopped, pending: { ...this.lastPending },
+      checkpoint: this.checkpoint, reconciledAt: this.reconciledAt, attention,
       lastRunAt: this.lastRunAt, lastSuccessAt: this.lastSuccessAt,
       consecutiveFailures: this.consecutiveFailures, lastError: this.lastError
     };
@@ -138,15 +209,38 @@ export class SpreadsheetMirror {
     this.lastRunAt = this.now().toISOString();
     let written = 0;
     try {
+      if (this.needsReconcile) {
+        await this.reconcile(this.options.snapshot());
+        this.needsReconcile = false;
+        this.saveState();
+      }
+      this.attachmentsBlocked = null;
+      let skipAttachments = false;
       const jobs = this.plan(this.options.snapshot());
-      for (const job of jobs.slice(0, this.batchSize)) {
-        await job();
+      for (const job of jobs) {
+        if (written >= this.batchSize) break;
+        if (job.kind === 'attachment' && skipAttachments) continue;
+        try {
+          await job.run();
+        } catch (error) {
+          // Problemas que só afetam anexos não seguram contatos, conversas e mensagens.
+          if (error instanceof FlowActionMissingError) {
+            this.attachmentsBlocked = safeError(error);
+            skipAttachments = true;
+            continue;
+          }
+          if (error instanceof AttachmentConflictError) {
+            this.heldAttachments.set(job.id, `Anexo ${job.id}: ${safeError(error)} Confira à mão; nada foi sobrescrito.`);
+            continue;
+          }
+          throw error;
+        }
         written++;
         this.saveState();
       }
       this.lastPending = this.countPending(this.options.snapshot());
       this.consecutiveFailures = 0;
-      this.lastError = null;
+      this.lastError = this.attachmentsBlocked;
       this.lastSuccessAt = this.now().toISOString();
     } catch (error) {
       this.consecutiveFailures++;
@@ -157,6 +251,48 @@ export class SpreadsheetMirror {
       this.running = false;
     }
     return written;
+  }
+
+  /**
+   * Confere o registro local com a planilha quando ele não é confiável (sumiu ou corrompeu).
+   * Adota o que já está gravado: versões de contatos e conversas (e marca como copiado o que
+   * já está igual), mensagens já presentes e anexos já registrados. Nada é gravado aqui.
+   */
+  private async reconcile(snapshot: MirrorSnapshot) {
+    const { contacts, conversations, messages, attachments } = this.options.repositories;
+    const localContacts = new Map(snapshot.contacts.map(c => [c.id, c]));
+    for (const remote of await listAll(page => contacts.list(this.ctx, page))) {
+      const local = localContacts.get(remote.id);
+      if (!local) continue;
+      const same = remote.phone === local.phone && (remote.jid ?? '') === (local.jid || '') && remote.whatsappName === local.whatsappName
+        && remote.crmName === local.crmName && remote.updatedAt === local.updatedAt;
+      this.state.contacts[remote.id] = { hash: same ? fingerprint(local) : '', version: remote.version };
+    }
+    const localConversations = new Map(snapshot.conversations.map(c => [c.id, c]));
+    const remoteConversations = await listAll(page => conversations.list(this.ctx, {}, page));
+    for (const remote of remoteConversations) {
+      const local = localConversations.get(remote.id);
+      if (!local) continue;
+      const same = remote.name === local.name && remote.phone === local.phone && remote.status === local.status
+        && remote.assignedTo === local.assignedTo && remote.assignedName === local.assignedName && remote.assignedAt === local.assignedAt
+        && remote.lastMessagePreview === local.lastMessage.slice(0, 500);
+      this.state.conversations[remote.id] = { hash: same ? fingerprint(this.conversationFields(local)) : '', version: remote.version };
+    }
+    const done = new Set(this.state.messages);
+    for (const conversation of snapshot.conversations) {
+      if (!conversation.messages.length || !remoteConversations.some(r => r.id === conversation.id)) continue;
+      for (const remote of await listAll(page => messages.listByConversation(this.ctx, conversation.id, page))) {
+        done.add(conversation.id + '|' + remote.externalId);
+      }
+    }
+    this.state.messages = [...done];
+    const doneAttachments = new Set(this.state.attachments);
+    for (const attachment of snapshot.attachments) {
+      if (!doneAttachments.has(attachment.id) && (await attachments.getMetadata(this.ctx, attachment.id))) doneAttachments.add(attachment.id);
+    }
+    this.state.attachments = [...doneAttachments];
+    this.reconciledAt = this.now().toISOString();
+    this.log(`[CRM][planilhas] Registro local ${this.checkpoint === 'corrompido' ? 'corrompido' : 'ausente'}: conferido com a planilha antes de gravar.`);
   }
 
   private schedule(delayMs: number) {
@@ -194,42 +330,41 @@ export class SpreadsheetMirror {
   }
 
   /** Lista de gravações necessárias, na ordem: anexos, contatos, conversas, mensagens. */
-  private plan(snapshot: MirrorSnapshot): Array<() => Promise<void>> {
-    const jobs: Array<() => Promise<void>> = [];
+  private plan(snapshot: MirrorSnapshot): Job[] {
+    const jobs: Job[] = [];
     const doneAttachments = new Set(this.state.attachments);
     for (const attachment of snapshot.attachments) {
-      if (doneAttachments.has(attachment.id)) continue;
-      jobs.push(() => this.copyAttachment(attachment));
+      if (doneAttachments.has(attachment.id) || this.heldAttachments.has(attachment.id)) continue;
+      jobs.push({ kind: 'attachment', id: attachment.id, run: () => this.copyAttachment(attachment) });
     }
     for (const contact of snapshot.contacts) {
       const hash = fingerprint(contact);
       if (this.state.contacts[contact.id]?.hash === hash) continue;
-      jobs.push(() => this.copyContact(contact, hash));
+      jobs.push({ kind: 'contact', id: contact.id, run: () => this.copyContact(contact, hash) });
     }
     for (const conversation of snapshot.conversations) {
       const fields = this.conversationFields(conversation);
       const hash = fingerprint(fields);
       if (this.state.conversations[conversation.id]?.hash === hash) continue;
-      jobs.push(() => this.copyConversation(conversation, hash));
+      jobs.push({ kind: 'conversation', id: conversation.id, run: () => this.copyConversation(conversation, hash) });
     }
     const doneMessages = new Set(this.state.messages);
     for (const conversation of snapshot.conversations) {
       for (const message of conversation.messages) {
         const key = conversation.id + '|' + message.id;
         if (doneMessages.has(key)) continue;
-        jobs.push(() => this.copyMessage(conversation.id, message, key));
+        jobs.push({ kind: 'message', id: key, run: () => this.copyMessage(conversation.id, message, key) });
       }
     }
     return jobs;
   }
 
   private async copyAttachment(attachment: MirrorAttachment) {
-    const { attachments } = this.options.repositories;
-    // Se o envio já aconteceu (ex.: servidor caiu antes de registrar), não envia de novo.
-    if (!(await attachments.getMetadata(this.ctx, attachment.id))) {
-      const content = this.readFile(attachment.filePath);
-      await attachments.put(this.ctx, { id: attachment.id, kind: attachment.kind, originalName: attachment.originalName, mimetype: attachment.mimetype }, content);
-    }
+    // put() é idempotente: não duplica arquivo nem linha se uma tentativa anterior caiu no meio.
+    const content = this.readFile(attachment.filePath);
+    await this.options.repositories.attachments.put(
+      this.ctx, { id: attachment.id, kind: attachment.kind, originalName: attachment.originalName, mimetype: attachment.mimetype }, content
+    );
     this.state.attachments.push(attachment.id);
   }
 
@@ -286,18 +421,34 @@ export class SpreadsheetMirror {
     this.state.messages.push(key);
   }
 
-  private loadState(): MirrorState {
+  private loadState(): { state: MirrorState; checkpoint: CheckpointState } {
     const empty: MirrorState = { contacts: {}, conversations: {}, messages: [], attachments: [] };
+    let text: string;
     try {
-      const raw = JSON.parse(fs.readFileSync(this.options.stateFile, 'utf8'));
+      text = fs.readFileSync(this.options.stateFile, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { state: empty, checkpoint: 'novo' };
+      throw error;
+    }
+    try {
+      const raw = JSON.parse(text);
+      const valid = raw && typeof raw === 'object' && raw.contacts && typeof raw.contacts === 'object'
+        && raw.conversations && typeof raw.conversations === 'object' && Array.isArray(raw.messages) && Array.isArray(raw.attachments);
+      if (!valid) throw new Error('formato inválido');
       return {
-        contacts: raw?.contacts && typeof raw.contacts === 'object' ? raw.contacts : {},
-        conversations: raw?.conversations && typeof raw.conversations === 'object' ? raw.conversations : {},
-        messages: Array.isArray(raw?.messages) ? raw.messages.filter((v: unknown) => typeof v === 'string') : [],
-        attachments: Array.isArray(raw?.attachments) ? raw.attachments.filter((v: unknown) => typeof v === 'string') : []
+        checkpoint: 'ok',
+        state: {
+          contacts: raw.contacts, conversations: raw.conversations,
+          messages: raw.messages.filter((v: unknown) => typeof v === 'string'),
+          attachments: raw.attachments.filter((v: unknown) => typeof v === 'string')
+        }
       };
     } catch {
-      return empty;
+      // Não apaga nem sobrescreve: guarda o arquivo ruim ao lado, para análise.
+      const quarantine = `${this.options.stateFile}.corrompido-${this.now().toISOString().replace(/[:.]/g, '-')}`;
+      fs.renameSync(this.options.stateFile, quarantine);
+      this.log(`[CRM][planilhas] Registro local ilegível guardado em ${path.basename(quarantine)}; será refeito a partir da planilha.`);
+      return { state: empty, checkpoint: 'corrompido' };
     }
   }
 
@@ -306,5 +457,33 @@ export class SpreadsheetMirror {
     const temp = this.options.stateFile + '.tmp';
     fs.writeFileSync(temp, JSON.stringify(this.state), { mode: 0o600 });
     fs.renameSync(temp, this.options.stateFile);
+  }
+
+  private acquireLock() {
+    const pid = this.options.processId ?? process.pid;
+    const alive = this.options.isProcessAlive ?? ((other: number) => {
+      try { process.kill(other, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+    });
+    fs.mkdirSync(path.dirname(this.lockFile), { recursive: true });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        fs.writeFileSync(this.lockFile, JSON.stringify({ pid, startedAt: this.now().toISOString() }), { flag: 'wx', mode: 0o600 });
+        this.hasLock = true;
+        return;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+      let holder: number | null = null;
+      try { holder = Number(JSON.parse(fs.readFileSync(this.lockFile, 'utf8')).pid); } catch { /* trava ilegível: tratada como abandonada */ }
+      if (holder && holder !== pid && alive(holder)) throw new MirrorLockError();
+      fs.rmSync(this.lockFile, { force: true }); // trava abandonada por processo que já morreu
+    }
+    throw new MirrorLockError();
+  }
+
+  private releaseLock() {
+    if (!this.hasLock) return;
+    this.hasLock = false;
+    fs.rmSync(this.lockFile, { force: true });
   }
 }

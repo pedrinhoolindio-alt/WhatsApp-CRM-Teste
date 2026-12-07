@@ -61,9 +61,39 @@ Com `CRM_STORAGE_BACKEND=planilhas`, o servidor continua gravando nos arquivos l
 - um item só conta como copiado depois que o fluxo confirmou; se o fluxo falhar, ele fica pendente e o servidor tenta de novo com espera crescente (até 10 minutos);
 - o que já foi copiado fica registrado em `data/planilhas-espelho.json`, então reiniciar o servidor não duplica linhas nem perde pendências;
 - se alguém editar uma linha à mão, a próxima alteração vinda do servidor grava por cima (a fonte, nesta etapa, é o servidor);
-- o administrador vê o andamento em `GET /api/storage/status` (pendências, último sucesso, último erro, sem URL nem dados pessoais).
+- o administrador vê o andamento em `GET /api/storage/status` (pendências, último sucesso, último erro, situação do registro local e avisos, sem URL nem dados pessoais). Sem sessão a resposta é 401, e para quem não é administrador é 403.
 
-O que ainda não faz (próximas etapas): ler da planilha ao iniciar (hoje as conversas em memória somem ao reiniciar, como antes), servir anexos a partir do OneDrive, e copiar usuários e campanhas, que continuam no Firestore. A data de criação das mensagens na planilha é a hora em que o espelho as viu, porque o CRM hoje guarda só a hora local da mensagem.
+### Quedas e recuperação
+
+Cada gravação é idempotente pelo id, então repetir depois de uma queda não duplica:
+
+| Situação | O que acontece |
+|---|---|
+| Queda depois de enviar o arquivo e antes da linha Anexos | O nome do arquivo na pasta é fixo para o id (`<organização>--<id>-<nome>`). Antes de enviar, o servidor procura esse nome (ação `find` do fluxo). Se o arquivo já está lá com o mesmo tamanho, ele é reaproveitado e só a linha é gravada. |
+| Queda depois da linha Anexos e antes do registro local | Na próxima tentativa a linha já existe, e nada é enviado de novo. |
+| Conexão cai durante "incluir linha" ou "enviar arquivo" | O servidor não repete na hora, porque a gravação pode ter acontecido. No ciclo seguinte ele confere antes (linha existente, arquivo com o mesmo nome). Só repete na hora quando o fluxo respondeu 429 (recusado antes de executar). |
+| Falha no meio do lote, depois reinício | O que foi confirmado está no registro local. O restante continua pendente e é copiado uma única vez. |
+| Registro local apagado | O espelho não presume que a planilha está vazia. No primeiro ciclo ele relê a planilha e adota o que já está lá (versões de contatos e conversas, mensagens e anexos já gravados). Só depois grava o que falta. O status mostra `checkpoint: "novo"` e `reconciledAt`. |
+| Registro local corrompido | O arquivo ruim é guardado ao lado (`planilhas-espelho.json.corrompido-<data>`) para análise e não é apagado. Depois o espelho reconcilia como acima. O status mostra `checkpoint: "corrompido"`. |
+| Anexo com o mesmo id e conteúdo diferente, ou arquivo com o mesmo nome e tamanho diferente | Nada é sobrescrito. O anexo fica retido e aparece em `attention` no status para alguém conferir. Os outros dados continuam sendo copiados. |
+| Fluxo sem a ação `find` | Os anexos ficam pendentes com aviso em `attention`, e o restante é copiado. Para liberar, acrescente o caso `find` ao fluxo (ver `power-automate/README.md`). |
+
+`pending` no status é calculado pelo registro local, não por uma contagem lida da planilha. A conferência com a planilha acontece quando o registro local não é confiável (ausente ou corrompido).
+
+### Uma única instância gravando
+
+O Excel não tem transação nem trava por linha. Só um processo do CRM pode copiar:
+
+- **no mesmo servidor:** o espelho cria a trava `data/planilhas-espelho.lock` com o número do processo. Um segundo processo com a mesma pasta de dados não começa a copiar e mostra o motivo no status. Uma trava deixada por um processo que já morreu é assumida;
+- **em mais de um servidor ou contêiner:** a trava local não alcança. No deploy, configure **uma única réplica** com `CRM_STORAGE_BACKEND=planilhas`, e as demais, se existirem, com `legacy`. Uma trava compartilhada na própria planilha fica como proposta para uma etapa futura.
+
+### O que o espelho não é
+
+- **Não é backup de conversas.** As conversas continuam só em memória no servidor, como antes. Se o servidor reiniciar antes de um ciclo de cópia, o que estava só em memória se perde. Só dá para chamar de backup depois que houver gravação local durável das conversas.
+- **A coluna `createdAt` de Mensagens não é o horário original da mensagem.** É a hora em que o espelho viu a mensagem pela primeira vez, porque o CRM hoje guarda só a hora local, sem data. Não use essa coluna como horário histórico.
+- **Consentimento** é copiado como não concedido (`consentGranted = false`) até existir registro real de consentimento.
+
+O que ainda não faz (próximas etapas): ler da planilha ao iniciar, servir anexos a partir do OneDrive, e copiar usuários e campanhas, que continuam no Firestore.
 
 ## Variáveis
 

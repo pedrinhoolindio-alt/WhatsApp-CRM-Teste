@@ -19,6 +19,7 @@ import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
 import { readStorageConfig, describeStorageConfig } from './src/storage/config.js';
 import { createStorageRuntime } from './src/storage/bootstrap.js';
+import { storageStatusHandler } from './src/storage/status-route.js';
 import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
 import { authenticateRequest, authenticateSocket, initAuthStore, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
 
@@ -1134,11 +1135,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
   }
 }
 
-app.get('/api/storage/status', (req, res) => {
-  if (currentUser(req).role !== 'admin') return res.status(403).json({ error: 'Somente o administrador pode ver o armazenamento.' });
-  if (!storage.mirror) return res.json({ backend: 'legacy' });
-  res.json(storage.mirror.status());
-});
+app.get('/api/storage/status', storageStatusHandler(storage, currentUser));
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -1541,6 +1538,9 @@ async function startServer() {
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`WhatsApp CRM disponível na porta ${PORT}`);
     storage.mirror?.start();
+    // Libera a trava do espelho ao sair; se o processo morrer sem isso, a próxima partida
+    // detecta que o dono da trava não existe mais.
+    process.once('exit', () => storage.mirror?.stop());
     try {
       const credsFile = path.join(AUTH_DIR, 'creds.json');
       if (fs.existsSync(credsFile)) {
