@@ -80,8 +80,8 @@ Ordenados por gravidade. Nenhum foi corrigido.
 | R11 | Médio | Baileys é uma biblioteca não oficial, em versão *release candidate*, com patch aplicado no `postinstall`. Existe risco de bloqueio do número e de quebra quando o WhatsApp mudar. | `package.json`, `scripts/` |
 | R12 | Baixo | `npm audit`: 3 vulnerabilidades altas em `ws` via `socket.io-client` (usado só no navegador; impacto real baixo). | `npm audit --omit=dev` |
 | R13 | Baixo | Builds não reproduzíveis (sem `package-lock.json`; o CI usava `npm install` e o repositório só tinha `bun.lock`). **Tratado neste PR (decisão do proprietário no PR #42):** npm é o gerenciador oficial do CI e dos comandos documentados; `package-lock.json` é o lockfile usado pelo `npm ci`; `bun.lock` permanece temporariamente por compatibilidade não verificada com o Google AI Studio e não é usado pelo workflow. A remoção fica para a tarefa F0.1. | `.github/workflows/validate.yml` |
-| R14a | Médio | `firebase-admin` 14 exige **Node 22 ou superior**, mas o README e o CI usavam Node 20. Em Node 20 a verificação de tipos falha em `src/auth.ts` (8 erros). Corrigido só no CI deste PR (Node 22); o ambiente de produção precisa ser conferido. | log do CI do PR #42, primeira execução |
-| R14 | Baixo | O README está desatualizado (também cita Node 20): cita a porta 3001, o script `npm run server` (que não existe) e o arquivo `data/crm-auth.json` (substituído pelo Firestore). | `README.md` |
+| R14a | Médio | `firebase-admin` 14 exige **Node 22 ou superior**, mas o README e o CI usavam Node 20. Em Node 20 a verificação de tipos falha em `src/auth.ts` (8 erros). Corrigido neste PR no CI e no README (Node 22); o ambiente de produção precisa ser conferido. | log do CI do PR #42, primeira execução |
+| R14 | Baixo | O README está desatualizado (o requisito de Node já foi corrigido neste PR): cita a porta 3001, o script `npm run server` (que não existe) e o arquivo `data/crm-auth.json` (substituído pelo Firestore). | `README.md` |
 | R15 | Baixo | Todo o frontend está em um único componente de 860 linhas, o que dificulta testar e evoluir as telas. | `src/App.tsx` |
 
 ### Divergências entre o briefing e o código
