@@ -17,6 +17,10 @@ import baileysDefault, {
 import P from 'pino';
 import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
+import { readStorageConfig, describeStorageConfig } from './src/storage/config.js';
+import { createStorageRuntime } from './src/storage/bootstrap.js';
+import { storageStatusHandler } from './src/storage/status-route.js';
+import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
 import { authenticateRequest, authenticateSocket, initAuthStore, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
 
 const makeWASocket: typeof baileysMakeWASocket =
@@ -315,6 +319,24 @@ function persistMediaIndex() {
 }
 
 loadMediaIndex();
+
+// Cópia para as planilhas do OneDrive (só com CRM_STORAGE_BACKEND=planilhas).
+// Os arquivos locais continuam sendo a fonte principal nesta etapa; o espelho lê este
+// retrato periodicamente e grava em segundo plano o que mudou.
+function storageSnapshot(): MirrorSnapshot {
+  return {
+    contacts: [...contacts.values()].map(c => ({ id: c.id, jid: c.jid, phone: c.phone, whatsappName: c.whatsappName, crmName: c.crmName, updatedAt: c.updatedAt })),
+    conversations: [...conversations.values()].map(withAssignment).map(c => ({
+      id: c.id, name: c.name, phone: c.phone, lastMessage: c.lastMessage, status: c.status ?? 'queue',
+      assignedTo: c.assignedTo ?? null, assignedName: c.assignedName ?? null, assignedAt: c.assignedAt ?? null,
+      messages: c.messages.map(m => ({ id: m.id, fromMe: m.fromMe, text: m.text, attachmentId: m.attachment?.id ?? null }))
+    })),
+    attachments: [...mediaFiles.values()].map(m => ({ id: m.id, kind: m.kind, originalName: m.originalName, mimetype: m.mimetype, filePath: path.join(MEDIA_DIR, m.storageName) }))
+  };
+}
+const storageConfig = readStorageConfig();
+console.log('[CRM] ' + describeStorageConfig(storageConfig));
+const storage = createStorageRuntime(storageConfig, { dataDir: DATA_DIR, snapshot: storageSnapshot });
 
 function emitStatus() {
   io.emit('whatsapp:status', {
@@ -1113,6 +1135,8 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
   }
 }
 
+app.get('/api/storage/status', storageStatusHandler(storage, currentUser));
+
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
@@ -1513,6 +1537,10 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`WhatsApp CRM disponível na porta ${PORT}`);
+    storage.mirror?.start();
+    // Libera a trava do espelho ao sair; se o processo morrer sem isso, a próxima partida
+    // detecta que o dono da trava não existe mais.
+    process.once('exit', () => storage.mirror?.stop());
     try {
       const credsFile = path.join(AUTH_DIR, 'creds.json');
       if (fs.existsSync(credsFile)) {

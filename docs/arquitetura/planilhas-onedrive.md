@@ -52,9 +52,59 @@ O fluxo "CRM - Armazenamento" foi montado à mão no editor do Power Automate da
 - Toda tabela do Excel tem ao menos uma linha; a linha vazia volta na listagem com `organizationId` vazio e é descartada pelo filtro de organização.
 - Ficaram três arquivos de teste `teste-claude--*` em `/CRM/Anexos`; podem ser apagados.
 
+## Ligação ao servidor (modo espelho)
+
+Com `CRM_STORAGE_BACKEND=planilhas`, o servidor continua gravando nos arquivos locais (`data/`) como hoje e, além disso, copia para a planilha e para a pasta `/CRM/Anexos`:
+
+- contatos (tabela Contatos), conversas com atribuição e status (Conversas), mensagens (Mensagens) e anexos recebidos ou enviados (arquivo na pasta + linha em Anexos);
+- a cópia roda em segundo plano a cada 15 segundos (ajustável), no máximo 50 gravações por ciclo; o atendimento nunca espera o Power Automate;
+- um item só conta como copiado depois que o fluxo confirmou; se o fluxo falhar, ele fica pendente e o servidor tenta de novo com espera crescente (até 10 minutos);
+- o que já foi copiado fica registrado em `data/planilhas-espelho.json`, então reiniciar o servidor não duplica linhas nem perde pendências;
+- se alguém editar uma linha à mão, a próxima alteração vinda do servidor grava por cima (a fonte, nesta etapa, é o servidor);
+- o administrador vê o andamento em `GET /api/storage/status` (pendências, último sucesso, último erro, situação do registro local e avisos, sem URL nem dados pessoais). Sem sessão a resposta é 401, e para quem não é administrador é 403.
+
+### Quedas e recuperação
+
+Cada gravação é idempotente pelo id, então repetir depois de uma queda não duplica:
+
+| Situação | O que acontece |
+|---|---|
+| Queda depois de enviar o arquivo e antes da linha Anexos | O nome do arquivo na pasta é fixo para o id (`<organização>--<id>-<nome>`). Antes de enviar, o servidor procura esse nome (ação `find` do fluxo). Se o arquivo já está lá com o mesmo tamanho, ele é reaproveitado e só a linha é gravada. |
+| Queda depois da linha Anexos e antes do registro local | Na próxima tentativa a linha já existe, e nada é enviado de novo. |
+| Conexão cai durante "incluir linha" ou "enviar arquivo" | O servidor não repete na hora, porque a gravação pode ter acontecido. No ciclo seguinte ele confere antes (linha existente, arquivo com o mesmo nome). Só repete na hora quando o fluxo respondeu 429 (recusado antes de executar). |
+| Falha no meio do lote, depois reinício | O que foi confirmado está no registro local. O restante continua pendente e é copiado uma única vez. |
+| Registro local apagado | O espelho não presume que a planilha está vazia. No primeiro ciclo ele relê a planilha e adota o que já está lá (versões de contatos e conversas, mensagens e anexos já gravados). Só depois grava o que falta. O status mostra `checkpoint: "novo"` e `reconciledAt`. |
+| Registro local corrompido | O arquivo ruim é guardado ao lado (`planilhas-espelho.json.corrompido-<data>`) para análise e não é apagado. Depois o espelho reconcilia como acima. O status mostra `checkpoint: "corrompido"`. |
+| Anexo com o mesmo id e conteúdo diferente, ou arquivo com o mesmo nome e tamanho diferente | Nada é sobrescrito. O anexo fica retido e aparece em `attention` no status para alguém conferir. Os outros dados continuam sendo copiados. |
+| Envio com nome que já existe na pasta | Teste real (07/12/2026): o OneDrive **substitui** o conteúdo e mantém o mesmo id; não cria "nome (1)". Por isso o servidor confere antes com `find` e só reaproveita o arquivo se o tamanho bater; se não bater, retém o anexo em vez de sobrescrever. |
+| Fluxo sem a ação `find` | Os anexos ficam pendentes com aviso em `attention`, e o restante é copiado. Para liberar, acrescente o caso `find` ao fluxo (ver `power-automate/README.md`). O fluxo do Pedro já tem esse caso desde 07/12/2026. |
+
+**Limitação conhecida (revisão de 07/12/2026):** ao reaproveitar um arquivo achado por `find`, o servidor compara só o **tamanho**, porque o fluxo não devolve o SHA-256 do OneDrive. Um arquivo com o mesmo nome e outro conteúdo do mesmo tamanho não seria detectado nesse momento. O risco é baixo porque o nome inclui o id do anexo (UUID gerado pelo CRM). A linha Anexos guarda o SHA-256 do conteúdo local, e `read()` recusa um arquivo cujo hash não bate. Regras de operação: ids de anexo são imutáveis, ninguém grava à mão na pasta `/CRM/Anexos`, e todo anexo retido em `attention` é conferido e registrado.
+
+`pending` no status é calculado pelo registro local, não por uma contagem lida da planilha. A conferência com a planilha acontece quando o registro local não é confiável (ausente ou corrompido).
+
+### Uma única instância gravando
+
+O Excel não tem transação nem trava por linha. Só um processo do CRM pode copiar:
+
+- **no mesmo servidor:** o espelho cria a trava `data/planilhas-espelho.lock` com o número do processo. Um segundo processo com a mesma pasta de dados não começa a copiar e mostra o motivo no status. Uma trava deixada por um processo que já morreu é assumida;
+- **em mais de um servidor ou contêiner:** a trava local não alcança. No deploy, configure **uma única réplica** com `CRM_STORAGE_BACKEND=planilhas`, e as demais, se existirem, com `legacy`. Uma trava compartilhada na própria planilha fica como proposta para uma etapa futura.
+
+### O que o espelho não é
+
+- **Não é backup de conversas.** As conversas continuam só em memória no servidor, como antes. Se o servidor reiniciar antes de um ciclo de cópia, o que estava só em memória se perde. Só dá para chamar de backup depois que houver gravação local durável das conversas.
+- **A coluna `createdAt` de Mensagens não é o horário original da mensagem.** É a hora em que o espelho viu a mensagem pela primeira vez, porque o CRM hoje guarda só a hora local, sem data. Não use essa coluna como horário histórico.
+- **Consentimento** é copiado como não concedido (`consentGranted = false`) até existir registro real de consentimento.
+
+O que ainda não faz (próximas etapas): ler da planilha ao iniciar, servir anexos a partir do OneDrive, e copiar usuários e campanhas, que continuam no Firestore.
+
 ## Variáveis
 
 | Variável | Uso | Segredo? |
 |---|---|---|
-| `CRM_STORAGE_BACKEND` | `legacy` (atual) ou `planilhas` (quando ligado ao servidor) | Não |
-| `CRM_POWER_AUTOMATE_URL` | URL do gatilho HTTP do fluxo | **Sim** |
+| `CRM_STORAGE_BACKEND` | `legacy` (padrão, só arquivos locais) ou `planilhas` (arquivos locais + cópia para as planilhas) | Não |
+| `CRM_POWER_AUTOMATE_URL` | URL do gatilho HTTP do fluxo; obrigatória com `planilhas`, precisa ser https | **Sim** |
+| `CRM_ORGANIZATION_ID` | Identificador da organização gravado em cada linha, ex.: `senac-ce`; obrigatório com `planilhas` | Não |
+| `CRM_PLANILHAS_INTERVALO_SEGUNDOS` | Intervalo entre ciclos de cópia (5 a 3600, padrão 15) | Não |
+
+Com `planilhas` e alguma variável faltando, o servidor não sobe e diz qual falta. Ele não segue em frente fingindo que copia.

@@ -27,16 +27,20 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Formato do id de site do Graph: "<hostname>,<siteCollectionGuid>,<webGuid>".
 const SITE_ID = /^[a-z0-9.-]+\.sharepoint\.com,[0-9a-f-]{36},[0-9a-f-]{36}$/i;
 
+import { readStorageConfig, type StorageConfig } from '../../storage/config.js';
+
 type Env = Record<string, string | undefined>;
 const read = (env: Env, name: string) => (env[name] ?? '').trim();
 
-/** Backend de armazenamento escolhido. Só `legacy` existe hoje. */
-export function selectedStorageBackend(env: Env = process.env): 'legacy' | 'microsoft365' {
-  const value = read(env, 'CRM_STORAGE_BACKEND') || 'legacy';
-  if (value !== 'legacy' && value !== 'microsoft365') {
-    throw new Error(`CRM_STORAGE_BACKEND inválido: use "legacy" ou "microsoft365".`);
-  }
-  return value;
+/**
+ * Backend de armazenamento escolhido.
+ * @deprecated Use readStorageConfig (src/storage/config.ts), a única validação de
+ * CRM_STORAGE_BACKEND. O valor "microsoft365" (Graph com registro de app) foi substituído
+ * por "planilhas" no ADR-001; esta função só repassa o resultado para não haver dois
+ * validadores com valores diferentes.
+ */
+export function selectedStorageBackend(env: Env = process.env): StorageConfig['backend'] {
+  return readStorageConfig(env).backend;
 }
 
 export function readMicrosoft365Config(env: Env = process.env): Microsoft365ConfigResult {

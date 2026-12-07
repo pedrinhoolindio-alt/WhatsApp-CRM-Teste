@@ -266,6 +266,62 @@
                   }
                 }
               }
+            },
+            "procurar_arquivo": {
+              "case": "find",
+              "actions": {
+                "Obter_metadados_pelo_caminho": {
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_onedriveforbusiness",
+                      "operationId": "GetFileMetadataByPath",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness"
+                    },
+                    "parameters": {
+                      "path": "@concat('/CRM/Anexos/', triggerBody()?['name'])"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                },
+                "Responder_encontrado": {
+                  "type": "Response",
+                  "kind": "Http",
+                  "inputs": {
+                    "statusCode": 200,
+                    "headers": {
+                      "Content-Type": "application/json"
+                    },
+                    "body": {
+                      "id": "@body('Obter_metadados_pelo_caminho')?['Id']",
+                      "size": "@body('Obter_metadados_pelo_caminho')?['Size']"
+                    }
+                  },
+                  "runAfter": {
+                    "Obter_metadados_pelo_caminho": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "Responder_nao_encontrado": {
+                  "type": "Response",
+                  "kind": "Http",
+                  "inputs": {
+                    "statusCode": 404,
+                    "headers": {
+                      "Content-Type": "application/json"
+                    },
+                    "body": {
+                      "error": "nao_encontrado"
+                    }
+                  },
+                  "runAfter": {
+                    "Obter_metadados_pelo_caminho": [
+                      "Failed"
+                    ]
+                  }
+                }
+              }
             }
           },
           "default": {

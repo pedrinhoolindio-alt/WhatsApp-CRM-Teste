@@ -12,6 +12,7 @@
 //   { action: 'update',   table, key, row }             -> { ok: true }   (key = coluna rowKey)
 //   { action: 'upload',   name, contentBase64 }         -> { id }
 //   { action: 'download', itemId }                      -> { contentBase64 }
+//   { action: 'find',     name }                        -> { id, size } ou 404 se não existir
 import { StorageUnavailableError } from '../../persistence/types.js';
 import { fromCell, type Cell, type Row, type TableTransport } from './excel-table.js';
 
@@ -37,7 +38,22 @@ export class FlowError extends Error {
   }
 }
 
+/** O fluxo publicado ainda não tem uma ação que o CRM precisa (responde 400 acao_invalida). */
+export class FlowActionMissingError extends Error {
+  constructor(action: string) {
+    super(`O fluxo do Power Automate ainda não tem a ação "${action}". Atualize o fluxo conforme power-automate/README.md.`);
+    this.name = 'FlowActionMissingError';
+  }
+}
+
 const RETRYABLE = new Set([429, 502, 503, 504]);
+/**
+ * Ações que criam algo (linha nova, arquivo novo). Se a conexão cair ou o fluxo responder
+ * 502/503/504, não dá para saber se a gravação aconteceu; repetir na hora poderia duplicar.
+ * Nesses casos o erro sobe e quem chamou confere antes de tentar de novo (linha existente,
+ * arquivo com o mesmo nome). 429 é seguro repetir: a chamada foi recusada antes de executar.
+ */
+const NOT_SAFE_TO_REPEAT = new Set(['add', 'upload']);
 
 export class PowerAutomateClient {
   private readonly fetchImpl: FetchLike;
@@ -55,19 +71,20 @@ export class PowerAutomateClient {
 
   async call<T>(body: Record<string, unknown>): Promise<T> {
     const payload = JSON.stringify(body);
+    const repeatable = !NOT_SAFE_TO_REPEAT.has(String(body.action));
     for (let attempt = 0; ; attempt++) {
       let res: Awaited<ReturnType<FetchLike>>;
       try {
         res = await this.fetchImpl(this.options.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload });
       } catch {
-        if (attempt < this.maxRetries) { await this.sleep(500 * 2 ** attempt); continue; }
+        if (repeatable && attempt < this.maxRetries) { await this.sleep(500 * 2 ** attempt); continue; }
         throw new StorageUnavailableError('Não foi possível falar com o fluxo do Power Automate.');
       }
       if (res.status >= 200 && res.status < 300) {
         const text = await res.text();
         return (text ? JSON.parse(text) : {}) as T;
       }
-      if (RETRYABLE.has(res.status) && attempt < this.maxRetries) {
+      if (RETRYABLE.has(res.status) && (repeatable || res.status === 429) && attempt < this.maxRetries) {
         const retryAfter = Number(res.headers.get('Retry-After'));
         await this.sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 60) * 1000 : 500 * 2 ** attempt);
         continue;
@@ -98,6 +115,8 @@ export class FlowTableTransport implements TableTransport {
 export interface FileTransport {
   upload(name: string, content: Uint8Array): Promise<string>;
   download(itemId: string): Promise<Uint8Array>;
+  /** Procura um arquivo da pasta de anexos pelo nome; null se não existir. */
+  find(name: string): Promise<{ id: string; size: number } | null>;
 }
 
 /** Arquivos na pasta CRM/Anexos do OneDrive pelo fluxo (conector OneDrive for Business). */
@@ -113,5 +132,17 @@ export class FlowFileTransport implements FileTransport {
   async download(itemId: string) {
     const res = await this.client.call<{ contentBase64?: string }>({ action: 'download', itemId });
     return new Uint8Array(Buffer.from(res.contentBase64 ?? '', 'base64'));
+  }
+
+  async find(name: string) {
+    try {
+      const res = await this.client.call<{ id?: string; size?: number | string }>({ action: 'find', name });
+      if (!res.id) throw new StorageUnavailableError('O fluxo não devolveu o identificador do arquivo.');
+      return { id: res.id, size: Number(res.size) };
+    } catch (error) {
+      if (error instanceof FlowError && error.status === 404) return null;
+      if (error instanceof FlowError && error.status === 400) throw new FlowActionMissingError('find');
+      throw error;
+    }
   }
 }
