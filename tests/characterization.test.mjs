@@ -16,9 +16,9 @@ import { startServer, json } from './helpers/server.mjs';
 
 const PREVIEW_USER = { id: 'ai-studio-preview', name: 'Administrador (preview)', email: 'preview@local.test', role: 'admin', active: true };
 
-describe('modo desenvolvimento (NODE_ENV diferente de production)', () => {
+describe('modo desenvolvimento com bypass explicitamente habilitado', () => {
   let srv;
-  before(async () => { srv = await startServer(); });
+  before(async () => { srv = await startServer({ env: { NODE_ENV: 'development', CRM_DEV_AUTH_BYPASS: 'true' } }); });
   after(async () => { await srv?.stop(); });
 
   test('GET /api/health é público e informa WhatsApp desconectado', async () => {
@@ -32,7 +32,7 @@ describe('modo desenvolvimento (NODE_ENV diferente de production)', () => {
     assert.equal(body.socketAvailable, true);
   });
 
-  test('COMPORTAMENTO ATUAL: /api/auth/me devolve o administrador de preview sem login', async () => {
+  test('bypass explícito: /api/auth/me devolve o administrador de preview', async () => {
     const res = await fetch(srv.base + '/api/auth/me');
     assert.equal(res.status, 200);
     assert.deepEqual((await json(res)).user, PREVIEW_USER);
@@ -135,7 +135,7 @@ describe('modo desenvolvimento (NODE_ENV diferente de production)', () => {
     assert.match(await res.text(), /<div id="root">/);
   });
 
-  test('COMPORTAMENTO ATUAL: Socket.IO aceita cliente sem login e envia status e histórico', async () => {
+  test('bypass explícito: Socket.IO aceita preview e envia status e histórico', async () => {
     const events = await new Promise((resolve, reject) => {
       const seen = {};
       const client = io(srv.base, { transports: ['websocket'], reconnection: false });
@@ -197,4 +197,53 @@ describe('modo produção (NODE_ENV=production), sem credenciais do Firestore', 
   // Falha registrada na auditoria (risco R2). Não é reproduzida aqui porque
   // derruba o processo; será coberta quando a Fundação Segura corrigir o problema.
   test.todo('login, /api/users ou qualquer cookie sem Firestore disponível derrubam o processo (R2)');
+});
+
+
+describe('autenticação obrigatória sem bypass explícito', () => {
+  for (const nodeEnv of ['development', 'test']) {
+    test(`HTTP e Socket.IO exigem sessão com NODE_ENV=${nodeEnv}`, async () => {
+      const srv = await startServer({ env: { NODE_ENV: nodeEnv, CRM_DEV_AUTH_BYPASS: '' } });
+      try {
+        const me = await fetch(srv.base + '/api/auth/me');
+        assert.equal(me.status, 401);
+        assert.deepEqual(await json(me), { user: null });
+
+        const protectedRoute = await fetch(srv.base + '/api/conversations');
+        assert.equal(protectedRoute.status, 401);
+
+        const socketError = await new Promise(resolve => {
+          const client = io(srv.base, { transports: ['websocket'], reconnection: false });
+          const timer = setTimeout(() => finish(new Error('timeout')), 10_000);
+          const finish = value => { clearTimeout(timer); client.close(); resolve(value); };
+          client.on('connect', () => finish(null));
+          client.on('connect_error', finish);
+        });
+        assert.ok(socketError, 'Socket.IO deveria recusar conexão sem sessão');
+        assert.equal(socketError.message, 'Não autenticado');
+        assert.ok(srv.alive, srv.output);
+      } finally {
+        await srv.stop();
+      }
+    });
+  }
+
+
+  test('flag não habilita bypass quando NODE_ENV não é development', async () => {
+    const srv = await startServer({ env: { NODE_ENV: 'test', CRM_DEV_AUTH_BYPASS: 'true' } });
+    try {
+      const response = await fetch(srv.base + '/api/auth/me');
+      assert.equal(response.status, 401);
+      assert.deepEqual(await json(response), { user: null });
+    } finally {
+      await srv.stop();
+    }
+  });
+
+  test('produção recusa iniciar quando CRM_DEV_AUTH_BYPASS=true', async () => {
+    await assert.rejects(
+      () => startServer({ env: { NODE_ENV: 'production', CRM_DEV_AUTH_BYPASS: 'true' } }),
+      /CRM_DEV_AUTH_BYPASS=true não é permitido/
+    );
+  });
 });

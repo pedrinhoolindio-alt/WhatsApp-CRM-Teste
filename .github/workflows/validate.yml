@@ -20,7 +20,11 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Verificação de tipos
         run: npm run lint
-      - name: Build
+      - name: Build de desenvolvimento com bypass explicitamente habilitado
+        run: npm run build:dev
+        env:
+          CRM_DEV_AUTH_BYPASS: 'true'
+      - name: Build de produção (bypass desabilitado)
         run: npm run build
       - name: Testes de caracterização
         run: npm test

@@ -793,7 +793,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 type AuthUser = { id: string; name: string; email: string; role: 'admin' | 'supervisor' | 'agent'; active: boolean };
 
 export default function App() {
-  const previewAuthDisabled = import.meta.env.DEV;
+  const previewAuthDisabled = __CRM_DEV_AUTH_BYPASS__;
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checking, setChecking] = useState(true);
   const [email, setEmail] = useState('');
