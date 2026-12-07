@@ -37,7 +37,7 @@ app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
 // O bypass nunca é inferido de NODE_ENV: exige opt-in explícito e é proibido em produção.
-const AUTH_DISABLED = process.env.CRM_DEV_AUTH_BYPASS === 'true';
+const AUTH_DISABLED = process.env.NODE_ENV === 'development' && process.env.CRM_DEV_AUTH_BYPASS === 'true';
 if (AUTH_DISABLED && process.env.NODE_ENV === 'production') {
   throw new Error('CRM_DEV_AUTH_BYPASS=true não é permitido com NODE_ENV=production.');
 }
@@ -1492,9 +1492,6 @@ io.on('connection', (socket) => {
 });
 
 async function startServer() {
-  if (AUTH_DISABLED && process.env.NODE_ENV === 'production') {
-    throw new Error('CRM_DEV_AUTH_BYPASS=true não é permitido com NODE_ENV=production.');
-  }
   initAuthStore().catch((error) => {
     console.error('[CRM Auth] Falha ao inicializar autenticação no Firestore:', error instanceof Error ? error.message : error);
   });
