@@ -10,7 +10,8 @@
     "lint": "tsc --noEmit",
     "test": "node --test --test-concurrency=1 tests/*.test.mjs",
     "postinstall": "node scripts/patch-baileys-media-stream.mjs",
-    "start:prod": "node scripts/run-server.mjs production"
+    "start:prod": "node scripts/run-server.mjs production",
+    "build:dev": "tsc -b && vite build --mode development"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.3.4",
