@@ -1,0 +1,198 @@
+// Testes de caracterização (Fase 0).
+//
+// Eles registram o comportamento ATUAL do sistema em 07/12/2026, commit 5a0742f,
+// sem julgar se é o comportamento desejado. Quando uma etapa futura mudar algo de
+// propósito, o teste correspondente deve ser atualizado no mesmo PR, com a mudança
+// explicada. Itens marcados "COMPORTAMENTO ATUAL" que parecem falhas estão listados em
+// docs/auditoria/comportamento-atual.md e NÃO foram corrigidos nesta etapa.
+//
+// Os testes não usam credenciais, não conectam o WhatsApp e não enviam mensagens.
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import path from 'node:path';
+import { io } from 'socket.io-client';
+import { startServer, json } from './helpers/server.mjs';
+
+const PREVIEW_USER = { id: 'ai-studio-preview', name: 'Administrador (preview)', email: 'preview@local.test', role: 'admin', active: true };
+
+describe('modo desenvolvimento (NODE_ENV diferente de production)', () => {
+  let srv;
+  before(async () => { srv = await startServer(); });
+  after(async () => { await srv?.stop(); });
+
+  test('GET /api/health é público e informa WhatsApp desconectado', async () => {
+    const res = await fetch(srv.base + '/api/health');
+    assert.equal(res.status, 200);
+    const body = await json(res);
+    assert.equal(body.ok, true);
+    assert.equal(body.connected, false);
+    assert.equal(body.connecting, false);
+    assert.equal(body.hasQr, false);
+    assert.equal(body.socketAvailable, true);
+  });
+
+  test('COMPORTAMENTO ATUAL: /api/auth/me devolve o administrador de preview sem login', async () => {
+    const res = await fetch(srv.base + '/api/auth/me');
+    assert.equal(res.status, 200);
+    assert.deepEqual((await json(res)).user, PREVIEW_USER);
+  });
+
+  test('GET /api/conversations começa vazio (conversas ficam só em memória)', async () => {
+    const res = await fetch(srv.base + '/api/conversations');
+    assert.equal(res.status, 200);
+    assert.deepEqual(await json(res), []);
+  });
+
+  test('GET /api/contacts começa vazio', async () => {
+    const res = await fetch(srv.base + '/api/contacts');
+    assert.equal(res.status, 200);
+    assert.deepEqual(await json(res), []);
+  });
+
+  test('envio de texto com WhatsApp desconectado responde 409', async () => {
+    const res = await fetch(srv.base + '/api/messages/send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'teste', to: '5585999990000' })
+    });
+    assert.equal(res.status, 409);
+    assert.equal((await json(res)).error, 'WhatsApp não está conectado.');
+  });
+
+  test('envio de anexo com WhatsApp desconectado responde 409', async () => {
+    const res = await fetch(srv.base + '/api/messages/send-media?to=5585999990000', {
+      method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'arquivo ficticio'
+    });
+    assert.equal(res.status, 409);
+  });
+
+  test('iniciar conversa com WhatsApp desconectado responde 409', async () => {
+    const res = await fetch(srv.base + '/api/contacts/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '5585999990000' })
+    });
+    assert.equal(res.status, 409);
+  });
+
+  test('editar contato sem trocar telefone grava em data/contacts.json', async () => {
+    const res = await fetch(srv.base + '/api/contacts/' + encodeURIComponent('5585999990001@s.whatsapp.net'), {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ crmName: 'Contato Ficticio' })
+    });
+    assert.equal(res.status, 200);
+    const body = await json(res);
+    assert.equal(body.ok, true);
+    assert.equal(body.name, 'Contato Ficticio');
+    assert.equal(body.contact.phone, '5585999990001');
+    assert.equal(body.contact.id, '5585999990001');
+
+    const file = path.join(srv.dataDir, 'contacts.json');
+    assert.ok(existsSync(file), 'contacts.json deveria existir');
+    const saved = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].crmName, 'Contato Ficticio');
+
+    const list = await json(await fetch(srv.base + '/api/contacts'));
+    assert.equal(list.length, 1);
+  });
+
+  test('editar contato com telefone inválido responde 400', async () => {
+    const res = await fetch(srv.base + '/api/contacts/abc', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ crmName: 'X', phone: '123' })
+    });
+    assert.equal(res.status, 400);
+  });
+
+  test('assumir, transferir e mudar status de conversa inexistente responde 404', async () => {
+    for (const action of ['claim', 'assign', 'status']) {
+      const res = await fetch(srv.base + '/api/conversations/inexistente/' + action, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+      });
+      assert.equal(res.status, 404, action);
+    }
+  });
+
+  test('anexo com id inválido responde 400 e id desconhecido responde 404', async () => {
+    assert.equal((await fetch(srv.base + '/api/media/abc')).status, 400);
+    assert.equal((await fetch(srv.base + '/api/media/00000000-0000-0000-0000-000000000000')).status, 404);
+  });
+
+  test('COMPORTAMENTO ATUAL: rotas de campanhas não estão ligadas ao servidor', async () => {
+    const res = await fetch(srv.base + '/api/campaigns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(res.status, 404);
+  });
+
+  test('desconectar sem sessão ativa responde ok', async () => {
+    const res = await fetch(srv.base + '/api/whatsapp/disconnect', { method: 'POST' });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await json(res), { ok: true });
+  });
+
+  test('rotas desconhecidas fora de /api devolvem a página do app (SPA)', async () => {
+    const res = await fetch(srv.base + '/qualquer-rota');
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /<div id="root">/);
+  });
+
+  test('COMPORTAMENTO ATUAL: Socket.IO aceita cliente sem login e envia status e histórico', async () => {
+    const events = await new Promise((resolve, reject) => {
+      const seen = {};
+      const client = io(srv.base, { transports: ['websocket'], reconnection: false });
+      client.on('whatsapp:status', payload => { seen.status = payload; });
+      client.on('whatsapp:history', payload => { seen.history = payload; client.close(); resolve(seen); });
+      client.on('connect_error', error => { client.close(); reject(error); });
+      setTimeout(() => { client.close(); reject(new Error('sem eventos em 10s')); }, 10_000);
+    });
+    assert.deepEqual(events.status, { connected: false, connecting: false, status: 'disconnected' });
+    assert.deepEqual(events.history, []);
+  });
+
+  test('o servidor continua de pé depois de todas as chamadas acima', () => {
+    assert.ok(srv.alive, srv.output);
+  });
+});
+
+describe('modo produção (NODE_ENV=production), sem credenciais do Firestore', () => {
+  let srv;
+  before(async () => { srv = await startServer({ env: { NODE_ENV: 'production' } }); });
+  after(async () => { await srv?.stop(); });
+
+  test('GET /api/health continua público', async () => {
+    const res = await fetch(srv.base + '/api/health');
+    assert.equal(res.status, 200);
+  });
+
+  test('/api/auth/me sem cookie responde 401', async () => {
+    const res = await fetch(srv.base + '/api/auth/me');
+    assert.equal(res.status, 401);
+    assert.deepEqual(await json(res), { user: null });
+  });
+
+  test('rotas protegidas sem cookie respondem 401', async () => {
+    for (const route of ['/api/conversations', '/api/contacts']) {
+      const res = await fetch(srv.base + route);
+      assert.equal(res.status, 401, route);
+      assert.equal((await json(res)).error, 'Sessão expirada. Entre novamente.');
+    }
+  });
+
+  test('Socket.IO sem cookie é recusado', async () => {
+    const error = await new Promise(resolve => {
+      const client = io(srv.base, { transports: ['websocket'], reconnection: false });
+      client.on('connect', () => { client.close(); resolve(null); });
+      client.on('connect_error', err => { client.close(); resolve(err); });
+      setTimeout(() => { client.close(); resolve(new Error('timeout')); }, 10_000);
+    });
+    assert.ok(error, 'deveria recusar a conexão');
+    assert.equal(error.message, 'Não autenticado');
+  });
+
+  test('o servidor continua de pé depois das chamadas sem cookie', () => {
+    assert.ok(srv.alive, srv.output);
+  });
+
+  // Falha registrada na auditoria (risco R2). Não é reproduzida aqui porque
+  // derruba o processo; será coberta quando a Fundação Segura corrigir o problema.
+  test.todo('login, /api/users ou qualquer cookie sem Firestore disponível derrubam o processo (R2)');
+});

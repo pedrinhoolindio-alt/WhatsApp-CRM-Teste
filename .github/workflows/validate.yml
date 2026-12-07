@@ -1,18 +1,25 @@
 name: Validate CRM
 
+# Roda em todo pull request e em todo push na main.
+# Nenhum passo usa credenciais, conecta o WhatsApp ou envia mensagens.
 on:
   pull_request:
-    branches: [main]
   push:
-    branches: [fix/contatos-canais-envio, fix/validacao-jid-e-contatos, feat/cadastro-e-reconhecimento-contatos, feat/contato-ativo-e-inbox-append]
+    branches: [main]
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
       - run: npm install --no-audit --no-fund
-      - run: npm run build
+      - name: Verificação de tipos
+        run: npm run lint
+      - name: Build
+        run: npm run build
+      - name: Testes de caracterização
+        run: npm test
