@@ -14,7 +14,7 @@
 - **Segurança:** nenhum controle novo nesta etapa. 1 risco crítico e 5 altos registrados (seção 3), nenhum corrigido, aguardando autorização.
 - **Testes:** `npm test` → 21 passam, 0 falham, 1 pendente (todo do risco R2). Duração ~14 s.
 - **Build:** `npm run lint` ok (tsc sem erros); `npm run build` ok (vite, 1606 módulos, JS 242 kB).
-- **Pendências:** decisões da seção 6; destino dos 7 PRs abertos antigos (seção 5).
+- **Pendências:** decisões da seção 6; destino dos 7 PRs abertos antigos (seção 5); F0.1 (remoção do `bun.lock` após validar o AI Studio).
 - **Commit:** ver o PR desta etapa.
 - **Próxima etapa recomendada:** Fase 1, tarefa F1.1 (fechar o bypass de autenticação), depois da revisão deste relatório.
 
@@ -79,7 +79,7 @@ Ordenados por gravidade. Nenhum foi corrigido.
 | R10 | Médio | O motor de campanhas e `docs/CAMPAIGNS_API.md` descrevem uma API que **não está ativa**. O commit `21bb083`, intitulado "remove development preview authentication", também removeu a ligação das campanhas e a dependência `@google-cloud/firestore` (o `engine.ts` só compila porque o pacote vem junto com o firebase-admin). | `git show 21bb083` |
 | R11 | Médio | Baileys é uma biblioteca não oficial, em versão *release candidate*, com patch aplicado no `postinstall`. Existe risco de bloqueio do número e de quebra quando o WhatsApp mudar. | `package.json`, `scripts/` |
 | R12 | Baixo | `npm audit`: 3 vulnerabilidades altas em `ws` via `socket.io-client` (usado só no navegador; impacto real baixo). | `npm audit --omit=dev` |
-| R13 | Baixo | Builds não reproduzíveis (sem `package-lock.json`; o CI usava `npm install` e o repositório só tinha `bun.lock`). **Tratado neste PR:** npm padronizado, `package-lock.json` versionado e CI com `npm ci`. O `bun.lock` continua no repositório até vocês confirmarem a remoção. | `.github/workflows/validate.yml` |
+| R13 | Baixo | Builds não reproduzíveis (sem `package-lock.json`; o CI usava `npm install` e o repositório só tinha `bun.lock`). **Tratado neste PR (decisão do proprietário no PR #42):** npm é o gerenciador oficial do CI e dos comandos documentados; `package-lock.json` é o lockfile usado pelo `npm ci`; `bun.lock` permanece temporariamente por compatibilidade não verificada com o Google AI Studio e não é usado pelo workflow. A remoção fica para a tarefa F0.1. | `.github/workflows/validate.yml` |
 | R14a | Médio | `firebase-admin` 14 exige **Node 22 ou superior**, mas o README e o CI usavam Node 20. Em Node 20 a verificação de tipos falha em `src/auth.ts` (8 erros). Corrigido só no CI deste PR (Node 22); o ambiente de produção precisa ser conferido. | log do CI do PR #42, primeira execução |
 | R14 | Baixo | O README está desatualizado (também cita Node 20): cita a porta 3001, o script `npm run server` (que não existe) e o arquivo `data/crm-auth.json` (substituído pelo Firestore). | `README.md` |
 | R15 | Baixo | Todo o frontend está em um único componente de 860 linhas, o que dificulta testar e evoluir as telas. | `src/App.tsx` |
@@ -143,6 +143,12 @@ Cada tarefa é um PR pequeno; todos passam pelo CI e pela revisão do ChatGPT an
 | **F1.7** Contexto de organização + autorização por permissão no servidor | F1.6 | Testes de isolamento: um usuário da organização A não lê nem altera nada da organização B, mesmo enviando o id de B. |
 | **F1.8** Migrar contatos, atribuições e conversas para o banco (um PR por entidade) | F1.7 | O histórico sobrevive a reinício; os scripts de importação são idempotentes; os testes de caracterização equivalentes continuam passando. |
 | **F1.9** Auditoria das ações principais | F1.7 | Login, transferência, edição de contato e conexão do WhatsApp geram registro consultável pelo admin. |
+
+### Tarefa separada da Fase 0
+
+| Tarefa | Depende de | Critério de aceite |
+|---|---|---|
+| **F0.1** Remover o `bun.lock` em PR próprio | validação do fluxo real do AI Studio sem o arquivo | Importação, instalação de dependências e inicialização do app no AI Studio funcionam sem `bun.lock`, com o resultado documentado no PR. |
 
 ## 7. Informações e credenciais necessárias mais adiante
 
