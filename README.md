@@ -16,7 +16,7 @@ Protótipo de painel de atendimento WhatsApp com interface web, QR Code, recebim
 
 ## Requisitos
 
-- Node.js 20 ou superior.
+- Node.js 22 ou superior (exigido pelo `firebase-admin` 14; é a versão usada no CI).
 - npm.
 - Um ambiente de servidor que permita conexões de saída e mantenha arquivos locais.
 

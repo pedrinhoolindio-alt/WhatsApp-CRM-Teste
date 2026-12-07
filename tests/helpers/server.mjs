@@ -1,0 +1,90 @@
+// Sobe o server.ts real em uma porta livre, com diretórios de dados temporários
+// e sem sessão do WhatsApp. Nenhuma credencial é usada; nenhuma mensagem é enviada.
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+async function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+export async function startServer({ env = {} } = {}) {
+  const port = await freePort();
+  const workDir = mkdtempSync(path.join(tmpdir(), 'crm-test-'));
+  const dataDir = path.join(workDir, 'data');
+  const authDir = path.join(workDir, 'baileys');
+  const childEnv = {
+    ...process.env,
+    PORT: String(port),
+    CRM_DATA_DIR: dataDir,
+    WHATSAPP_AUTH_DIR: authDir,
+    // Impede que o SDK do Google procure credenciais reais da máquina.
+    GOOGLE_APPLICATION_CREDENTIALS: '',
+    ...env
+  };
+  if (!('NODE_ENV' in env)) delete childEnv.NODE_ENV;
+
+  const child = spawn(process.execPath, [path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'server.ts'], {
+    cwd: ROOT,
+    env: childEnv,
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { output += chunk; });
+
+  const base = `http://127.0.0.1:${port}`;
+  const deadline = Date.now() + 60_000;
+  let ready = false;
+  while (!ready && Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      rmSync(workDir, { recursive: true, force: true });
+      throw new Error('Servidor encerrou ao iniciar:\n' + output);
+    }
+    try {
+      const response = await fetch(base + '/api/health');
+      ready = response.ok;
+    } catch { /* ainda subindo */ }
+    if (!ready) await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  if (!ready) {
+    child.kill('SIGKILL');
+    rmSync(workDir, { recursive: true, force: true });
+    throw new Error('Servidor não ficou pronto em 60 segundos:\n' + output);
+  }
+
+  return {
+    base,
+    dataDir,
+    get output() { return output; },
+    get alive() { return child.exitCode === null; },
+    async stop() {
+      if (child.exitCode === null) {
+        child.kill('SIGTERM');
+        await new Promise(resolve => {
+          const timer = setTimeout(resolve, 5000);
+          child.once('exit', () => { clearTimeout(timer); resolve(); });
+        });
+      }
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  };
+}
+
+export async function json(response) {
+  const text = await response.text();
+  try { return JSON.parse(text); } catch { return text; }
+}
