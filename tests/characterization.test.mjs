@@ -228,6 +228,18 @@ describe('autenticação obrigatória sem bypass explícito', () => {
     });
   }
 
+
+  test('flag não habilita bypass quando NODE_ENV não é development', async () => {
+    const srv = await startServer({ env: { NODE_ENV: 'test', CRM_DEV_AUTH_BYPASS: 'true' } });
+    try {
+      const response = await fetch(srv.base + '/api/auth/me');
+      assert.equal(response.status, 401);
+      assert.deepEqual(await json(response), { user: null });
+    } finally {
+      await srv.stop();
+    }
+  });
+
   test('produção recusa iniciar quando CRM_DEV_AUTH_BYPASS=true', async () => {
     await assert.rejects(
       () => startServer({ env: { NODE_ENV: 'production', CRM_DEV_AUTH_BYPASS: 'true' } }),
