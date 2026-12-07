@@ -1,0 +1,328 @@
+{
+  "name": "3f6d2a1e-6c1b-4f5e-9a2d-7b8c0e1f2a3b",
+  "id": "/providers/Microsoft.Flow/flows/3f6d2a1e-6c1b-4f5e-9a2d-7b8c0e1f2a3b",
+  "type": "Microsoft.Flow/flows",
+  "properties": {
+    "apiId": "/providers/Microsoft.PowerApps/apis/shared_logicflows",
+    "displayName": "CRM - Armazenamento",
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        }
+      },
+      "triggers": {
+        "manual": {
+          "type": "Request",
+          "kind": "Http",
+          "inputs": {
+            "method": "POST",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string"
+                },
+                "table": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "row": {
+                  "type": "object"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "contentBase64": {
+                  "type": "string"
+                },
+                "itemId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action"
+              ]
+            }
+          }
+        }
+      },
+      "actions": {
+        "Escolher_acao": {
+          "type": "Switch",
+          "expression": "@triggerBody()?['action']",
+          "cases": {
+            "listar": {
+              "case": "list",
+              "actions": {
+                "Listar_linhas": {
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_excelonlinebusiness",
+                      "operationId": "GetItems",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
+                    },
+                    "parameters": {
+                      "source": "me",
+                      "drive": "ESCOLHA-O-ONEDRIVE",
+                      "file": "ESCOLHA-A-PLANILHA-crm-dados.xlsx",
+                      "table": "@triggerBody()?['table']"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  },
+                  "runtimeConfiguration": {
+                    "paginationPolicy": {
+                      "minimumItemCount": 100000
+                    }
+                  }
+                },
+                "Responder_linhas": {
+                  "type": "Response",
+                  "kind": "Http",
+                  "inputs": {
+                    "statusCode": 200,
+                    "headers": {
+                      "Content-Type": "application/json"
+                    },
+                    "body": {
+                      "rows": "@body('Listar_linhas')?['value']"
+                    }
+                  },
+                  "runAfter": {
+                    "Listar_linhas": [
+                      "Succeeded"
+                    ]
+                  }
+                }
+              }
+            },
+            "incluir": {
+              "case": "add",
+              "actions": {
+                "Incluir_linha": {
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_excelonlinebusiness",
+                      "operationId": "AddRowV2",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
+                    },
+                    "parameters": {
+                      "source": "me",
+                      "drive": "ESCOLHA-O-ONEDRIVE",
+                      "file": "ESCOLHA-A-PLANILHA-crm-dados.xlsx",
+                      "table": "@triggerBody()?['table']",
+                      "item": "@triggerBody()?['row']"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                },
+                "Responder_inclusao": {
+                  "type": "Response",
+                  "kind": "Http",
+                  "inputs": {
+                    "statusCode": 200,
+                    "headers": {
+                      "Content-Type": "application/json"
+                    },
+                    "body": {
+                      "ok": true
+                    }
+                  },
+                  "runAfter": {
+                    "Incluir_linha": [
+                      "Succeeded"
+                    ]
+                  }
+                }
+              }
+            },
+            "atualizar": {
+              "case": "update",
+              "actions": {
+                "Atualizar_linha": {
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_excelonlinebusiness",
+                      "operationId": "PatchItem",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
+                    },
+                    "parameters": {
+                      "source": "me",
+                      "drive": "ESCOLHA-O-ONEDRIVE",
+                      "file": "ESCOLHA-A-PLANILHA-crm-dados.xlsx",
+                      "table": "@triggerBody()?['table']",
+                      "idColumn": "rowKey",
+                      "id": "@triggerBody()?['key']",
+                      "item": "@triggerBody()?['row']"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                },
+                "Responder_atualizacao": {
+                  "type": "Response",
+                  "kind": "Http",
+                  "inputs": {
+                    "statusCode": 200,
+                    "headers": {
+                      "Content-Type": "application/json"
+                    },
+                    "body": {
+                      "ok": true
+                    }
+                  },
+                  "runAfter": {
+                    "Atualizar_linha": [
+                      "Succeeded"
+                    ]
+                  }
+                }
+              }
+            },
+            "enviar_arquivo": {
+              "case": "upload",
+              "actions": {
+                "Criar_arquivo": {
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_onedriveforbusiness",
+                      "operationId": "CreateFile",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness"
+                    },
+                    "parameters": {
+                      "folderPath": "/CRM/Anexos",
+                      "name": "@triggerBody()?['name']",
+                      "body": "@base64ToBinary(triggerBody()?['contentBase64'])"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                },
+                "Responder_arquivo": {
+                  "type": "Response",
+                  "kind": "Http",
+                  "inputs": {
+                    "statusCode": 200,
+                    "headers": {
+                      "Content-Type": "application/json"
+                    },
+                    "body": {
+                      "id": "@body('Criar_arquivo')?['Id']"
+                    }
+                  },
+                  "runAfter": {
+                    "Criar_arquivo": [
+                      "Succeeded"
+                    ]
+                  }
+                }
+              }
+            },
+            "baixar_arquivo": {
+              "case": "download",
+              "actions": {
+                "Obter_conteudo": {
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_onedriveforbusiness",
+                      "operationId": "GetFileContent",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness"
+                    },
+                    "parameters": {
+                      "id": "@triggerBody()?['itemId']",
+                      "inferContentType": false
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                },
+                "Responder_conteudo": {
+                  "type": "Response",
+                  "kind": "Http",
+                  "inputs": {
+                    "statusCode": 200,
+                    "headers": {
+                      "Content-Type": "application/json"
+                    },
+                    "body": {
+                      "contentBase64": "@body('Obter_conteudo')?['$content']"
+                    }
+                  },
+                  "runAfter": {
+                    "Obter_conteudo": [
+                      "Succeeded"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "actions": {
+              "Responder_acao_invalida": {
+                "type": "Response",
+                "kind": "Http",
+                "inputs": {
+                  "statusCode": 400,
+                  "headers": {
+                    "Content-Type": "application/json"
+                  },
+                  "body": {
+                    "error": "acao_invalida"
+                  }
+                }
+              }
+            }
+          },
+          "runAfter": {}
+        },
+        "Responder_falha": {
+          "type": "Response",
+          "kind": "Http",
+          "inputs": {
+            "statusCode": 500,
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "error": "falha_no_fluxo"
+            }
+          },
+          "runAfter": {
+            "Escolher_acao": [
+              "Failed",
+              "TimedOut"
+            ]
+          }
+        }
+      },
+      "outputs": {}
+    },
+    "connectionReferences": {
+      "shared_excelonlinebusiness": {
+        "connectionName": "shared-excelonlinebu-crm",
+        "source": "Embedded",
+        "id": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness",
+        "tier": "NotSpecified"
+      },
+      "shared_onedriveforbusiness": {
+        "connectionName": "shared-onedriveforbu-crm",
+        "source": "Embedded",
+        "id": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness",
+        "tier": "NotSpecified"
+      }
+    },
+    "flowFailureAlertSubscribed": false
+  }
+}

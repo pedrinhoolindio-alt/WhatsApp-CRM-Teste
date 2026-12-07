@@ -10,19 +10,17 @@ import {
   type ActorContext, type AttachmentKind, type AttachmentRecord, type ContactRecord, type ConversationRecord,
   type MessageRecord, type Page, type PageRequest
 } from '../../persistence/types.js';
-import { ExcelTable } from './excel-table.js';
-import type { GraphClient } from './graph-client.js';
+import { ExcelTable, rowKeyOf, type TableTransport } from './excel-table.js';
+import type { FileTransport } from './power-automate.js';
 
 /** Limite de caracteres de uma célula do Excel é 32.767; guardamos com folga. */
 const MAX_CELL_TEXT = 32_000;
-const SIMPLE_UPLOAD_LIMIT = 4 * 1024 * 1024;
-const UPLOAD_CHUNK = 320 * 1024 * 10; // múltiplo de 320 KiB, como o Graph exige
 
 export const TABLE_COLUMNS = {
-  Contatos: ['organizationId', 'id', 'version', 'phone', 'jid', 'whatsappName', 'crmName', 'consentGranted', 'consentAt', 'consentSource', 'updatedAt'],
-  Conversas: ['organizationId', 'id', 'version', 'channel', 'contactId', 'phone', 'name', 'assignedTo', 'assignedName', 'assignedAt', 'status', 'pipelineStage', 'lastMessagePreview', 'lastActivityAt'],
-  Mensagens: ['organizationId', 'id', 'conversationId', 'externalId', 'direction', 'text', 'attachmentId', 'status', 'createdAt'],
-  Anexos: ['organizationId', 'id', 'kind', 'originalName', 'mimetype', 'size', 'sha256', 'createdAt', 'driveItemId']
+  Contatos: ['rowKey', 'organizationId', 'id', 'version', 'phone', 'jid', 'whatsappName', 'crmName', 'consentGranted', 'consentAt', 'consentSource', 'updatedAt'],
+  Conversas: ['rowKey', 'organizationId', 'id', 'version', 'channel', 'contactId', 'phone', 'name', 'assignedTo', 'assignedName', 'assignedAt', 'status', 'pipelineStage', 'lastMessagePreview', 'lastActivityAt'],
+  Mensagens: ['rowKey', 'organizationId', 'id', 'conversationId', 'externalId', 'direction', 'text', 'attachmentId', 'status', 'createdAt'],
+  Anexos: ['rowKey', 'organizationId', 'id', 'kind', 'originalName', 'mimetype', 'size', 'sha256', 'createdAt', 'driveItemId']
 } as const;
 
 const orNull = (value: string) => (value === '' ? null : value);
@@ -41,19 +39,20 @@ async function saveVersioned<T extends { id: string; version: string }>(
 ): Promise<T> {
   return table.exclusive(async () => {
     const rows = await table.readAll();
-    const existing = rows.find(row => row.record.organizationId === ctx.organizationId && row.record.id === input.id);
+    const key = rowKeyOf(ctx.organizationId, input.id);
+    const existing = rows.find(row => row.rowKey === key);
     if (existing && expectedVersion === undefined) throw new VersionConflictError();
     if (!existing && expectedVersion !== undefined) throw new NotFoundError();
-    if (existing && existing.record.version !== expectedVersion) throw new VersionConflictError();
+    if (existing && existing.version !== expectedVersion) throw new VersionConflictError();
     const record: Record<string, unknown> = { ...input, organizationId: ctx.organizationId, version: randomUUID() };
-    if (existing) await table.replaceAt(existing.index, record);
+    if (existing) await table.update(record);
     else await table.append(record);
     return toRecord(Object.fromEntries(table.columns.map(name => [name, record[name] === null || record[name] === undefined ? '' : String(record[name])])));
   });
 }
 
 async function rowsOf(table: ExcelTable, ctx: ActorContext) {
-  return (await table.readAll()).map(row => row.record).filter(row => row.organizationId === ctx.organizationId);
+  return (await table.readAll()).filter(row => row.organizationId === ctx.organizationId);
 }
 
 function toContact(row: Record<string, string>): ContactRecord {
@@ -127,10 +126,8 @@ export class ExcelMessageRepository implements MessageRepository {
   }
   async updateStatus(ctx: ActorContext, externalId: string, status: MessageRecord['status']) {
     await this.table.exclusive(async () => {
-      for (const row of await this.table.readAll()) {
-        if (row.record.organizationId === ctx.organizationId && row.record.externalId === externalId) {
-          await this.table.replaceAt(row.index, { ...row.record, status });
-        }
+      for (const row of await rowsOf(this.table, ctx)) {
+        if (row.externalId === externalId) await this.table.update({ ...row, status });
       }
     });
   }
@@ -143,15 +140,12 @@ export function safeFileName(name: string): string {
 }
 
 export class OneDriveAttachmentStore implements AttachmentStore {
-  constructor(private readonly client: GraphClient, private readonly table: ExcelTable, private readonly folderItemPath: string) {}
+  constructor(private readonly files: FileTransport, private readonly table: ExcelTable) {}
 
   async put(ctx: ActorContext, input: { id: string; kind: AttachmentKind; originalName: string; mimetype: string }, content: Uint8Array) {
-    const fileName = `${input.id}-${safeFileName(input.originalName)}`;
-    // Subpasta por organização: isola os arquivos e facilita permissões/retenção.
-    const target = `${this.folderItemPath}:/${encodeURIComponent(ctx.organizationId)}/${encodeURIComponent(fileName)}`;
-    const driveItemId = content.byteLength <= SIMPLE_UPLOAD_LIMIT
-      ? await this.uploadSmall(target, content)
-      : await this.uploadLarge(target, content);
+    // Prefixo da organização no nome: separa os arquivos de cada organização na pasta.
+    const fileName = `${safeFileName(ctx.organizationId)}--${input.id}-${safeFileName(input.originalName)}`;
+    const driveItemId = await this.files.upload(fileName, content);
     const record: AttachmentRecord = {
       ...input, organizationId: ctx.organizationId, size: content.byteLength,
       sha256: createHash('sha256').update(content).digest('hex'), createdAt: new Date().toISOString()
@@ -172,41 +166,24 @@ export class OneDriveAttachmentStore implements AttachmentStore {
   async read(ctx: ActorContext, id: string) {
     const row = (await rowsOf(this.table, ctx)).find(r => r.id === id);
     if (!row) return null;
-    return this.client.bytes('GET', `/me/drive/items/${encodeURIComponent(row.driveItemId)}/content`);
-  }
-
-  private async uploadSmall(target: string, content: Uint8Array): Promise<string> {
-    const res = await this.client.bytes('PUT', `${target}:/content?@microsoft.graph.conflictBehavior=fail`, content, { 'Content-Type': 'application/octet-stream' });
-    return (JSON.parse(new TextDecoder().decode(res)) as { id: string }).id;
-  }
-
-  private async uploadLarge(target: string, content: Uint8Array): Promise<string> {
-    const session = await this.client.json<{ uploadUrl: string }>('POST', `${target}:/createUploadSession`, { item: { '@microsoft.graph.conflictBehavior': 'fail' } });
-    let last: Uint8Array = new Uint8Array();
-    for (let start = 0; start < content.byteLength; start += UPLOAD_CHUNK) {
-      const end = Math.min(start + UPLOAD_CHUNK, content.byteLength);
-      last = await this.client.bytes('PUT', session.uploadUrl, content.subarray(start, end), {
-        'Content-Range': `bytes ${start}-${end - 1}/${content.byteLength}`
-      });
-    }
-    return (JSON.parse(new TextDecoder().decode(last)) as { id: string }).id;
+    const data = await this.files.download(row.driveItemId);
+    // Confere integridade: o arquivo devolvido precisa ter o mesmo hash gravado.
+    if (createHash('sha256').update(data).digest('hex') !== row.sha256) throw new Error('Anexo corrompido ou alterado fora do CRM.');
+    return data;
   }
 }
 
 export type OneDriveStorageOptions = {
-  client: GraphClient;
-  /** Caminho Graph da pasta de trabalho, ex.: /me/drive/items/{id} */
-  workbookPath: string;
-  /** Caminho Graph da pasta de imagens/anexos, ex.: /me/drive/items/{id} */
-  attachmentsFolderPath: string;
+  tables: TableTransport;
+  files: FileTransport;
 };
 
 export function createOneDriveRepositories(options: OneDriveStorageOptions) {
-  const table = (name: keyof typeof TABLE_COLUMNS) => new ExcelTable(options.client, options.workbookPath, name, TABLE_COLUMNS[name]);
+  const table = (name: keyof typeof TABLE_COLUMNS) => new ExcelTable(options.tables, name, TABLE_COLUMNS[name]);
   return {
     contacts: new ExcelContactRepository(table('Contatos')),
     conversations: new ExcelConversationRepository(table('Conversas')),
     messages: new ExcelMessageRepository(table('Mensagens')),
-    attachments: new OneDriveAttachmentStore(options.client, table('Anexos'), options.attachmentsFolderPath)
+    attachments: new OneDriveAttachmentStore(options.files, table('Anexos'))
   };
 }
