@@ -1,0 +1,89 @@
+{
+  "schema": "1.0",
+  "details": {
+    "displayName": "CRM - Armazenamento",
+    "description": "Grava e lê os dados do CRM na planilha crm-dados.xlsx e os anexos na pasta CRM/Anexos do OneDrive.",
+    "createdTime": "2026-12-07T17:00:00.0000000Z",
+    "packageTelemetryId": "136950a9-2baf-5255-a579-660781e243d1",
+    "creator": "CRM",
+    "sourceEnvironment": ""
+  },
+  "resources": {
+    "3c5ff069-b713-5ee7-a829-bb88fead24da": {
+      "id": "/providers/Microsoft.Flow/flows/3f6d2a1e-6c1b-4f5e-9a2d-7b8c0e1f2a3b",
+      "name": "3f6d2a1e-6c1b-4f5e-9a2d-7b8c0e1f2a3b",
+      "type": "Microsoft.Flow/flows",
+      "suggestedCreationType": "New",
+      "creationType": "Existing, New, Update",
+      "details": {
+        "displayName": "CRM - Armazenamento"
+      },
+      "configurableBy": "User",
+      "hierarchy": "Root",
+      "dependsOn": [
+        "42389598-ce35-5514-bfaa-ad1f556f4738",
+        "f7b6f962-2a64-5763-a429-31647a5a9258",
+        "2c40bf0a-e34d-5993-8714-ef4aa079549b",
+        "cbf0cf28-5d31-5c5d-98e4-eb7c534f812b"
+      ]
+    },
+    "42389598-ce35-5514-bfaa-ad1f556f4738": {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness",
+      "name": "shared_excelonlinebusiness",
+      "type": "Microsoft.PowerApps/apis",
+      "suggestedCreationType": "Existing",
+      "details": {
+        "displayName": "Excel Online (Business)",
+        "iconUri": "https://connectoricons-prod.azureedge.net/releases/v1.0.1000/1.0.1000.0/excelonlinebusiness/icon.png"
+      },
+      "configurableBy": "System",
+      "hierarchy": "Child",
+      "dependsOn": []
+    },
+    "f7b6f962-2a64-5763-a429-31647a5a9258": {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness/connections/shared-excelonlinebu-crm",
+      "name": "shared-excelonlinebu-crm",
+      "type": "Microsoft.PowerApps/apis/connections",
+      "suggestedCreationType": "Existing",
+      "creationType": "Existing",
+      "details": {
+        "displayName": "Excel Online (Business)",
+        "iconUri": "https://connectoricons-prod.azureedge.net/releases/v1.0.1000/1.0.1000.0/excelonlinebusiness/icon.png"
+      },
+      "configurableBy": "User",
+      "hierarchy": "Child",
+      "dependsOn": [
+        "42389598-ce35-5514-bfaa-ad1f556f4738"
+      ]
+    },
+    "2c40bf0a-e34d-5993-8714-ef4aa079549b": {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness",
+      "name": "shared_onedriveforbusiness",
+      "type": "Microsoft.PowerApps/apis",
+      "suggestedCreationType": "Existing",
+      "details": {
+        "displayName": "OneDrive for Business",
+        "iconUri": "https://connectoricons-prod.azureedge.net/releases/v1.0.1000/1.0.1000.0/onedriveforbusiness/icon.png"
+      },
+      "configurableBy": "System",
+      "hierarchy": "Child",
+      "dependsOn": []
+    },
+    "cbf0cf28-5d31-5c5d-98e4-eb7c534f812b": {
+      "id": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness/connections/shared-onedriveforbu-crm",
+      "name": "shared-onedriveforbu-crm",
+      "type": "Microsoft.PowerApps/apis/connections",
+      "suggestedCreationType": "Existing",
+      "creationType": "Existing",
+      "details": {
+        "displayName": "OneDrive for Business",
+        "iconUri": "https://connectoricons-prod.azureedge.net/releases/v1.0.1000/1.0.1000.0/onedriveforbusiness/icon.png"
+      },
+      "configurableBy": "User",
+      "hierarchy": "Child",
+      "dependsOn": [
+        "2c40bf0a-e34d-5993-8714-ef4aa079549b"
+      ]
+    }
+  }
+}
