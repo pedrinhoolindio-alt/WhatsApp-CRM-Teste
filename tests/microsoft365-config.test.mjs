@@ -46,9 +46,14 @@ describe('configuração Microsoft 365', () => {
     assert.equal(readMicrosoft365Config({ ...base, M365_REDIRECT_URI: 'http://crm.exemplo.invalid/cb' }).status, 'invalid');
     assert.equal(readMicrosoft365Config({ ...base, M365_REDIRECT_URI: 'http://localhost:3000/cb' }).status, 'ready');
   });
-  test('backend de armazenamento: padrão legacy; valor desconhecido é recusado', () => {
+  test('backend de armazenamento: mesma validação de src/storage/config.ts (legacy | planilhas)', () => {
     assert.equal(selectedStorageBackend({}), 'legacy');
-    assert.equal(selectedStorageBackend({ CRM_STORAGE_BACKEND: 'microsoft365' }), 'microsoft365');
+    assert.equal(selectedStorageBackend({
+      CRM_STORAGE_BACKEND: 'planilhas', CRM_ORGANIZATION_ID: 'senac-ce',
+      CRM_POWER_AUTOMATE_URL: 'https://fluxo.exemplo.invalid/x?sig=ficticia'
+    }), 'planilhas');
+    // "microsoft365" foi substituído por "planilhas" (ADR-001) e agora é recusado.
+    assert.throws(() => selectedStorageBackend({ CRM_STORAGE_BACKEND: 'microsoft365' }));
     assert.throws(() => selectedStorageBackend({ CRM_STORAGE_BACKEND: 'excel' }));
   });
 });
