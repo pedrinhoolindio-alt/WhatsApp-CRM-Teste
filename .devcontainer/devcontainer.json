@@ -1,0 +1,33 @@
+// Ambiente de desenvolvimento pelo navegador (GitHub Codespaces).
+// Passo a passo: docs/ambiente/codespaces.md
+// Nenhum segredo vai neste arquivo: valores ficam em "Codespaces secrets" do GitHub.
+{
+  "name": "WhatsApp CRM (Node 22)",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "hostRequirements": { "cpus": 2, "memory": "4gb" },
+  "postCreateCommand": "npm ci --no-audit --no-fund",
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "CRM", "onAutoForward": "notify" }
+  },
+  "containerEnv": {
+    "PORT": "3000"
+  },
+  "secrets": {
+    "CRM_DEV_AUTH_BYPASS": {
+      "description": "Opcional. 'true' pula o login no modo dev. Só com a porta 3000 privada (padrão do Codespaces)."
+    },
+    "FIREBASE_SERVICE_ACCOUNT_JSON": {
+      "description": "Opcional. JSON da conta de serviço do Firebase em uma linha, para testar o login de verdade."
+    },
+    "CRM_STORAGE_BACKEND": {
+      "description": "Opcional. 'planilhas' liga a cópia para o OneDrive; vazio mantém só arquivos locais."
+    },
+    "CRM_ORGANIZATION_ID": {
+      "description": "Obrigatório se CRM_STORAGE_BACKEND=planilhas. Ex.: senac-ce."
+    },
+    "CRM_POWER_AUTOMATE_URL": {
+      "description": "Obrigatório se CRM_STORAGE_BACKEND=planilhas. URL do gatilho do fluxo 'CRM - Armazenamento' (funciona como senha)."
+    }
+  }
+}
