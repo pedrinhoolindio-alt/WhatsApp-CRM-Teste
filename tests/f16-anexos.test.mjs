@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import express from 'express';
-import { verifyMediaFile, auditMediaStore, createMediaVerifier, sha256File } from '../src/crm/media-integrity.ts';
+import { verifyMediaFile, auditMediaStore, sha256File, trackPartialFile, isPartialFileActive } from '../src/crm/media-integrity.ts';
 import { mediaRoutes } from '../src/crm/routes/media.ts';
 import { loadMediaIndexFile, LocalStoreReadError } from '../src/crm/stores.ts';
 import { createIncomingHandlers } from '../src/whatsapp/incoming.ts';
@@ -54,17 +54,17 @@ describe('F1.6 — conferência de um anexo', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
-  test('a lembrança de arquivo conferido cai quando o arquivo muda', async () => {
+  test('link simbólico: diretório no caminho é recusado; arquivo final link não é seguido', async () => {
     const dir = tmp();
+    const outside = tmp();
     try {
-      const file = path.join(dir, ID_A + '.jpg');
-      fs.writeFileSync(file, 'abc');
-      const verify = createMediaVerifier(dir);
-      assert.equal((await verify(entry(ID_A, 'abc'))).state, 'ok');
-      assert.equal((await verify(entry(ID_A, 'abc'))).state, 'ok');
-      fs.writeFileSync(file, 'abX');
-      assert.equal((await verify(entry(ID_A, 'abc'))).state, 'hash_mismatch');
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      fs.writeFileSync(path.join(outside, 'segredo.jpg'), 'abc');
+      fs.symlinkSync(outside, path.join(dir, 'sub'));
+      assert.equal((await verifyMediaFile(dir, entry(ID_A, 'abc', { storageName: 'sub/segredo.jpg' }))).state, 'invalid_path');
+      assert.equal((await verifyMediaFile(dir, entry(ID_A, 'abc', { storageName: 'sub\\segredo.jpg' }))).state, 'invalid_path');
+      fs.symlinkSync(path.join(outside, 'segredo.jpg'), path.join(dir, ID_A + '.jpg'));
+      assert.equal((await verifyMediaFile(dir, entry(ID_A, 'abc'))).state, 'not_file');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
   });
 });
 
@@ -95,15 +95,31 @@ describe('F1.6 — índice de anexos', () => {
 
   test('anexo recebido do WhatsApp grava o hash do que foi salvo', async () => {
     const dir = tmp();
+    let activeDuringDownload = false;
+    let partialName = '';
     try {
       const mediaFiles = new Map();
       const handlers = createIncomingHandlers({
         mediaDir: dir, maxIncomingMediaBytes: 1024, mediaFiles, conversations: new Map(),
         persistMediaIndex: () => {}, processingIncomingMessageIds: new Set(),
         upsertContact: () => ({}), emitConversationEvent: () => {},
-        downloadMediaMessage: async () => Readable.from([Buffer.from('jp'), Buffer.from('eg')]), baileysLogger: {}
+        downloadMediaMessage: async () => Readable.from((async function* () {
+          yield Buffer.from('jp');
+          // Durante o download, o .part está registrado como ativo (a auditoria não o apaga).
+          // O arquivo .part é aberto de forma assíncrona: espera ele aparecer.
+          let partials = [];
+          for (let i = 0; i < 100 && !partials.length; i++) {
+            partials = fs.readdirSync(dir).filter(name => name.endsWith('.part'));
+            if (!partials.length) await new Promise(r => setTimeout(r, 10));
+          }
+          activeDuringDownload = partials.length === 1 && isPartialFileActive(partials[0]);
+          partialName = partials[0];
+          yield Buffer.from('eg');
+        })()), baileysLogger: {}
       });
       await handlers.downloadIncomingAttachment({ key: {}, message: { imageMessage: { mimetype: 'image/jpeg' } } }, {});
+      assert.equal(activeDuringDownload, true);
+      assert.equal(isPartialFileActive(partialName), false, 'registro liberado ao terminar');
       const [stored] = mediaFiles.values();
       assert.equal(stored.sha256, sha('jpeg'));
       assert.equal(await sha256File(path.join(dir, stored.storageName)), stored.sha256);
@@ -150,6 +166,69 @@ describe('F1.6 — download de anexo danificado', () => {
   });
 });
 
+describe('F1.6 — download entrega só os bytes conferidos', () => {
+  async function listen(dir, mediaFiles) {
+    const app = express();
+    app.use((req, _res, next) => { req.crmUser = { id: 'admin', role: 'admin' }; next(); });
+    app.use(mediaRoutes({ mediaDir: dir, mediaFiles, conversations: new Map(), canViewConversation: () => true }));
+    const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    return { base: `http://127.0.0.1:${server.address().port}`, close: () => new Promise(r => server.close(r)) };
+  }
+
+  /** Executa `change(file)` logo depois que a rota abre o arquivo (simula troca concorrente). */
+  async function withChangeAfterOpen(change, run) {
+    const original = fs.promises.open;
+    fs.promises.open = async (...args) => {
+      const handle = await original(...args);
+      if (String(args[0]).endsWith('.jpg')) change(String(args[0]), handle);
+      return handle;
+    };
+    try { return await run(); } finally { fs.promises.open = original; }
+  }
+
+  test('arquivo alterado no lugar, trocado por outro ou truncado depois de aberto: nenhum byte não conferido sai', async () => {
+    const dir = tmp();
+    const file = path.join(dir, ID_A + '.jpg');
+    const mediaFiles = new Map([[ID_A, entry(ID_A, 'abc')]]);
+    const srv = await listen(dir, mediaFiles);
+    try {
+      // Mesmo arquivo alterado no lugar após a abertura: o conteúdo lido não confere, 409.
+      fs.writeFileSync(file, 'abc');
+      let res = await withChangeAfterOpen(f => fs.writeFileSync(f, 'XYZ'), () => fetch(srv.base + '/api/media/' + ID_A));
+      assert.equal(res.status, 409);
+      assert.doesNotMatch(await res.text(), /XYZ/);
+
+      // Truncado após a abertura: 409, nada do arquivo vai na resposta.
+      fs.writeFileSync(file, 'abc');
+      res = await withChangeAfterOpen(f => fs.truncateSync(f, 1), () => fetch(srv.base + '/api/media/' + ID_A));
+      assert.equal(res.status, 409);
+
+      // Trocado por outro arquivo (rename) após a abertura: sai o arquivo aberto e conferido.
+      fs.writeFileSync(file, 'abc');
+      res = await withChangeAfterOpen(f => { fs.writeFileSync(f + '.novo', 'XYZ'); fs.renameSync(f + '.novo', f); }, () => fetch(srv.base + '/api/media/' + ID_A));
+      assert.equal(res.status, 200);
+      assert.equal(await res.text(), 'abc');
+      assert.equal(res.headers.get('content-length'), '3');
+      // O pedido seguinte vê o arquivo trocado e recusa.
+      assert.equal((await fetch(srv.base + '/api/media/' + ID_A)).status, 409);
+    } finally { await srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('anexo apontando para link simbólico ou diretório-link não é entregue', async () => {
+    const dir = tmp();
+    const outside = tmp();
+    fs.writeFileSync(path.join(outside, 'segredo.jpg'), 'abc');
+    fs.symlinkSync(outside, path.join(dir, 'sub'));
+    fs.symlinkSync(path.join(outside, 'segredo.jpg'), path.join(dir, ID_B + '.jpg'));
+    const mediaFiles = new Map([[ID_A, entry(ID_A, 'abc', { storageName: 'sub/segredo.jpg' })], [ID_B, entry(ID_B, 'abc')]]);
+    const srv = await listen(dir, mediaFiles);
+    try {
+      assert.equal((await fetch(srv.base + '/api/media/' + ID_A)).status, 400);
+      assert.equal((await fetch(srv.base + '/api/media/' + ID_B)).status, 404);
+    } finally { await srv.close(); fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
+  });
+});
+
 describe('F1.6 — auditoria da pasta de anexos', () => {
   test('relata ausentes, corrompidos e órfãos; calcula hash dos antigos; remove só .part parados', async () => {
     const dir = tmp();
@@ -163,13 +242,19 @@ describe('F1.6 — auditoria da pasta de anexos', () => {
       fs.writeFileSync(path.join(dir, 'sem-indice.jpg'), 'x');
       const stale = path.join(dir, 'parado.part');
       const fresh = path.join(dir, 'baixando.part');
+      const slowActive = path.join(dir, 'lento-ativo.part');
       fs.writeFileSync(stale, 'x');
       fs.writeFileSync(fresh, 'x');
+      fs.writeFileSync(slowActive, 'x');
       const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
       fs.utimesSync(stale, twoHoursAgo, twoHoursAgo);
+      // Download ativo há mais de uma hora sem gravar: continua registrado, não pode sumir.
+      fs.utimesSync(slowActive, twoHoursAgo, twoHoursAgo);
+      const release = trackPartialFile('lento-ativo.part');
       const before = JSON.stringify([...mediaFiles.values()]);
 
       const { report, hashes } = await auditMediaStore(dir, mediaFiles);
+      release();
       assert.equal(report.total, 4);
       assert.equal(report.ok, 2);
       assert.deepEqual(report.missing, [ID_B]);
@@ -178,7 +263,11 @@ describe('F1.6 — auditoria da pasta de anexos', () => {
       assert.equal(report.partialFilesRemoved, 1);
       assert.deepEqual([...hashes], [[ID_C, sha('old')]]);
       assert.equal(fs.existsSync(stale), false);
-      assert.equal(fs.existsSync(fresh), true, 'download em andamento não é apagado');
+      assert.equal(fs.existsSync(fresh), true, 'download recente não é apagado');
+      assert.equal(fs.existsSync(slowActive), true, 'download ativo antigo não é apagado');
+      // Depois que o download termina (registro liberado), o resto parado é removido.
+      assert.equal((await auditMediaStore(dir, mediaFiles)).report.partialFilesRemoved, 1);
+      assert.equal(fs.existsSync(slowActive), false);
       assert.equal(fs.existsSync(path.join(dir, 'sem-indice.jpg')), true, 'órfão não é apagado');
       assert.equal(JSON.stringify([...mediaFiles.values()]), before, 'a auditoria não altera o índice sozinha');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }

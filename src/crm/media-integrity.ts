@@ -3,7 +3,8 @@
 // um anexo, o servidor confere tamanho e hash: um arquivo trocado, truncado ou corrompido
 // nunca é entregue como se fosse o original. Na partida, uma auditoria lista anexos ausentes,
 // corrompidos e arquivos sem índice, e calcula o hash dos anexos antigos que ainda não o têm.
-// Nada é apagado, exceto restos de download interrompido (.part) com mais de uma hora.
+// Nada é apagado, exceto restos de download interrompido (.part) que não estão em andamento
+// e pararam há mais de uma hora. O download entrega exatamente os bytes conferidos.
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -40,56 +41,74 @@ export async function sha256File(filePath: string): Promise<string> {
   return hash.digest('hex');
 }
 
-/** Caminho do arquivo do anexo, ou null quando o nome escaparia da pasta de anexos. */
+/**
+ * Caminho do arquivo do anexo, ou null quando o nome não é um nome simples de arquivo.
+ * F1.6: só nomes sem separador são aceitos, então não há diretório intermediário dentro da
+ * pasta de anexos que possa ser um link para fora; o arquivo final é aberto com O_NOFOLLOW.
+ */
 export function mediaFilePath(mediaDir: string, media: Pick<StoredMediaAttachment, 'storageName'>) {
-  const root = path.resolve(mediaDir);
-  const filePath = path.resolve(mediaDir, media.storageName);
-  return filePath.startsWith(root + path.sep) ? filePath : null;
+  const name = media.storageName;
+  if (typeof name !== 'string' || !name || name === '.' || name === '..' || /[\\/\0]/.test(name)) return null;
+  return path.join(path.resolve(mediaDir), name);
 }
 
+const OPEN_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+
 /**
- * Confere um anexo contra o índice. 'unverified' = tamanho certo, mas o registro é anterior ao
- * hash; o sha256 calculado volta junto para quem quiser completá-lo.
+ * Abre o anexo uma única vez (sem seguir link) e confere pelo mesmo descritor.
+ * Com `keepBytes`, devolve em `bytes` exatamente o conteúdo que foi conferido: é o que a rota
+ * de download envia, então nada lido fora da conferência chega ao cliente, mesmo que o
+ * arquivo seja trocado ou truncado depois. Sem `keepBytes` (auditoria), só calcula o hash.
+ * 'unverified' = tamanho certo, mas o registro é anterior ao hash.
  */
-export async function verifyMediaFile(mediaDir: string, media: StoredMediaAttachment): Promise<MediaFileCheck> {
+export async function verifyMediaFile(mediaDir: string, media: StoredMediaAttachment, keepBytes = false): Promise<MediaFileCheck & { bytes?: Buffer }> {
   const filePath = mediaFilePath(mediaDir, media);
   if (!filePath) return { state: 'invalid_path', filePath: '' };
-  let stat: fs.Stats;
+  let handle: fs.promises.FileHandle;
   try {
-    stat = await fs.promises.lstat(filePath);
+    handle = await fs.promises.open(filePath, OPEN_FLAGS);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return { state: 'missing', filePath };
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOENT') return { state: 'missing', filePath };
+    if (code === 'ELOOP' || code === 'EISDIR' || code === 'ENOTDIR') return { state: 'not_file', filePath };
     throw error;
   }
-  if (!stat.isFile()) return { state: 'not_file', filePath };
-  if (stat.size !== media.size) return { state: 'size_mismatch', filePath };
-  const sha256 = await sha256File(filePath);
-  if (!media.sha256) return { state: 'unverified', filePath, sha256 };
-  return { state: sha256 === media.sha256 ? 'ok' : 'hash_mismatch', filePath, sha256 };
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) return { state: 'not_file', filePath };
+    if (stat.size !== media.size) return { state: 'size_mismatch', filePath };
+    const hash = createHash('sha256');
+    let length = 0;
+    let bytes: Buffer | undefined;
+    if (keepBytes) {
+      bytes = await handle.readFile();
+      hash.update(bytes);
+      length = bytes.length;
+    } else {
+      for await (const chunk of handle.createReadStream({ autoClose: false })) { hash.update(chunk as Buffer); length += (chunk as Buffer).length; }
+    }
+    // Truncado ou aumentado durante a leitura.
+    if (length !== media.size) return { state: 'size_mismatch', filePath };
+    const sha256 = hash.digest('hex');
+    if (!media.sha256) return { state: 'unverified', filePath, sha256, bytes };
+    if (sha256 !== media.sha256) return { state: 'hash_mismatch', filePath, sha256 };
+    return { state: 'ok', filePath, sha256, bytes };
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
- * Lembra os arquivos já conferidos (pelo inode, tamanho e data de alteração) para não recalcular
- * o hash a cada download. Qualquer alteração no arquivo invalida a lembrança.
+ * F1.6: downloads em andamento neste processo. O recebimento registra o nome do .part antes
+ * de criá-lo e tira ao terminar; a auditoria nunca apaga um nome registrado aqui.
  */
-export function createMediaVerifier(mediaDir: string) {
-  const verified = new Map<string, string>();
-  const fingerprint = (stat: fs.Stats) => `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
-  return async (media: StoredMediaAttachment): Promise<MediaFileCheck> => {
-    const filePath = mediaFilePath(mediaDir, media);
-    if (filePath) {
-      const stat = await fs.promises.lstat(filePath).catch(() => null);
-      if (stat?.isFile() && verified.get(media.id) === fingerprint(stat) + ':' + (media.sha256 ?? '')) return { state: media.sha256 ? 'ok' : 'unverified', filePath };
-    }
-    const check = await verifyMediaFile(mediaDir, media);
-    if (check.state === 'ok' || check.state === 'unverified') {
-      const stat = await fs.promises.lstat(check.filePath).catch(() => null);
-      if (stat?.isFile()) verified.set(media.id, fingerprint(stat) + ':' + (media.sha256 ?? ''));
-    } else {
-      verified.delete(media.id);
-    }
-    return check;
-  };
+const activePartials = new Set<string>();
+export function trackPartialFile(name: string) {
+  activePartials.add(name);
+  return () => { activePartials.delete(name); };
+}
+export function isPartialFileActive(name: string) {
+  return activePartials.has(name);
 }
 
 /**
@@ -118,8 +137,11 @@ export async function auditMediaStore(mediaDir: string, mediaFiles: Map<string, 
     if (referenced.has(entry.name)) continue;
     const fullPath = path.join(mediaDir, entry.name);
     if (entry.isFile() && entry.name.endsWith('.part')) {
-      const stat = await fs.promises.stat(fullPath).catch(() => null);
-      // Um download em andamento também usa .part: só remove os que pararam há mais de 1 hora.
+      // Download em andamento neste processo nunca é apagado, por mais antigo que seja.
+      if (isPartialFileActive(entry.name)) continue;
+      const stat = await fs.promises.lstat(fullPath).catch(() => null);
+      // Sem registro de download ativo: só remove o que parou há mais de 1 hora (proteção
+      // extra caso outro processo esteja usando a mesma pasta, o que não é suportado).
       if (stat && now - stat.mtimeMs > PARTIAL_MAX_AGE_MS) {
         await fs.promises.rm(fullPath, { force: true });
         report.partialFilesRemoved++;
