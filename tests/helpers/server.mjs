@@ -52,7 +52,10 @@ export async function startServer({ env = {}, workDir: givenWorkDir } = {}) {
   const child = spawn(process.execPath, [path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'server.ts'], {
     cwd: ROOT,
     env: childEnv,
-    stdio: ['ignore', 'pipe', 'pipe']
+    stdio: ['ignore', 'pipe', 'pipe'],
+    // Grupo de processos próprio: o tsx sobe o servidor num processo filho, e crash()
+    // precisa derrubar os dois de uma vez, como uma queda real.
+    detached: true
   });
   let output = '';
   child.stdout.on('data', chunk => { output += chunk; });
@@ -83,6 +86,23 @@ export async function startServer({ env = {}, workDir: givenWorkDir } = {}) {
     dataDir,
     get output() { return output; },
     get alive() { return child.exitCode === null; },
+    get exitCode() { return child.exitCode; },
+    /** Espera o processo terminar sozinho (ex.: falha na partida depois de pronto). */
+    async waitExit(ms = 10_000) {
+      if (child.exitCode !== null) return child.exitCode;
+      return new Promise(resolve => {
+        const timer = setTimeout(() => resolve(null), ms);
+        child.once('exit', code => { clearTimeout(timer); resolve(code); });
+      });
+    },
+    /** Derruba o processo sem desligamento limpo (simula queda/kill -9). Não apaga a pasta. */
+    async crash() {
+      if (child.exitCode === null) {
+        const exited = new Promise(resolve => child.once('exit', resolve));
+        try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+        await exited;
+      }
+    },
     async stop() {
       if (child.exitCode === null) {
         child.kill('SIGTERM');
