@@ -96,6 +96,41 @@ describe('F1.6 — reinicialização', () => {
 });
 
 describe('F1.6 — falha parcial de gravação', () => {
+
+  test('falha ao gravar E ao recarregar do disco: API passa a responder 503 e o processo encerra; o reinício volta ao último estado gravado', async () => {
+    const workDir = newWorkDir();
+    try {
+      let srv = await startServer({ env: ENV, workDir });
+      let confirmed;
+      try {
+        assert.equal((await putContact(srv.base, 'Confirmado')).status, 200);
+        confirmed = fs.readFileSync(dataFile(workDir, 'contacts.json'));
+        // Gravação falha (diretório no lugar do temporário) e a recarga também (arquivo ilegível).
+        fs.mkdirSync(dataFile(workDir, 'contacts.json.tmp'));
+        fs.rmSync(dataFile(workDir, 'contacts.json'));
+        fs.mkdirSync(dataFile(workDir, 'contacts.json'));
+        const failed = await putContact(srv.base, 'Nunca gravado');
+        assert.equal(failed.status, 500);
+        assert.doesNotMatch(JSON.stringify(await json(failed)), /EISDIR|contacts\.json|Nunca gravado/);
+        // Leituras depois disso não servem a memória não confirmada.
+        for (const route of ['/api/contacts', '/api/conversations', '/api/health']) {
+          const after = await fetch(srv.base + route);
+          assert.equal(after.status, 503, route);
+          assert.doesNotMatch(await after.text(), /Nunca gravado/);
+        }
+        assert.equal(await srv.waitExit(5000), 1);
+        assert.match(srv.output, /Armazenamento local indisponível; encerrando para reinício/);
+      } finally { await srv.crash(); }
+      // Operador corrige o disco devolvendo o último arquivo confirmado.
+      fs.rmSync(dataFile(workDir, 'contacts.json'), { recursive: true, force: true });
+      fs.rmSync(dataFile(workDir, 'contacts.json.tmp'), { recursive: true, force: true });
+      fs.writeFileSync(dataFile(workDir, 'contacts.json'), confirmed);
+      srv = await startServer({ env: ENV, workDir });
+      try {
+        assert.equal((await listContacts(srv.base))[0].crmName, 'Confirmado');
+      } finally { await srv.stop(); }
+    } finally { fs.rmSync(workDir, { recursive: true, force: true }); }
+  });
   test('falha ao gravar contato: responde erro genérico, memória volta ao disco e o reinício confirma', async () => {
     const workDir = newWorkDir();
     try {

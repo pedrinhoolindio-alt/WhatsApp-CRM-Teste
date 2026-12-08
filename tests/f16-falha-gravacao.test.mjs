@@ -2,7 +2,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { persistOrRevert, publicErrorMessage } from '../src/crm/durable.ts';
+import { persistOrRevert, publicErrorMessage, StoreUnavailableError } from '../src/crm/durable.ts';
 import { conversationRoutes } from '../src/crm/routes/conversations.ts';
 
 describe('persistOrRevert', () => {
@@ -12,12 +12,26 @@ describe('persistOrRevert', () => {
     assert.equal(reverted, false);
   });
 
-  test('falha desfaz e repassa o erro original, mesmo se desfazer também falhar', () => {
+  test('falha na gravação desfaz a memória e repassa o erro original', () => {
     const original = new Error('disco');
-    let reverted = false;
-    assert.throws(() => persistOrRevert(() => { throw original; }, () => { reverted = true; }, 't'), e => e === original);
+    let reverted = false; let unavailable = 0;
+    assert.throws(() => persistOrRevert(() => { throw original; }, () => { reverted = true; }, 't', () => { unavailable++; }), e => e === original);
     assert.equal(reverted, true);
-    assert.throws(() => persistOrRevert(() => { throw original; }, () => { throw new Error('outro'); }, 't'), e => e === original);
+    assert.equal(unavailable, 0);
+  });
+
+  test('falha na gravação E ao desfazer: erro distinto e aviso para o servidor parar de atender', () => {
+    const original = Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+    const revertError = new Error('arquivo ilegível');
+    const seen = [];
+    assert.throws(
+      () => persistOrRevert(() => { throw original; }, () => { throw revertError; }, 'contacts', e => seen.push(e)),
+      e => e instanceof StoreUnavailableError && e.store === 'contacts' && e.writeError === original && e.revertError === revertError
+    );
+    assert.equal(seen.length, 1);
+    assert.ok(seen[0] instanceof StoreUnavailableError);
+    // A mensagem é genérica e pode ir para o navegador.
+    assert.doesNotMatch(publicErrorMessage(seen[0], 'x'), /ENOSPC|ilegível/);
   });
 });
 

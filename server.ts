@@ -30,7 +30,7 @@ import { messageRoutes } from './src/crm/routes/messages.js';
 import { loadAssignmentsFile, saveAssignmentsFile, loadContactsFile, persistContactsFile, upsertContactIn, loadMediaIndexFile, persistMediaIndexFile } from './src/crm/stores.js';
 import { createRecipientResolver } from './src/whatsapp/recipient.js';
 import { createIncomingHandlers } from './src/whatsapp/incoming.js';
-import { persistOrRevert, publicErrorMessage } from './src/crm/durable.js';
+import { persistOrRevert, publicErrorMessage, StoreUnavailableError } from './src/crm/durable.js';
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import { formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
@@ -72,6 +72,22 @@ app.use(securityHeaders(process.env.NODE_ENV === 'production'));
 app.use(cors({ origin: (origin, callback) => callback(null, Boolean(origin && ALLOWED_ORIGINS.has(origin))), credentials: true }));
 app.use('/api', originGuard(ALLOWED_ORIGINS));
 app.use(express.json({ limit: '1mb' }));
+
+// F1.6: se uma gravação falhar e a memória não puder ser recarregada do disco, os dados em
+// memória deixam de ser confiáveis. A partir daí toda a API responde 503 e o processo encerra
+// para que o supervisor reinicie (a partida recarrega do disco ou para se o arquivo estiver ruim).
+let storesUnavailable = false;
+function failClosedStores(error: StoreUnavailableError) {
+  if (storesUnavailable) return;
+  storesUnavailable = true;
+  console.error(`[CRM][${error.store}] Armazenamento local indisponível; encerrando para reinício.`);
+  // Pequena espera para a resposta em andamento sair antes do encerramento.
+  setTimeout(() => process.exit(1), 1000);
+}
+app.use('/api', (_req, res, next) => {
+  if (!storesUnavailable) return next();
+  res.status(503).json({ error: 'Armazenamento local indisponível. O CRM será reiniciado; tente novamente em instantes.' });
+});
 
 // O bypass nunca é inferido de NODE_ENV: exige opt-in explícito e é proibido em produção.
 const AUTH_DISABLED = process.env.NODE_ENV === 'development' && process.env.CRM_DEV_AUTH_BYPASS === 'true';
@@ -128,7 +144,8 @@ function saveAssignments() {
   persistOrRevert(
     () => saveAssignmentsFile(ASSIGNMENTS_FILE, assignments),
     () => { assignments.clear(); loadAssignments(); },
-    'assignments'
+    'assignments',
+    failClosedStores
   );
 }
 function withAssignment(conversation: StoredConversation): StoredConversation {
@@ -168,7 +185,8 @@ function persistContacts() {
   persistOrRevert(
     () => persistContactsFile(CONTACTS_FILE, contacts),
     () => { contacts.clear(); loadContactsFile(CONTACTS_FILE, contacts); },
-    'contacts'
+    'contacts',
+    failClosedStores
   );
 }
 
