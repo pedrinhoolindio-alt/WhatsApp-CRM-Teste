@@ -14,6 +14,9 @@ import { randomBytes } from 'node:crypto';
 import { io } from 'socket.io-client';
 import { startServer, json } from './helpers/server.mjs';
 import { OWNER_ENV, TEST_OWNER } from './helpers/owner.mjs';
+import { canChangeStatus, canEditContacts, moduleAllowed, statusChoices, UI_STATUSES } from '../src/ui/permissions.ts';
+import { decideTransition, PERMISSIONS } from '../src/domain/access-contract.ts';
+import { actorOf } from '../src/crm/access.ts';
 
 const NO_TOTP = { CRM_OWNER_EMAIL: OWNER_ENV.CRM_OWNER_EMAIL, CRM_OWNER_NAME: OWNER_ENV.CRM_OWNER_NAME, CRM_OWNER_PASSWORD_HASH: OWNER_ENV.CRM_OWNER_PASSWORD_HASH };
 const CONFIRM = { confirmPassword: TEST_OWNER.password };
@@ -240,5 +243,58 @@ describe('F1.8 PR 4 — caixas de permissão aplicadas (servidor real)', () => {
     await until(() => rui.events.some(([name]) => name === 'disconnect'), 3000);
     assert.equal((await call(people.rui, 'GET', '/api/conversations')).status, 401);
     rui.client.close();
+  });
+});
+
+describe('tela: controles conforme as caixas (revisão do #94)', () => {
+  const ADMIN = { id: 'owner', role: 'admin' };
+  const user = permissions => ({ id: 'u1', role: 'agent', kind: 'user', active: true, permissions });
+
+  test('seletor de status: mesma decisão do servidor (decideTransition) em todas as combinações', () => {
+    const accounts = [ADMIN, user([]), user(['queue.view', 'queue.claim']), user(['conversations.reopen']), user(['conversations.assign']), user([...PERMISSIONS])];
+    let checked = 0;
+    for (const account of accounts) {
+      for (const assignedTo of [null, 'u1', 'outro']) {
+        for (const status of UI_STATUSES) {
+          for (const to of UI_STATUSES) {
+            const server = decideTransition(actorOf(account), { assignedTo, status }, to).ok;
+            assert.equal(canChangeStatus(account, { assignedTo, status }, to), server, JSON.stringify({ account: account.permissions ?? 'admin', assignedTo, status, to }));
+            checked++;
+          }
+        }
+      }
+    }
+    assert.equal(checked, 6 * 3 * 4 * 4);
+  });
+
+  test('reabrir só é oferecido a quem tem conversations.reopen; prévia não oferece nada', () => {
+    const closedOwn = { assignedTo: 'u1', status: 'closed' };
+    assert.deepEqual(statusChoices(user(['queue.view', 'queue.claim']), closedOwn), ['closed']);
+    assert.deepEqual(statusChoices(user(['conversations.reopen']), closedOwn), ['queue', 'closed']);
+    assert.deepEqual(statusChoices(ADMIN, closedOwn), ['queue', 'closed']);
+    assert.deepEqual(statusChoices(user(['queue.view', 'queue.claim']), { assignedTo: 'u1', status: 'in_progress' }), ['queue', 'in_progress', 'waiting', 'closed']);
+    assert.deepEqual(statusChoices(user([...PERMISSIONS]), { status: 'queue', preview: true }), ['queue']);
+  });
+
+  test('editar contato e relatórios dependem das caixas', () => {
+    assert.equal(canEditContacts(user([])), false);
+    assert.equal(canEditContacts(user(['contacts.edit'])), true);
+    assert.equal(canEditContacts(ADMIN), true);
+    assert.equal(moduleAllowed(user([]), 'reports'), false);
+    assert.equal(moduleAllowed(user(['reports.view']), 'reports'), true);
+    assert.equal(moduleAllowed(ADMIN, 'reports'), true);
+    assert.equal(moduleAllowed(user([]), 'conversations'), true);
+  });
+
+  test('App.tsx usa essas regras nos controles', () => {
+    const source = fs.readFileSync('src/App.tsx', 'utf8');
+    assert.equal(source.split('{editContacts && <button').length - 1, 2, 'os dois botões "Editar contato"');
+    assert.equal(source.split('beginEditContact(').length - 1, 3, 'definição + os dois botões');
+    assert.match(source, /function beginEditContact[^{]*\{\s*if \(!editContacts\) return;/);
+    assert.equal(source.split("{showReports && <button").length - 1, 2, 'as duas entradas de Relatórios');
+    assert.match(source, /activeModule === 'reports' && showReports \?/);
+    assert.match(source, /if \(!moduleAllowed\(user, module\)\) return;/);
+    assert.ok(source.includes('statusChoices(user, active) : [\'queue\' as const]).map(status => <option'));
+    assert.doesNotMatch(source, /<option value="queue">Na fila<\/option>/);
   });
 });
