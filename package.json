@@ -13,7 +13,10 @@
     "start:prod": "node scripts/run-server.mjs production",
     "build:dev": "tsc -b && vite build --mode development",
     "owner:hash": "node --import tsx scripts/owner-hash.mjs",
-    "owner:totp": "node --import tsx scripts/owner-totp.mjs"
+    "owner:totp": "node --import tsx scripts/owner-totp.mjs",
+    "data:backup": "node --import tsx scripts/data-backup.mjs backup",
+    "data:verify": "node --import tsx scripts/data-backup.mjs verify",
+    "data:restore": "node --import tsx scripts/data-backup.mjs restore"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.1",
