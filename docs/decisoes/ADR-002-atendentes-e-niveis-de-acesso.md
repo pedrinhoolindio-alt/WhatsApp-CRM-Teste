@@ -7,9 +7,12 @@
 - **Revisão 3:** detalha o que a reavaliação técnica pediu. São sete pontos: o [P4] condicionado à resposta, o envelope
   do TOTP cifrado, a lista fechada da auditoria que falha fechada, a desativação incrementando a versão, os critérios
   entre arquivo e banco, a prévia da fila minimizada e a identificação dos cartões na migração do Kanban.
-- **Respostas do Pedro (08/12, 20:05):** [P2] sim, o supervisor pode responder em conversas atribuídas a outros. Isso
-  também indica que haverá supervisor (pergunta 1, com três níveis), e essa leitura ainda precisa da confirmação dele.
-  O Pedro pediu também **alertas de tempo estourado** (TME, TMA etc.), descritos na seção 8A.
+- **Respostas do Pedro (08/12):**
+  - 20:05: responder em conversas de outros é permitido. Hoje isso é a caixa `conversations.reply_any`.
+  - 20:05: o Pedro pediu alertas de tempo estourado (TME, TMA etc.), descritos na seção 8A.
+  - 20:07: **dois tipos de acesso.** O administrador geral acessa tudo. Os demais usuários têm as permissões que o
+    administrador marcar em caixas no cadastro. Essa decisão substitui os papéis fixos `agent` e `supervisor` (seções
+    2 e 3).
 - **Base:** `main` após o #87. O inventário está em `docs/f18/inventario-autorizacao.md`.
 - **Não autoriza:** Firebase, outro provedor de identidade, mudança de armazenamento, envio em massa nem deploy.
 
@@ -22,54 +25,72 @@ conversa, mas eles estão inalcançáveis (D4 do inventário) e nunca foram test
 recebe** eventos do cliente pelo Socket.IO, só emite. Por isso, no tempo real, autorizar significa controlar a
 **entrega** dos eventos.
 
-## 2. Identidades e papéis
+## 2. Identidades e tipos de acesso (decisão do Pedro, 08/12 20:07)
 
-1. **O proprietário é a única identidade `admin`.** Ele continua configurado só pelo ambiente, com TOTP. A API e a
-   interface não conseguem criar, editar, desativar nem rebaixar o proprietário.
-2. **Contas locais só podem ter o papel `agent` ou `supervisor`.** Um payload com `role: "admin"` ou com papel
-   desconhecido recebe 400 e é registrado na auditoria. Não há autocadastro nem provedor externo.
-3. **Gestão de contas, exclusiva do proprietário:**
-   - Ele pode criar contas, editar o nome, trocar o papel entre `agent` e `supervisor`, desativar, reativar e
-     redefinir a senha ou o TOTP.
-   - As operações de credencial (redefinir senha ou TOTP, trocar papel e reativar) exigem que ele confirme de novo a
-     senha e o TOTP.
-   - Cada uma delas incrementa a `credentialVersion` da conta. Isso derruba na hora as sessões e os sockets que
-     estiverem abertos.
-   - A **desativação** também incrementa a `credentialVersion`, além de marcar a conta como inativa, invalidar as
-     sessões e desconectar os sockets. A **reativação** incrementa de novo e nunca restaura sessões antigas: o
-     atendente precisa entrar outra vez.
+Há **dois tipos de acesso**:
 
-## 3. Matriz de acesso
+1. **Administrador geral:** acessa tudo. É o proprietário, configurado só pelo ambiente e com TOTP. A API e a interface
+   não conseguem criar, editar, desativar nem rebaixar o proprietário. A recomendação é que ele seja o único
+   administrador geral (pergunta 1b da seção 9).
+2. **Usuário com permissões marcadas:** cada pessoa cadastrada recebe as permissões que o administrador marcar em
+   caixas de seleção. Não há papéis fixos: "supervisor" passa a ser só um nome para um conjunto de caixas marcadas.
+   - No servidor, a conta guarda `permissions: string[]` com códigos do catálogo da seção 3. Um código desconhecido,
+     ou uma tentativa de conceder algo exclusivo do administrador, recebe 400 e é registrada na auditoria.
+   - **Modelos prontos:** "Atendente" e "Supervisor" vêm com caixas pré-marcadas, só para agilizar o cadastro. Depois
+     de aplicado, o modelo não fica ligado à conta: o que vale são as caixas marcadas.
+   - Não há autocadastro nem provedor externo.
 
-✔ permitido · ✖ recusado no servidor · **[P1]**, **[P2]** = dependem das perguntas da seção 9.
+**Gestão de contas (só o administrador geral):**
+- Ele cria contas, edita o nome, marca ou desmarca permissões, desativa, reativa e redefine a senha ou o TOTP.
+- Para alterar permissões, redefinir a senha ou o TOTP e reativar uma conta, ele precisa confirmar de novo a própria
+  senha e o TOTP.
+- Cada uma dessas operações incrementa a `credentialVersion` da conta. Isso derruba na hora as sessões e os sockets
+  abertos. Assim, uma permissão retirada deixa de valer imediatamente, e não só no próximo login.
+- **Desativar** também incrementa a `credentialVersion`, marca a conta como inativa, invalida as sessões e desconecta
+  os sockets. **Reativar** incrementa de novo e nunca restaura sessões antigas.
 
-| Ação | Proprietário | Supervisor | Atendente |
-|---|---|---|---|
-| Conectar ou desconectar o WhatsApp, ver o QR | ✔ | ✖ | ✖ |
-| Diagnósticos (health/details, storage, whatsapp/status) | ✔ | ✖ | ✖ |
-| Gerir contas (seção 2) | ✔ | ✖ | ✖ |
-| Consultar a auditoria | ✔ | ✖ | ✖ |
-| Ver as conversas atribuídas a si | ✔ | ✔ | ✔ |
-| Ver a fila (sem responsável) | ✔ | ✔ | **[P1]** |
-| Ver conversas atribuídas a outros | ✔ | ✔ | ✖ |
-| Assumir uma conversa da fila | ✔ | ✔ | ✔ (se vê a fila) |
-| Transferir para outro usuário ativo | ✔ | ✔ | ✖ |
-| Devolver para a fila | ✔ | ✔ | só as dele |
-| Mudar status (transições da seção 4) | ✔ | ✔ | só nas dele |
-| Reabrir uma conversa encerrada | ✔ | ✔ | ✖ |
-| Enviar mensagem ou anexo | ✔ | ✔ (inclusive nas de outros, decidido em [P2]) | só nas atribuídas a ele |
-| Contatos | todos | todos | só os das conversas que ele vê |
-| Anexos | todos | todos | só os das conversas que ele vê |
+## 3. Catálogo de permissões
 
-**[P1]** Se o atendente vê a fila, ele vê só metadados mínimos: nome de exibição (ou telefone mascarado, como
-`+55 85 9••••-••01`), horário da última mensagem e o tipo dela (texto, imagem, áudio...). Ele **não vê** o texto da
-mensagem, porque pode conter dado pessoal ou sensível. O histórico, o contato e os anexos só aparecem depois que ele
-assume, e há testes que garantem que nada disso sai pela API nem pelo Socket.IO antes da atribuição. Se ele não vê a
-fila, ela é distribuída pelo supervisor ou pelo proprietário.
+**Base de todo usuário** (sempre ativa, sem caixa):
+- ver as conversas atribuídas a ele;
+- enviar mensagem e anexo nessas conversas;
+- mudar o status delas (transições da seção 4);
+- devolvê-las para a fila;
+- ver os contatos e anexos delas.
 
-**[P2] Decidido pelo Pedro: sim.** O supervisor pode responder numa conversa atribuída a outra pessoa sem precisar
-assumi-la. A conversa continua com o mesmo responsável. A mensagem e a auditoria registram quem enviou de fato
-(`sentBy`). A tela do atendente responsável mostra que a mensagem foi enviada pelo supervisor.
+**Caixas que o administrador pode marcar:**
+
+| Código | Caixa na tela de cadastro | O que libera |
+|---|---|---|
+| `queue.view` | Ver a fila de espera | Ver a prévia das conversas sem responsável (só metadados, ver abaixo) |
+| `queue.claim` | Assumir conversas da fila | Assumir da fila. Exige `queue.view` |
+| `conversations.view_all` | Ver conversas de outros atendentes | Ver todas as conversas, com histórico, contato e anexos |
+| `conversations.reply_any` | Responder em conversas de outros | Enviar em conversa de outra pessoa sem assumir, com `sentBy` registrado (antiga [P2]). Exige `conversations.view_all` |
+| `conversations.assign` | Distribuir e transferir conversas | Atribuir da fila e transferir entre usuários ativos |
+| `conversations.reopen` | Reabrir conversas encerradas | `closed` → `queue` |
+| `contacts.view_all` | Ver todos os contatos | Lista completa de contatos |
+| `contacts.edit` | Editar contatos | Editar nome e telefone dos contatos que ele vê |
+| `reports.view` | Ver relatórios | Relatórios de TME, TMA e TPR e demais indicadores (seção 8A) |
+| `alerts.view_all` | Ver alertas de todos | Alertas de tempo de todas as conversas, além dos alertas das conversas dele |
+
+**Modelos pré-marcados:**
+- **Atendente:** `queue.view` e `queue.claim`.
+- **Supervisor:** todas as caixas acima.
+
+**Exclusivo do administrador geral** (não pode ser concedido por caixa):
+- conectar ou desconectar o WhatsApp e ver o QR;
+- diagnósticos (health/details, storage, whatsapp/status);
+- gerir contas e permissões;
+- configurar os limites dos alertas;
+- consultar a auditoria.
+
+Se o Pedro quiser delegar algum desses itens, ele vira uma caixa nova numa revisão deste ADR.
+
+**Prévia da fila (`queue.view` sem `conversations.view_all`):** mostra só metadados mínimos: nome de exibição ou
+telefone mascarado (`+55 85 9••••-••01`), horário e tipo da última mensagem. O texto da mensagem **não aparece**,
+porque pode conter dado pessoal. O histórico, o contato e os anexos só aparecem depois de assumir. Testes garantem que
+nada disso sai pela API nem pelo Socket.IO antes da atribuição. Sem `queue.view`, o usuário só recebe o que for
+atribuído a ele.
 
 Regras gerais:
 - **Recurso fora do escopo recebe 404, e não 403,** para não revelar que existe. Vale para conversa, contato, anexo e
@@ -88,7 +109,7 @@ Regras gerais:
 - `queue` → `in_progress`, ao assumir;
 - `in_progress` ⇄ `waiting`;
 - `in_progress` ou `waiting` → `closed`;
-- `closed` → `queue`, ao reabrir (só o proprietário ou o supervisor);
+- `closed` → `queue`, ao reabrir (administrador ou quem tem `conversations.reopen`);
 - qualquer estado → `queue`, ao devolver.
 
 Uma transição inválida recebe 409. Hoje qualquer transição é aceita, então isso muda o comportamento atual e tem
@@ -98,7 +119,7 @@ testes próprios.
 recebe 409. O servidor confere a versão da atribuição e grava em disco antes de responder. A transferência registra a
 origem e o destino.
 
-**Destino da transferência.** Só um usuário ativo com papel `agent` ou `supervisor`, ou a fila.
+**Destino da transferência.** Só um usuário ativo, ou a fila. Transferir exige `conversations.assign`.
 
 ## 5. Armazenamento, backup e segredos
 
@@ -175,13 +196,13 @@ Se uma restauração acontecer sem a chave, o proprietário redefine o TOTP das 
 
 **O que é registrado:**
 - login, logout e falhas de login e de TOTP;
-- criação de conta, mudança de papel, desativação, reativação, redefinição de senha ou TOTP e revogação de sessão;
+- criação de conta, mudança de permissões (com a lista antes e depois), desativação, reativação, redefinição de senha ou TOTP e revogação de sessão;
 - assumir, transferir, devolver, mudar status e reabrir;
 - envio de mensagem e de anexo;
 - recusas de autorização relevantes, como tentativa de acessar recurso fora do escopo ou de virar admin;
 - conectar e desconectar o WhatsApp.
 
-**Formato.** Uma linha JSON por evento, com os campos `id` (UUID), `at` (horário UTC), `actor` (id e papel),
+**Formato.** Uma linha JSON por evento, com os campos `id` (UUID), `at` (horário UTC), `actor` (id e tipo de acesso),
 `action`, `target` (tipo e id), `phase`, `result`, `requestId` e `conversationId`, quando houver.
 
 **Intenção e resultado.** Cada operação da lista de falha fechada gera duas linhas com o mesmo `requestId`:
@@ -206,7 +227,7 @@ servido pelas rotas de mídia nem de armazenamento. Só o proprietário consulta
 **Gravação antes da ação.** A linha de intenção é acrescentada e sincronizada com `fsync` **antes** de executar a
 ação. Para cada operação da lista abaixo, se a gravação falhar (disco cheio, permissão, erro de E/S), a ação **não é
 executada** e a resposta é 503:
-- gestão de contas e de credenciais: criar, editar, trocar papel, desativar, reativar, redefinir senha ou TOTP e
+- gestão de contas e de credenciais: criar, editar, alterar permissões, desativar, reativar, redefinir senha ou TOTP e
   revogar sessão;
 - assumir, atribuir, transferir e devolver para a fila;
 - mudar status e reabrir;
@@ -274,14 +295,14 @@ padrão serão definidos com o Pedro.
 **Alertas:**
 - aparecem na tela em tempo real, por meio de um evento Socket.IO `crm:sla-alert`, e destacam a conversa na lista e no
   Kanban;
-- a entrega segue a matriz de acesso: o atendente vê os alertas das conversas dele, e o supervisor e o proprietário
-  veem todos;
+- a entrega segue as permissões: cada usuário vê os alertas das conversas dele, e o administrador e quem tem
+  `alerts.view_all` veem todos;
 - cada alerta é disparado uma vez por conversa e nível, e é limpo quando a situação se resolve;
 - o servidor verifica os tempos a cada 30 segundos;
 - não envia nada para o cliente e não depende do WhatsApp;
 - alertas por e-mail ou som ficam para uma etapa posterior.
 
-**Relatório:** médias e percentis de TME, TMA e TPR por período e por atendente. Só proprietário e supervisor têm
+**Relatório:** médias e percentis de TME, TMA e TPR por período e por atendente. Só o administrador e quem tem `reports.view` têm
 acesso.
 
 **Persistência:** os horários de cada etapa (entrada na fila, assumida, primeira resposta, encerrada) ficam na
@@ -289,8 +310,9 @@ atribuição da conversa, com gravação durável como na F1.6, para que os temp
 
 ## 9. Perguntas em aberto (decisões de produto do Pedro)
 
-1. Serão três níveis, com supervisor? A resposta da [P2] indica que sim, mas falta a confirmação do Pedro.
-2. **[P1]** O atendente vê a prévia da fila e assume sozinho, ou recebe só o que for atribuído a ele?
+1. ~~Níveis~~ **Respondida (20:07):** dois tipos de acesso, com permissões marcadas em caixas (seções 2 e 3).
+   - **1b.** Só você é o administrador geral, ou outra pessoa também pode ser? A recomendação é que seja só você.
+2. ~~[P1]~~ Virou as caixas `queue.view` e `queue.claim`, marcadas por pessoa, e não precisa mais de resposta.
 3. Quantos atendentes, quantos ao mesmo tempo e quantas conversas por dia, mais ou menos? Isso alimenta os critérios
    da seção 5.
 4. **[P4]** O TOTP é obrigatório também para os atendentes? A recomendação é que sim.
@@ -300,22 +322,22 @@ atribuição da conversa, com gravação durável como na F1.6, para que os temp
 
 ## 10. Plano em PRs pequenos (reordenado)
 
-1. **Contrato de domínio e de autorização.** Uma tabela executável com papéis, visibilidade, transições e o escopo de
+1. **Contrato de domínio e de autorização.** Uma tabela executável com o catálogo de permissões, visibilidade, transições e o escopo de
    cada rota e evento. Testes de contrato, positivos e negativos, marcam onde o código atual diverge. As contas ainda
    não são ativadas.
 2. **Contas.** O `data/users.json` com schema, gravação atômica, backup e restauração, a CLI `npm run user:add` e a
-   gestão só pelo proprietário, com confirmação de senha e TOTP. As operações de conta já entram na auditoria.
+   gestão só pelo proprietário (cadastro com caixas de permissão e modelos), com confirmação de senha e TOTP. As operações de conta já entram na auditoria.
 3. **Login por conta.** TOTP cifrado, limite de tentativas, sessões com `credentialVersion`, revogação e desconexão dos
    sockets.
-4. **Matriz aplicada.** Em todas as rotas e entregas do Socket.IO, incluindo anexos, contatos, buscas, contagens e
+4. **Permissões aplicadas.** Em todas as rotas e entregas do Socket.IO, incluindo anexos, contatos, buscas, contagens e
    caminhos indiretos. Recurso fora do escopo recebe 404. Entram também a concorrência ao assumir e transferir e a
    auditoria de cada operação sensível.
 5. **Auditoria em operação.** Consulta paginada pelo proprietário, rotação, tratamento de disco cheio e testes de não
    vazamento.
-6. **Kanban e interface.** A migração controlada e as telas por papel, usando só capacidades já protegidas no
+6. **Kanban e interface.** A migração controlada, a tela de cadastro com caixas e as telas conforme as permissões, usando só capacidades já protegidas no
    servidor.
 7. **Tempos e alertas (seção 8A).** Horários de cada etapa persistidos, cálculo de TME, TMA e TPR, limites
-   configuráveis, alerta em tempo real filtrado pela matriz e relatório para proprietário e supervisor.
+   configuráveis, alerta em tempo real filtrado pelas permissões e relatório para quem tem `reports.view`.
 
 Cada PR precisa de CI verde no HEAD exato e de revisão independente. Nenhum PR faz deploy.
 
