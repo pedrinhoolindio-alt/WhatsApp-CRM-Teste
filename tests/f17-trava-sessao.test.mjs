@@ -7,6 +7,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { spawn } from 'node:child_process';
 import { acquireSessionLock, SessionLockedError } from '../src/whatsapp/session-lock.ts';
 import { startServer, json } from './helpers/server.mjs';
 
@@ -15,22 +16,38 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const alive = () => true;
 const dead = () => false;
 
+const current = dir => {
+  const gens = fs.readdirSync(dir).map(n => /^(\d+)\.json$/.exec(n)).filter(Boolean).map(m => Number(m[1]));
+  const gen = Math.max(...gens);
+  return { gen, file: path.join(dir, `${gen}.json`), record: JSON.parse(fs.readFileSync(path.join(dir, `${gen}.json`), 'utf8')) };
+};
+const age = (file, ms) => { const old = new Date(Date.now() - ms); fs.utimesSync(file, old, old); };
+
 describe('F1.7 — trava da sessão (unidade)', () => {
-  test('cria a trava exclusiva; outro processo vivo no mesmo computador é recusado; o dono pode repetir', () => {
+  test('aquisição exclusiva com token; outro processo vivo é recusado; só a própria aquisição libera', () => {
     const dir = tmp();
     try {
       const lockFile = path.join(dir, 'sessao.lock');
-      const lock = acquireSessionLock({ lockFile, pid: 100, host: 'a' });
-      assert.equal(fs.statSync(lockFile).mode & 0o777, 0o600);
-      assert.deepEqual({ ...JSON.parse(fs.readFileSync(lockFile, 'utf8')), startedAt: undefined }, { pid: 100, host: 'a', startedAt: undefined });
+      const lock = acquireSessionLock({ lockFile, pid: 100, host: 'a', isProcessAlive: alive });
+      assert.equal(fs.statSync(lockFile).mode & 0o777, 0o700);
+      const first = current(lockFile);
+      assert.equal(fs.statSync(first.file).mode & 0o777, 0o600);
+      assert.equal(first.record.pid, 100);
+      assert.equal(first.record.token, lock.token);
+      assert.ok(lock.owned());
       assert.throws(() => acquireSessionLock({ lockFile, pid: 200, host: 'a', isProcessAlive: alive }), SessionLockedError);
-      assert.doesNotThrow(() => acquireSessionLock({ lockFile, pid: 100, host: 'a' }), 'reentrante (socket recriado após 515)');
+      // Mesmo pid e computador NÃO bastam (pid reutilizado): a reentrância é pela aquisição (token).
+      assert.throws(() => acquireSessionLock({ lockFile, pid: 100, host: 'a', isProcessAlive: alive }), SessionLockedError);
+
       lock.release();
-      assert.equal(fs.existsSync(lockFile), false, 'o dono libera');
-      // Quem não é dono não apaga a trava de outro.
-      acquireSessionLock({ lockFile, pid: 300, host: 'a' });
+      assert.equal(lock.owned(), false);
+      assert.equal(current(lockFile).record.released, true, 'o dono libera');
+      const next = acquireSessionLock({ lockFile, pid: 100, host: 'a', isProcessAlive: alive });
+      // Aquisição antiga do mesmo pid/computador não renova nem apaga a trava nova.
+      assert.equal(lock.heartbeat(), false);
       lock.release();
-      assert.equal(JSON.parse(fs.readFileSync(lockFile, 'utf8')).pid, 300);
+      assert.equal(current(lockFile).record.token, next.token);
+      assert.ok(next.owned());
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -38,36 +55,95 @@ describe('F1.7 — trava da sessão (unidade)', () => {
     const dir = tmp();
     try {
       const lockFile = path.join(dir, 'sessao.lock');
-      acquireSessionLock({ lockFile, pid: 100, host: 'a' });
-      acquireSessionLock({ lockFile, pid: 200, host: 'a', isProcessAlive: dead });
-      assert.equal(JSON.parse(fs.readFileSync(lockFile, 'utf8')).pid, 200);
+      const a = acquireSessionLock({ lockFile, pid: 100, host: 'a' });
+      const b = acquireSessionLock({ lockFile, pid: 200, host: 'a', isProcessAlive: dead });
+      assert.equal(current(lockFile).record.pid, 200);
+      assert.equal(a.owned(), false);
 
       // Outro computador (ou contêiner): não dá para ver o processo; vale a renovação.
       assert.throws(() => acquireSessionLock({ lockFile, pid: 300, host: 'b', isProcessAlive: dead }), SessionLockedError);
-      const old = new Date(Date.now() - 3 * 60_000);
-      fs.utimesSync(lockFile, old, old);
-      acquireSessionLock({ lockFile, pid: 300, host: 'b' });
-      assert.equal(JSON.parse(fs.readFileSync(lockFile, 'utf8')).host, 'b');
+      age(current(lockFile).file, 3 * 60_000);
+      const c = acquireSessionLock({ lockFile, pid: 300, host: 'b' });
+      assert.equal(current(lockFile).record.host, 'b');
+      // O dono antigo, que estava pausado, não renova nem libera a trava do novo dono.
+      assert.equal(b.heartbeat(), false);
+      b.release();
+      assert.equal(current(lockFile).record.token, c.token);
+      assert.ok(c.owned());
+      // Gerações antigas são limpas; ficam no máximo a atual e a anterior.
+      assert.ok(fs.readdirSync(lockFile).filter(n => n.endsWith('.json')).length <= 2);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
-  test('a renovação mantém a trava viva; arquivo ilegível recente bloqueia, antigo é substituído', () => {
+  test('a renovação mantém a trava viva; registro ilegível recente bloqueia, antigo é substituído', () => {
     const dir = tmp();
     try {
       const lockFile = path.join(dir, 'sessao.lock');
       const lock = acquireSessionLock({ lockFile, pid: 100, host: 'a' });
-      const old = new Date(Date.now() - 3 * 60_000);
-      fs.utimesSync(lockFile, old, old);
-      lock.heartbeat();
-      assert.ok(Date.now() - fs.statSync(lockFile).mtimeMs < 5_000);
+      age(current(lockFile).file, 3 * 60_000);
+      assert.equal(lock.heartbeat(), true);
+      assert.ok(Date.now() - fs.statSync(current(lockFile).file).mtimeMs < 5_000);
       assert.throws(() => acquireSessionLock({ lockFile, pid: 200, host: 'b' }), SessionLockedError);
 
-      fs.writeFileSync(lockFile, '{quebrado');
+      const { file } = current(lockFile);
+      fs.writeFileSync(file, '{quebrado');
       assert.throws(() => acquireSessionLock({ lockFile, pid: 200, host: 'b' }), SessionLockedError);
-      fs.utimesSync(lockFile, old, old);
+      age(file, 3 * 60_000);
       acquireSessionLock({ lockFile, pid: 200, host: 'b' });
-      assert.equal(JSON.parse(fs.readFileSync(lockFile, 'utf8')).pid, 200);
+      assert.equal(current(lockFile).record.pid, 200);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('recuperador atrasado: decidiu com a trava antiga, mas outro tomou antes; ele não derruba o novo dono', () => {
+    for (const scenario of ['dono morto no mesmo computador', 'renovação vencida em outro computador']) {
+      const dir = tmp();
+      try {
+        const lockFile = path.join(dir, 'sessao.lock');
+        acquireSessionLock({ lockFile, pid: 100, host: 'a' });
+        if (scenario.startsWith('renovação')) age(current(lockFile).file, 3 * 60_000);
+        const opts = scenario.startsWith('dono') ? { host: 'a', isProcessAlive: pid => pid !== 100 } : { host: 'b', isProcessAlive: alive };
+        let winner;
+        // B decide que a trava está abandonada; antes de publicar, A (outro recuperador) toma a trava.
+        assert.throws(() => acquireSessionLock({
+          lockFile, pid: 300, ...opts,
+          beforeClaim: () => { winner ??= acquireSessionLock({ lockFile, pid: 200, ...opts }); }
+        }), SessionLockedError, scenario);
+        assert.ok(winner.owned(), scenario);
+        assert.equal(current(lockFile).record.token, winner.token, scenario);
+        assert.equal(winner.heartbeat(), true, scenario);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    }
+  });
+
+  test('aquisições simultâneas de processos isolados sobre trava abandonada: exatamente um vence', async () => {
+    const moduleUrl = pathToFileURL(path.resolve('src/whatsapp/session-lock.ts')).href;
+    for (const scenario of ['morto', 'vencida']) {
+      const dir = tmp();
+      try {
+        const lockFile = path.join(dir, 'sessao.lock');
+        // Dono antigo: pid que não existe no mesmo computador, ou registro de outro computador sem renovação.
+        acquireSessionLock({ lockFile, pid: 2 ** 22 + 7, host: scenario === 'morto' ? os.hostname() : 'outro', isProcessAlive: alive });
+        if (scenario === 'vencida') age(current(lockFile).file, 3 * 60_000);
+        const startAt = Date.now() + 1500;
+        const code = `
+          const { acquireSessionLock, SessionLockedError } = await import(${JSON.stringify(moduleUrl)});
+          while (Date.now() < ${startAt}) {}
+          try { const l = acquireSessionLock({ lockFile: ${JSON.stringify(lockFile)} }); console.log('WON ' + l.token); setTimeout(() => {}, 1500); }
+          catch (e) { console.log(e instanceof SessionLockedError ? 'LOCKED' : 'ERR ' + e.message); }`;
+        const runs = Array.from({ length: 8 }, () => new Promise((resolve, reject) => {
+          const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
+          let out = '';
+          child.stdout.on('data', d => { out += d; });
+          child.on('error', reject);
+          child.on('exit', () => resolve(out.trim()));
+        }));
+        const results = await Promise.all(runs);
+        const won = results.filter(r => r.startsWith('WON '));
+        assert.equal(won.length, 1, `${scenario}: ${results.join(' | ')}`);
+        assert.equal(results.filter(r => r === 'LOCKED').length, 7, `${scenario}: ${results.join(' | ')}`);
+        assert.equal(current(lockFile).record.token, won[0].slice(4), 'a trava final é do vencedor');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    }
   });
 });
 
@@ -164,7 +240,9 @@ describe('F1.7 — dois processos do CRM na mesma sessão', () => {
       await until(async () => (await crm.sockets()) === 1);
       assert.ok(fs.existsSync(authDir + '.lock'));
       await fetch(crm.srv.base + '/api/whatsapp/disconnect', { method: 'POST' });
-      assert.equal(fs.existsSync(authDir + '.lock'), false);
+      assert.equal(current(authDir + '.lock').record.released, true);
+      // Outra instância (aqui, o próprio teste) adquire na hora, sem esperar 2 minutos.
+      assert.doesNotThrow(() => acquireSessionLock({ lockFile: authDir + '.lock', isProcessAlive: alive }));
     } finally {
       await crm.stop();
       fs.rmSync(shared, { recursive: true, force: true });

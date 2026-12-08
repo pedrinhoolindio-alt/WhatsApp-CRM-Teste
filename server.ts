@@ -141,17 +141,28 @@ let sessionLock: SessionLock | null = null;
 let sessionLockHeartbeat: ReturnType<typeof setInterval> | null = null;
 
 function holdSessionLock() {
-  if (sessionLock) return;
+  // Reentrante pela própria aquisição (token), não pelo pid: socket recriado após 515 reaproveita.
+  if (sessionLock?.heartbeat()) return;
+  if (sessionLock) dropSessionLock('lost');
   sessionLock = acquireSessionLock({ lockFile: path.resolve(AUTH_DIR) + '.lock' });
-  sessionLockHeartbeat = setInterval(() => sessionLock?.heartbeat(), SESSION_LOCK_HEARTBEAT_MS);
+  sessionLockHeartbeat = setInterval(() => {
+    // Renovação conferida pelo token: se a trava passou para outra instância, não a renova.
+    if (sessionLock && !sessionLock.heartbeat()) dropSessionLock('lost');
+  }, SESSION_LOCK_HEARTBEAT_MS);
   sessionLockHeartbeat.unref();
 }
 
-function releaseSessionLock() {
+function dropSessionLock(reason: 'lost' | 'released') {
   if (sessionLockHeartbeat) clearInterval(sessionLockHeartbeat);
   sessionLockHeartbeat = null;
-  sessionLock?.release();
+  if (reason === 'lost') console.error('[Baileys][trava] A trava da sessão passou para outra instância; a próxima conexão precisa adquiri-la de novo.');
   sessionLock = null;
+}
+
+function releaseSessionLock() {
+  // Só libera se esta aquisição (token) ainda for a dona: nunca apaga a trava de outra instância.
+  sessionLock?.release();
+  dropSessionLock('released');
 }
 process.once('exit', releaseSessionLock);
 let lastConnectionDiagnosis: Record<string, any> | null = null;
