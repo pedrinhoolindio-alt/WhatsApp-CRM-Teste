@@ -15,15 +15,37 @@
 //   no mesmo limite de tentativas.
 // - Falha fechada: em produção o servidor não sobe sem credencial válida
 //   (ver assertOwnerAuthForStartup). Nada aqui faz chamada de rede.
-import { randomBytes, createHash } from 'node:crypto';
+//
+// F1.8 (ADR-002, seção 6, PR 3): login das contas de usuário (data/users.json), sem TOTP:
+// - sessão de no máximo 8 h, encerrada após 30 min sem atividade; guarda a credentialVersion
+//   e é recusada quando a conta muda (desativada, senha redefinida, permissões alteradas);
+// - limite por conta (5 falhas em 15 min → espera de 1, 2, 4, 8 e no máximo 15 min) somado
+//   ao limite por origem; o administrador geral pode desbloquear;
+// - senha temporária: a sessão só serve para trocar a senha (POST /api/auth/change-password);
+// - uma sessão por conta; login, saída e troca de senha vão para a auditoria;
+// - até o PR 4 aplicar as permissões, uma sessão de usuário NÃO acessa dados do CRM: as rotas
+//   protegidas respondem 403 e o Socket.IO recusa a conexão (falha fechada).
+import { randomBytes, createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Request, Response, NextFunction } from 'express';
 import { parseOwnerPasswordHash, verifyOwnerPassword, sameText, type OwnerPasswordHash } from './owner-credentials.js';
 import { parseTotpSecret, totpStep as totpStepAt, verifyTotp } from './totp.js';
+import type { UsersStore, PublicUser } from './accounts/users-store.js';
+import { WeakPasswordError } from './accounts/password-policy.js';
+import { AccountError } from './accounts/users-store.js';
+import { AuditUnavailableError, type AuditLog, type AuditAction } from './ops/audit-log.js';
 
 export type CrmRole = 'admin' | 'supervisor' | 'agent';
-export type CrmUser = { id: string; name: string; email: string; role: CrmRole; active: boolean };
+/**
+ * Usuário da sessão. O proprietário tem só os cinco campos de sempre. Uma conta de usuário
+ * leva também kind 'user', as permissões marcadas e se precisa trocar a senha. O papel
+ * 'agent' é o mais restrito das regras antigas; até o PR 4 a conta nem chega a elas.
+ */
+export type CrmUser = {
+  id: string; name: string; email: string; role: CrmRole; active: boolean;
+  kind?: 'user'; permissions?: string[]; mustChangePassword?: boolean;
+};
 
 type Env = Record<string, string | undefined>;
 type OwnerConfig = { ok: true; user: CrmUser; password: OwnerPasswordHash; totp: Uint8Array | null } | { ok: false; problems: string[] };
@@ -70,9 +92,56 @@ export function assertOwnerAuthForStartup(env: Env = process.env, options: { tot
   console.warn('[CRM Auth] ' + message + ' O login fica indisponível até configurar.');
 }
 
+// ---------------------------------------------------------------- contas de usuário
+
+/** Tempo máximo da sessão de um usuário (ADR-002, seção 6). */
+export const USER_SESSION_MAX_MS = 8 * 60 * 60 * 1000;
+/** Sessão de usuário sem atividade por este tempo é encerrada. */
+export const USER_SESSION_IDLE_MS = 30 * 60 * 1000;
+/** Falhas por conta antes da espera; esperas crescentes e teto (ADR-002, seção 6). */
+export const ACCOUNT_FREE_ATTEMPTS = 5;
+const ACCOUNT_WAITS_MS = [60_000, 120_000, 240_000, 480_000, 900_000];
+export const MAX_TRACKED_ACCOUNTS = 10_000;
+
+type AccountsConfig = { users: UsersStore; audit: AuditLog; maxMs: number; idleMs: number };
+let accounts: AccountsConfig | null = null;
+
+/**
+ * Só aceita valores MAIS restritivos que o padrão (ADR-002, seção 6): o ambiente pode encurtar
+ * a sessão (útil em testes), nunca alongar.
+ */
+function restrictive(raw: string | undefined, fallback: number): number {
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value > 0 ? Math.min(value, fallback) : fallback;
+}
+
+/** Liga as contas de usuário ao login. Chamado uma vez na partida, depois de abrir o cadastro. */
+export function configureUserAccounts(input: { users: UsersStore; audit: AuditLog }, env: Env = process.env): void {
+  accounts = {
+    ...input,
+    maxMs: restrictive(env.CRM_USER_SESSION_MAX_MS, USER_SESSION_MAX_MS),
+    idleMs: restrictive(env.CRM_USER_SESSION_IDLE_MS, USER_SESSION_IDLE_MS)
+  };
+}
+
+function userFromAccount(account: PublicUser): CrmUser {
+  return {
+    id: account.id, name: account.name, email: account.email, role: 'agent', active: account.active,
+    kind: 'user', permissions: [...account.permissions], mustChangePassword: account.mustChangePassword
+  };
+}
+
+/** Auditoria que não pode impedir a resposta (recusas, saída, login do proprietário). */
+function auditNote(action: AuditAction, actor: { id: string; kind: 'admin' | 'user' }, targetId: string, result: 'ok' | 'denied', code?: string) {
+  if (!accounts) return;
+  accounts.audit.outcome(randomUUID(), { actor, action, target: { type: 'session', id: targetId }, result, ...(code ? { details: { code } } : {}) });
+}
+
 // ---------------------------------------------------------------- sessões em memória
 
-const sessions = new Map<string, { userId: string; expiresAt: number }>();
+type OwnerSession = { kind: 'owner'; userId: string; expiresAt: number };
+type UserSession = { kind: 'user'; userId: string; credentialVersion: number; expiresAt: number; lastSeen: number };
+const sessions = new Map<string, OwnerSession | UserSession>();
 /** Passo TOTP do último código aceito: o mesmo código não entra duas vezes. */
 let lastTotpStep = -1;
 /** Onde o último passo aceito fica gravado, para valer também depois de reiniciar. */
@@ -119,13 +188,46 @@ function buildCookieHeader(value: string, maxAgeSeconds: number) {
   return `${cookieName}=${encodeURIComponent(value)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}${secure}`;
 }
 
-function findSession(token: string): CrmUser | null {
+/**
+ * Sessão válida do token, ou null. `touch` marca atividade (pedido autenticado), o que
+ * adia o fim por inatividade das sessões de usuário.
+ */
+function findSession(token: string, touch = false): CrmUser | null {
   if (!token || !ownerConfig.ok) return null;
   const hash = tokenHash(token);
   const session = sessions.get(hash);
   if (!session) return null;
-  if (session.expiresAt <= Date.now()) { sessions.delete(hash); return null; }
-  return session.userId === OWNER_ID ? ownerConfig.user : null;
+  const now = Date.now();
+  if (session.expiresAt <= now) { sessions.delete(hash); return null; }
+  if (session.kind === 'owner') return session.userId === OWNER_ID ? ownerConfig.user : null;
+  if (!accounts || now - session.lastSeen >= accounts.idleMs) { sessions.delete(hash); return null; }
+  let account: PublicUser | null = null;
+  try { account = accounts.users.get(session.userId); } catch { account = null; } // cadastro ilegível: falha fechada
+  if (!account || !account.active || account.credentialVersion !== session.credentialVersion) {
+    sessions.delete(hash);
+    return null;
+  }
+  if (touch) session.lastSeen = now;
+  return userFromAccount(account);
+}
+
+/** Encerra todas as sessões de uma conta. Devolve quantas havia. */
+export function revokeUserSessions(userId: string): number {
+  let count = 0;
+  for (const [hash, session] of sessions) {
+    if (session.kind === 'user' && session.userId === userId) { sessions.delete(hash); count++; }
+  }
+  return count;
+}
+
+function startUserSession(account: PublicUser, now: number): string {
+  revokeUserSessions(account.id); // uma sessão por conta
+  const token = randomBytes(32).toString('base64url');
+  sessions.set(tokenHash(token), {
+    kind: 'user', userId: account.id, credentialVersion: account.credentialVersion,
+    expiresAt: now + accounts!.maxMs, lastSeen: now
+  });
+  return token;
 }
 
 // ---------------------------------------------------------------- limite de tentativas
@@ -203,23 +305,77 @@ function retryAfterSeconds(key: string, now: number): number {
   return Math.ceil((counter.lockedUntil - now) / 1000);
 }
 
+// Limite por conta (só contas de usuário; o proprietário segue só com o limite por origem,
+// para que ninguém consiga trancá-lo sabendo o e-mail). A chave é o e-mail normalizado, exista
+// ou não a conta: a resposta 429 não revela quais e-mails têm conta. A espera é curta e
+// crescente, nunca definitiva, e o administrador geral pode zerá-la.
+const perAccount = new Map<string, Counter>();
+
+function accountKey(email: string) { return email.trim().toLowerCase(); }
+
+function registerAccountFailure(email: string, now: number) {
+  const key = accountKey(email);
+  if (!key) return;
+  const previous = perAccount.get(key);
+  const counter = previous && !expired(previous, now) ? previous : { failures: 0, lastFailure: 0, lockedUntil: 0 };
+  counter.failures += 1;
+  counter.lastFailure = now;
+  if (counter.failures >= ACCOUNT_FREE_ATTEMPTS) {
+    const wait = ACCOUNT_WAITS_MS[Math.min(ACCOUNT_WAITS_MS.length - 1, counter.failures - ACCOUNT_FREE_ATTEMPTS)];
+    counter.lockedUntil = now + wait;
+  }
+  perAccount.delete(key);
+  perAccount.set(key, counter);
+  if (perAccount.size > MAX_TRACKED_ACCOUNTS) {
+    for (const [oldKey, oldCounter] of perAccount) {
+      if (perAccount.size <= MAX_TRACKED_ACCOUNTS) break;
+      if (oldKey !== key && oldCounter.lockedUntil <= now) perAccount.delete(oldKey);
+    }
+    for (const oldKey of perAccount.keys()) {
+      if (perAccount.size <= MAX_TRACKED_ACCOUNTS) break;
+      if (oldKey !== key) perAccount.delete(oldKey);
+    }
+  }
+}
+
+function accountRetryAfterSeconds(email: string, now: number): number {
+  const counter = perAccount.get(accountKey(email));
+  if (!counter || counter.lockedUntil <= now) return 0;
+  return Math.ceil((counter.lockedUntil - now) / 1000);
+}
+
+/** O administrador geral zera a espera de uma conta (ADR-002, seção 6). */
+export function unlockAccount(email: string): boolean {
+  return perAccount.delete(accountKey(email));
+}
+
 /** Só para testes. */
 export function trackedOriginsForTests() { return perOrigin.size; }
+export function recordAccountFailureForTests(email: string, now = Date.now()) { registerAccountFailure(email, now); }
+export function accountRetryAfterForTests(email: string, now = Date.now()) { return accountRetryAfterSeconds(email, now); }
 export function recordFailureForTests(ip: string, now = Date.now()) { registerFailure(originKey(ip), now); }
 export function retryAfterForTests(ip: string, now = Date.now()) { return retryAfterSeconds(originKey(ip), now); }
-export function resetAuthStateForTests() { sessions.clear(); perOrigin.clear(); lastTotpStep = -1; totpStateFile = null; }
+export function resetAuthStateForTests() { sessions.clear(); perOrigin.clear(); perAccount.clear(); lastTotpStep = -1; totpStateFile = null; accounts = null; }
 
 // ---------------------------------------------------------------- rotas
 
 export async function authenticateRequest(req: Request, res: Response, next: NextFunction) {
-  const user = findSession(cookieToken(req.headers.cookie));
+  const user = findSession(cookieToken(req.headers.cookie), true);
   if (!user) return res.status(401).json({ error: 'Sessão expirada. Entre novamente.' });
+  if (user.kind === 'user') {
+    // Falha fechada até o PR 4: a conta entra, troca a senha e vê o próprio perfil, mas ainda
+    // não acessa conversas, contatos, mensagens nem diagnósticos.
+    if (user.mustChangePassword) return res.status(403).json({ error: 'Troque a senha temporária para continuar.', code: 'password_change_required' });
+    return res.status(403).json({ error: 'Seu acesso aos atendimentos ainda não foi liberado.', code: 'access_pending' });
+  }
   (req as Request & { crmUser: CrmUser }).crmUser = user;
   return next();
 }
 
+/** Socket.IO: até o PR 4, só a sessão do proprietário conecta (contas de usuário: null). */
 export async function authenticateSocket(cookieHeader?: string): Promise<CrmUser | null> {
-  return findSession(cookieToken(cookieHeader));
+  const user = findSession(cookieToken(cookieHeader), true);
+  return user && user.kind !== 'user' ? user : null;
 }
 
 export function currentUser(req: Request): CrmUser {
@@ -241,6 +397,7 @@ export async function login(req: Request, res: Response) {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const code = typeof req.body?.code === 'string' ? req.body.code : '';
+  if (!sameText(email, ownerConfig.user.email)) return loginUserAccount(req, res, key, email, password, now);
   // O scrypt e o TOTP rodam sempre, para que e-mail, senha ou código errado levem o mesmo
   // tempo e a resposta não diga qual dos três falhou.
   const passwordOk = verifyOwnerPassword(password, ownerConfig.password);
@@ -266,11 +423,118 @@ export async function login(req: Request, res: Response) {
   }
 
   perOrigin.delete(key);
-  sessions.clear(); // uma sessão por vez, como antes
+  // Uma sessão do proprietário por vez, como antes. As sessões dos usuários continuam.
+  for (const [hash, session] of sessions) if (session.kind === 'owner') sessions.delete(hash);
   const token = randomBytes(32).toString('base64url');
-  sessions.set(tokenHash(token), { userId: OWNER_ID, expiresAt: now + sessionTtlMs });
+  sessions.set(tokenHash(token), { kind: 'owner', userId: OWNER_ID, expiresAt: now + sessionTtlMs });
   res.setHeader('Set-Cookie', buildCookieHeader(token, sessionTtlMs / 1000));
+  auditNote('auth.login', { id: OWNER_ID, kind: 'admin' }, OWNER_ID, 'ok');
   return res.json({ user: ownerConfig.user });
+}
+
+const INVALID_LOGIN = () => ownerConfig.ok && ownerConfig.totp ? 'E-mail, senha ou código inválidos.' : 'E-mail ou senha inválidos.';
+
+/**
+ * Login de uma conta de usuário (sem TOTP). Mesma mensagem de erro do proprietário, para não
+ * revelar se o e-mail é de uma conta, se ela está desativada ou se a senha temporária venceu.
+ */
+function loginUserAccount(req: Request, res: Response, key: string, email: string, password: string, now: number) {
+  const wait = accountRetryAfterSeconds(email, now);
+  if (wait > 0) {
+    res.setHeader('Retry-After', String(wait));
+    return res.status(429).json({ error: `Muitas tentativas. Tente de novo em ${wait} segundos.` });
+  }
+  let account: PublicUser | null = null;
+  try {
+    account = accounts ? accounts.users.verifyPassword(email, password) : null;
+  } catch {
+    console.error('[CRM Auth] Cadastro de contas ilegível; login de usuários indisponível.');
+    return res.status(503).json({ error: 'Não foi possível concluir o login agora. Tente de novo em instantes.' });
+  }
+  if (!account || !account.active) {
+    registerFailure(key, now);
+    registerAccountFailure(email, now);
+    if (account) auditNote('auth.login', { id: account.id, kind: 'user' }, account.id, 'denied', 'inactive');
+    console.warn('[CRM Auth] Tentativa de login recusada.');
+    return res.status(401).json({ error: INVALID_LOGIN() });
+  }
+  // O aviso de novo login é obrigatório (ADR-002, seção 6): sem auditoria, sem sessão.
+  let requestId: string;
+  try {
+    requestId = accounts!.audit.intent({ actor: { id: account.id, kind: 'user' }, action: 'auth.login', target: { type: 'session', id: account.id } });
+  } catch (error) {
+    if (error instanceof AuditUnavailableError) return res.status(503).json({ error: 'Não foi possível concluir o login agora. Tente de novo em instantes.' });
+    throw error;
+  }
+  perOrigin.delete(key);
+  perAccount.delete(accountKey(email));
+  const token = startUserSession(account, now);
+  accounts!.audit.outcome(requestId, {
+    actor: { id: account.id, kind: 'user' }, action: 'auth.login', target: { type: 'session', id: account.id }, result: 'ok',
+    details: { credentialVersion: account.credentialVersion, ...(account.mustChangePassword ? { code: 'password_change_required' } : {}) }
+  });
+  res.setHeader('Set-Cookie', buildCookieHeader(token, Math.floor(accounts!.maxMs / 1000)));
+  return res.json({ user: userFromAccount(account), mustChangePassword: account.mustChangePassword });
+}
+
+/**
+ * Troca de senha pelo próprio usuário: obrigatória depois da senha temporária, e disponível a
+ * qualquer momento. Confere a senha atual (com os mesmos limites do login), aplica a política e
+ * troca a sessão: a credentialVersion sobe, as outras sessões caem e esta recebe um token novo.
+ */
+export async function changePassword(req: Request, res: Response) {
+  res.setHeader('Cache-Control', 'no-store');
+  const user = findSession(cookieToken(req.headers.cookie), true);
+  if (!user) return res.status(401).json({ error: 'Sessão expirada. Entre novamente.' });
+  if (user.kind !== 'user' || !accounts) {
+    return res.status(400).json({ error: 'A senha do administrador geral é definida no servidor (npm run owner:hash).' });
+  }
+  const now = Date.now();
+  const key = clientKey(req);
+  const wait = Math.max(retryAfterSeconds(key, now), accountRetryAfterSeconds(user.email, now));
+  if (wait > 0) {
+    res.setHeader('Retry-After', String(wait));
+    return res.status(429).json({ error: `Muitas tentativas. Tente de novo em ${wait} segundos.` });
+  }
+  const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+  const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+  const actor = { id: user.id, kind: 'user' as const };
+  const stored = accounts.users.get(user.id);
+  if (stored && accounts.users.temporaryPasswordExpired(stored)) {
+    return res.status(403).json({ error: 'Sua senha temporária venceu. Peça uma nova ao administrador.', code: 'temporary_password_expired' });
+  }
+  if (!accounts.users.checkCurrentPassword(user.id, currentPassword)) {
+    registerFailure(key, now);
+    registerAccountFailure(user.email, now);
+    auditNote('auth.password_change', actor, user.id, 'denied', 'wrong_password');
+    return res.status(401).json({ error: 'Senha atual incorreta.' });
+  }
+  if (newPassword === currentPassword) return res.status(400).json({ error: 'A nova senha precisa ser diferente da atual.' });
+  let requestId: string;
+  try {
+    requestId = accounts.audit.intent({ actor, action: 'auth.password_change', target: { type: 'session', id: user.id } });
+  } catch {
+    return res.status(503).json({ error: 'Não foi possível trocar a senha agora. Tente de novo em instantes.' });
+  }
+  let account: PublicUser;
+  try {
+    account = accounts.users.changePassword(user.id, newPassword);
+  } catch (error) {
+    const code = error instanceof WeakPasswordError ? 'weak_password' : error instanceof AccountError ? error.code : 'error';
+    accounts.audit.outcome(requestId, { actor, action: 'auth.password_change', target: { type: 'session', id: user.id }, result: 'error', details: { code } });
+    if (error instanceof WeakPasswordError) return res.status(400).json({ error: error.message });
+    if (error instanceof AccountError && error.code === 'busy') return res.status(503).json({ error: error.message });
+    console.error('[CRM Auth] Falha ao trocar a senha.');
+    return res.status(500).json({ error: 'Não foi possível trocar a senha. Tente de novo.' });
+  }
+  perAccount.delete(accountKey(user.email));
+  const token = startUserSession(account, now);
+  accounts.audit.outcome(requestId, {
+    actor, action: 'auth.password_change', target: { type: 'session', id: user.id }, result: 'ok',
+    details: { credentialVersion: account.credentialVersion }
+  });
+  res.setHeader('Set-Cookie', buildCookieHeader(token, Math.floor(accounts.maxMs / 1000)));
+  return res.json({ user: userFromAccount(account) });
 }
 
 export type ReauthResult = { ok: true } | { ok: false; status: 401 | 429 | 503; error: string; retryAfter?: number };
@@ -317,13 +581,17 @@ export async function authOptions(_req: Request, res: Response) {
 
 export async function logout(req: Request, res: Response) {
   const token = cookieToken(req.headers.cookie);
-  if (token) sessions.delete(tokenHash(token));
+  if (token) {
+    const session = sessions.get(tokenHash(token));
+    sessions.delete(tokenHash(token));
+    if (session) auditNote('auth.logout', { id: session.userId, kind: session.kind === 'owner' ? 'admin' : 'user' }, session.userId, 'ok');
+  }
   res.setHeader('Set-Cookie', buildCookieHeader('', 0));
   return res.json({ ok: true });
 }
 
 export async function whoAmI(req: Request, res: Response) {
-  const user = findSession(cookieToken(req.headers.cookie));
+  const user = findSession(cookieToken(req.headers.cookie), true);
   return user ? res.json({ user }) : res.status(401).json({ user: null });
 }
 

@@ -32,6 +32,7 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/auth/login | público (limite de tentativas, TOTP em produção) | src/auth |
 | POST | /api/auth/logout | público (sem sessão: nada a encerrar) | src/auth |
 | GET | /api/auth/me | sessão (401 sem sessão) | whoAmI |
+| POST | /api/auth/change-password | sessão de conta de usuário (proprietário: 400); senha atual + política; auditada (PR 3) | src/auth |
 | GET | /api/health | público, resposta mínima | server.ts |
 | GET | /api/health/ready | público, só prontidão | src/ops/health.ts |
 | GET | /api/health/details | sessão + admin | src/ops/health.ts |
@@ -58,6 +59,8 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/admin/users/:id/deactivate | admin (sem confirmação, para cortar acesso rápido); auditada | src/accounts/routes.ts |
 | POST | /api/admin/users/:id/reactivate | admin + confirmação; auditada | src/accounts/routes.ts |
 | POST | /api/admin/users/:id/reset-password | admin + confirmação; auditada | src/accounts/routes.ts |
+| POST | /api/admin/users/:id/revoke-sessions | admin (sem confirmação, corta acesso); auditada (PR 3) | src/accounts/routes.ts |
+| POST | /api/admin/users/:id/unlock | admin + confirmação (zera a espera de tentativas); auditada (PR 3) | src/accounts/routes.ts |
 
 O teste "inventário" lê `server.ts`, `src/accounts/routes.ts` e `src/crm/routes/*.ts` e falha se aparecer rota `/api` que não esteja nesta tabela.
 

@@ -30,6 +30,7 @@ const ROUTES = [
   ['GET', '/api/auth/options', 'publica'],
   ['POST', '/api/auth/login', 'publica'],
   ['POST', '/api/auth/logout', 'publica'],
+  ['POST', '/api/auth/change-password', 'sessao'],
   ['GET', '/api/auth/me', 'sessao'],
   ['GET', '/api/users', 'sessao'],
   ['POST', '/api/users', 'desativada'],
@@ -56,7 +57,9 @@ const ROUTES = [
   ['PUT', '/api/admin/users/:id/permissions', 'admin'],
   ['POST', '/api/admin/users/:id/deactivate', 'admin'],
   ['POST', '/api/admin/users/:id/reactivate', 'admin'],
-  ['POST', '/api/admin/users/:id/reset-password', 'admin']
+  ['POST', '/api/admin/users/:id/reset-password', 'admin'],
+  ['POST', '/api/admin/users/:id/revoke-sessions', 'admin'],
+  ['POST', '/api/admin/users/:id/unlock', 'admin']
 ];
 const PUBLIC = new Set(ROUTES.filter(([, , access]) => access === 'publica').map(([m, p]) => `${m} ${p}`));
 

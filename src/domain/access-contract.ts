@@ -324,6 +324,7 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'GET /api/auth/options': { access: 'public' },
   'POST /api/auth/login': { access: 'public' },
   'POST /api/auth/logout': { access: 'public' },
+  'POST /api/auth/change-password': { access: 'session' },
   'GET /api/auth/me': { access: 'session' },
   'GET /api/users': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/users': { access: 'disabled' },
@@ -350,7 +351,9 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'PUT /api/admin/users/:id/permissions': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/admin/users/:id/deactivate': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/admin/users/:id/reactivate': { access: 'admin', capability: 'accounts.manage' },
-  'POST /api/admin/users/:id/reset-password': { access: 'admin', capability: 'accounts.manage' }
+  'POST /api/admin/users/:id/reset-password': { access: 'admin', capability: 'accounts.manage' },
+  'POST /api/admin/users/:id/revoke-sessions': { access: 'admin', capability: 'accounts.manage' },
+  'POST /api/admin/users/:id/unlock': { access: 'admin', capability: 'accounts.manage' }
 });
 
 /** all: todo socket autenticado. admin: só o administrador. conversation: quem tem acesso full. */
@@ -411,9 +414,9 @@ export const CURRENT_DIVERGENCES: readonly Divergence[] = Object.freeze([
   {
     id: 'C5',
     where: 'papéis admin/supervisor/agent (src/auth.ts, src/domain/authorization.ts)',
-    today: 'papéis fixos, inalcançáveis (D4 do inventário)',
+    today: 'PR 3: contas de usuário fazem login (kind user + caixas), mas as rotas ainda decidem pelo papel; por isso a sessão de usuário fica bloqueada (403) até o PR 4',
     contract: 'administrador geral único + usuários com caixas (Actor)',
-    fixedInPlanStep: 3
+    fixedInPlanStep: 4
   },
   {
     id: 'C6',
