@@ -60,7 +60,8 @@ export const ADMIN_ONLY_CAPABILITIES = Object.freeze([
   'diagnostics.view', // health/details, storage/status, whatsapp/status
   'accounts.manage', // contas e permissões (só o proprietário: resposta 1b)
   'settings.manage', // horário de atendimento e limites dos alertas
-  'audit.view'
+  'audit.view',
+  'kanban.migrate' // migração assistida do Kanban antigo do navegador (ADR-002, seção 8)
 ] as const);
 
 export type AdminOnlyCapability = (typeof ADMIN_ONLY_CAPABILITIES)[number];
@@ -352,7 +353,9 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/admin/users/:id/reactivate': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/admin/users/:id/reset-password': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/admin/users/:id/revoke-sessions': { access: 'admin', capability: 'accounts.manage' },
-  'POST /api/admin/users/:id/unlock': { access: 'admin', capability: 'accounts.manage' }
+  'POST /api/admin/users/:id/unlock': { access: 'admin', capability: 'accounts.manage' },
+  'POST /api/kanban-migration/preview': { access: 'admin', capability: 'kanban.migrate' },
+  'POST /api/kanban-migration/confirm': { access: 'admin', capability: 'kanban.migrate' }
 });
 
 /** all: todo socket autenticado. admin: só o administrador. conversation: quem tem acesso full. */
