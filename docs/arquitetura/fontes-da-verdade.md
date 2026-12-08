@@ -20,6 +20,13 @@
 | Campanhas | Não implementadas na `main` atual | Nenhuma | O motor antigo dependente de Firestore não está presente; não documentar como ativo. |
 | Preferências de interface | Não classificadas nesta etapa | — | Não afirmar que `localStorage` guarda dados operacionais sem inventário específico. |
 
+## Integridade dos arquivos locais (F1.6 — primeira fatia)
+
+- Arquivo ausente é permitido quando o domínio ainda não foi criado.
+- Arquivo ilegível, JSON malformado, raiz inválida ou registro incompatível interrompe a partida com erro explícito; o arquivo original é preservado para recuperação.
+- Escritas usam temporário no mesmo diretório, permissões `0600`, sincronização do conteúdo e troca atômica por rename.
+- A política não valida ainda a integridade de cada binário de mídia no carregamento; o ciclo completo de hash, arquivo ausente/corrompido e recuperação permanece pendente na F1.6.
+
 ## Regras de operação derivadas do código
 
 1. `CRM_STORAGE_BACKEND` assume `legacy` por padrão. Nesse modo, não há cópia para planilhas nem restauração do histórico a partir delas.
