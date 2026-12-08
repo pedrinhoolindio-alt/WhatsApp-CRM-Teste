@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { OWNER_ENV } from './helpers/owner.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -44,8 +45,7 @@ test('npm run dev habilita preview somente com CRM_DEV_AUTH_BYPASS=true explíci
       CRM_DEV_AUTH_BYPASS: 'true',
       PORT: String(port),
       CRM_DATA_DIR: path.join(workDir, 'data'),
-      WHATSAPP_AUTH_DIR: path.join(workDir, 'baileys'),
-      GOOGLE_APPLICATION_CREDENTIALS: ''
+      WHATSAPP_AUTH_DIR: path.join(workDir, 'baileys')
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -89,7 +89,7 @@ test('npm start serve build de produção com autenticação obrigatória', asyn
   const workDir = mkdtempSync(path.join(tmpdir(), 'crm-prod-script-'));
   const env = { ...process.env, NODE_ENV: 'development', PORT: String(port),
     CRM_DATA_DIR: path.join(workDir, 'data'), WHATSAPP_AUTH_DIR: path.join(workDir, 'baileys'),
-    GOOGLE_APPLICATION_CREDENTIALS: '' };
+    ...OWNER_ENV };
   delete env.CRM_DEV_AUTH_BYPASS;
   const child = spawn(process.execPath, ['scripts/run-server.mjs', 'production'], {
     cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe']

@@ -22,17 +22,15 @@ repositório. Eles viram variáveis de ambiente no Codespace; nunca ficam no rep
 
 | Segredo | Para quê |
 |---|---|
-| `CRM_DEV_AUTH_BYPASS` = `true` | Entrar sem login no modo dev, enquanto não houver credencial do Firebase no Codespace. |
-| `FIREBASE_SERVICE_ACCOUNT_JSON` | Testar o login de verdade. Sem ele (e sem bypass), o login não funciona. |
+| `CRM_OWNER_EMAIL`, `CRM_OWNER_NAME`, `CRM_OWNER_PASSWORD_HASH` | Entrar com o login do proprietário (recomendado). Gere o hash no terminal do Codespace com `npm run owner:hash` e cole o valor no segredo. |
+| `CRM_DEV_AUTH_BYPASS` = `true` | Alternativa só para desenvolvimento: entra sem login. Use apenas com a porta 3000 privada. |
 | `CRM_STORAGE_BACKEND`, `CRM_ORGANIZATION_ID`, `CRM_POWER_AUTOMATE_URL` | Ligar a cópia para as planilhas do OneDrive. Sem eles, os dados ficam só em `data/`. |
 
 Depois de criar ou mudar um segredo, reinicie o Codespace para ele valer.
 
-> **Limitação atual (achado S5 / R2):** sem `FIREBASE_SERVICE_ACCOUNT_JSON`, o servidor
-> **cai** assim que a tela carrega como administrador, porque a lista da equipe
-> (`/api/users`) consulta o Firestore. Foi reproduzido com `CRM_DEV_AUTH_BYPASS=true` e sem
-> credencial. Até o PR F1.2 entrar, o Codespace só é utilizável com o segredo do Firebase
-> cadastrado. Depois do F1.2, o bypass sozinho basta (a lista da equipe fica vazia).
+O CRM não usa Firebase (Issue #51): nenhuma credencial do Google é necessária, e a tela
+administrativa abre sem serviço externo. Sem credencial do proprietário e sem bypass, o
+servidor sobe, mas o login responde que o acesso não está configurado.
 
 ## WhatsApp
 

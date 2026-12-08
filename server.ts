@@ -21,8 +21,13 @@ import { readStorageConfig, describeStorageConfig } from './src/storage/config.j
 import { createStorageRuntime } from './src/storage/bootstrap.js';
 import { storageStatusHandler } from './src/storage/status-route.js';
 import { readAllowedOrigins, isAllowedOrigin, originGuard, securityHeaders } from './src/security/http-security.js';
+import { restrictTree, whatsappStatusHandler, emitToAdmins, sanitizeExternalError } from './src/whatsapp/hardening.js';
 import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
-import { authenticateRequest, authenticateSocket, initAuthStore, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
+import { assertOwnerAuthForStartup, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
+
+// S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
+// usuário do serviço: arquivos 0600 e pastas 0700.
+process.umask(0o077);
 
 const makeWASocket: typeof baileysMakeWASocket =
   typeof baileysMakeWASocket === 'function'
@@ -45,6 +50,13 @@ const io = new Server(server, {
   allowRequest: (req, callback) => callback(null, isAllowedOrigin(req.headers.origin, req, ALLOWED_ORIGINS))
 });
 
+// Atrás de proxy reverso, CRM_TRUST_PROXY = número de proxies confiáveis na frente do servidor
+// (ex.: 1). Vazio/0 = conexão direta: o X-Forwarded-For é ignorado e não pode ser forjado.
+const TRUST_PROXY_HOPS = Number(process.env.CRM_TRUST_PROXY || 0);
+if (!Number.isInteger(TRUST_PROXY_HOPS) || TRUST_PROXY_HOPS < 0 || TRUST_PROXY_HOPS > 5) {
+  throw new Error('CRM_TRUST_PROXY deve ser um número inteiro de 0 a 5.');
+}
+if (TRUST_PROXY_HOPS > 0) app.set('trust proxy', TRUST_PROXY_HOPS);
 app.use(securityHeaders(process.env.NODE_ENV === 'production'));
 app.use(cors({ origin: (origin, callback) => callback(null, Boolean(origin && ALLOWED_ORIGINS.has(origin))), credentials: true }));
 app.use('/api', originGuard(ALLOWED_ORIGINS));
@@ -55,6 +67,8 @@ const AUTH_DISABLED = process.env.NODE_ENV === 'development' && process.env.CRM_
 if (process.env.CRM_DEV_AUTH_BYPASS === 'true' && process.env.NODE_ENV === 'production') {
   throw new Error('CRM_DEV_AUTH_BYPASS=true não é permitido com NODE_ENV=production.');
 }
+// Acesso exclusivo do proprietário (Issue #51): em produção, sem credencial válida o servidor não sobe.
+if (!AUTH_DISABLED) assertOwnerAuthForStartup();
 const PREVIEW_USER: CrmUser = { id: 'ai-studio-preview', name: 'Administrador (preview)', email: 'preview@local.test', role: 'admin', active: true };
 const requireAuth: express.RequestHandler = AUTH_DISABLED
   ? (req, _res, next) => { (req as any).crmUser = PREVIEW_USER; next(); }
@@ -74,6 +88,13 @@ app.use('/api', (req, res, next) => {
 
 const PORT = Number(process.env.PORT || 3000);
 const AUTH_DIR = process.env.WHATSAPP_AUTH_DIR || path.join(__dirname, '.baileys_auth');
+
+// S2/S8: pastas de dados e da sessão do WhatsApp fechadas (0700) já na partida, inclusive as
+// que já existiam com permissão aberta, inclusive subpastas; arquivos passam a 0600.
+{
+  const dataDir = process.env.CRM_DATA_DIR || path.join(__dirname, 'data');
+  for (const dir of [dataDir, process.env.CRM_MEDIA_DIR || path.join(dataDir, 'media'), AUTH_DIR]) restrictTree(dir);
+}
 
 let sock: ReturnType<typeof makeWASocket> | null = null;
 let isConnected = false;
@@ -156,10 +177,7 @@ function emitConversationEvent(event: string, payload: any, chatId: string) {
   for (const client of io.sockets.sockets.values()) { const user = client.data.crmUser as CrmUser | undefined; if (user && canViewConversation(user, conversation)) client.emit(event, payload); }
 }
 function emitAdminEvent(event: string, payload?: any) {
-  for (const client of io.sockets.sockets.values()) {
-    const user = client.data.crmUser as CrmUser | undefined;
-    if (user?.role === 'admin') client.emit(event, payload);
-  }
+  emitToAdmins(io.sockets.sockets.values(), event, payload);
 }
 function emitConversationHistory() {
   for (const client of io.sockets.sockets.values()) { const user = client.data.crmUser as CrmUser | undefined; if (user) client.emit('whatsapp:history', visibleConversations(user)); }
@@ -837,8 +855,6 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       await saveCredsQueue;
     }
 
-    const advFp = String(state.creds.advSecretKey || '').slice(0, 8);
-    const identFp = Buffer.from(state.creds.signedIdentityKey.public).toString('base64').slice(0, 8);
     const version = await getBaileysVersion();
 
     if (typeof makeWASocket !== 'function') {
@@ -852,9 +868,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       authDir: AUTH_DIR,
       hadCredsFile,
       registered: Boolean(state.creds.registered),
-      meId: state.creds.me?.id || null,
-      advSecretKeyFp: advFp,
-      identityKeyFp: identFp
+      paired: Boolean(state.creds.me?.id)
     });
 
     const currentSocket = makeWASocket({
@@ -957,10 +971,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       saveCredsQueue = saveCredsQueue
         .then(async () => {
           await saveCreds();
-          console.log('[Baileys][creds.update] Credenciais salvas em', AUTH_DIR, {
-            meId: state.creds.me?.id || null,
-            advSecretKeyFp: String(state.creds.advSecretKey || '').slice(0, 8)
-          });
+          console.log('[Baileys][creds.update] Credenciais salvas.');
         })
         .catch((credErr) => {
           console.error('[Baileys][creds.update] Erro ao salvar credenciais:', credErr);
@@ -973,25 +984,17 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       const statusCode = errObj?.output?.statusCode ?? errObj?.data?.statusCode ?? errObj?.statusCode;
       const errorMessage = errObj?.message || errObj?.output?.payload?.message || '';
 
-      const qrParts = qr ? qr.split(',') : [];
-      const qrIdentityFp = qrParts[2] ? qrParts[2].slice(0, 8) : null;
-      const qrAdvFp = qrParts[3] ? qrParts[3].slice(0, 8) : null;
-
       const diag: Record<string, any> = {
         timestamp: new Date().toISOString(),
         connection: connection ?? null,
         qrGenerated: Boolean(qr),
-        qrLength: qr ? qr.length : 0,
-        qrAdvSecretFp: qrAdvFp,
-        qrIdentityFp,
-        stateAdvSecretFp: String(state.creds.advSecretKey || '').slice(0, 8),
-        stateIdentityFp: Buffer.from(state.creds.signedIdentityKey.public).toString('base64').slice(0, 8),
+        // S7: sem prefixos de chaves nem número do WhatsApp no diagnóstico e nos logs.
         statusCode: statusCode ?? null,
         disconnectReasonName: statusCode !== undefined ? DisconnectReason[statusCode] || 'UNKNOWN' : null
       };
 
       if (errObj && statusCode !== DisconnectReason.restartRequired) {
-        diag.disconnectReason = errorMessage || null;
+        diag.disconnectReason = sanitizeExternalError(errorMessage);
         diag.lastDisconnectDate = lastDisconnect?.date ?? null;
       }
 
@@ -1003,7 +1006,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
           latestQr = await QRCode.toDataURL(qr);
           isStarting = false;
           console.log('[Baileys][QR] QR Code gerado com sucesso (DataURL length:', latestQr.length, ')');
-          io.emit('whatsapp:qr', latestQr);
+          emitAdminEvent('whatsapp:qr', latestQr); // o QR permite parear o número: só administradores
           emitStatus();
         } catch (qrErr) {
           console.error('[Baileys][QR] Erro ao converter QR Code para DataURL:', qrErr);
@@ -1064,7 +1067,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
 
         const reasonDetail = [
           statusCode !== undefined ? `statusCode=${statusCode} (${DisconnectReason[statusCode] || 'unknown'})` : null,
-          errorMessage ? `detalhe="${errorMessage}"` : null
+          errorMessage ? `detalhe="${sanitizeExternalError(errorMessage)}"` : null
         ]
           .filter(Boolean)
           .join(' | ');
@@ -1147,16 +1150,19 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
 
 app.get('/api/storage/status', storageStatusHandler(storage, currentUser));
 
+// S1: rota pública só diz que o processo está vivo. Estado e diagnóstico do WhatsApp ficam
+// em /api/whatsapp/status, que exige sessão de administrador.
 app.get('/api/health', (_req, res) => {
-  res.json({
-    ok: true,
-    connected: isConnected,
-    connecting: isStarting,
-    hasQr: Boolean(latestQr),
-    socketAvailable: typeof makeWASocket === 'function',
-    lastConnectionDiagnosis
-  });
+  res.json({ ok: true });
 });
+
+app.get('/api/whatsapp/status', whatsappStatusHandler(() => ({
+  connected: isConnected,
+  connecting: isStarting,
+  hasQr: Boolean(latestQr),
+  socketAvailable: typeof makeWASocket === 'function',
+  lastConnectionDiagnosis
+}), currentUser));
 
 app.post('/api/whatsapp/connect', async (req, res) => {
   if (currentUser(req).role !== 'admin') return res.status(403).json({ error: 'Somente o administrador pode conectar o WhatsApp.' });
@@ -1214,14 +1220,9 @@ app.post('/api/conversations/:id/assign', async (req, res) => {
   const targetId = typeof req.body?.userId === 'string' ? req.body.userId : '';
   if (!targetId) assignments.set(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
   else {
-    try {
-      const target = await activeUserById(targetId);
-      if (!target || target.role !== 'agent') return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
-      assignments.set(conversation.id, { assignedTo: target.id, assignedName: target.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
-    } catch (error) {
-      console.error('[CRM][assign] Falha ao validar atendente no Firestore:', error);
-      return res.status(503).json({ error: 'Não foi possível validar o atendente no momento.' });
-    }
+    const target = await activeUserById(targetId);
+    if (!target || target.role !== 'agent') return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
+    assignments.set(conversation.id, { assignedTo: target.id, assignedName: target.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
   }
   saveAssignments(); emitConversationHistory();
   return res.json({ ok: true, conversation: withAssignment(conversation) });
@@ -1509,7 +1510,7 @@ io.use(async (socket, next) => {
     socket.data.crmUser = user;
     return next();
   } catch (error) {
-    console.error('[CRM Auth] Falha ao autenticar Socket.IO via Firestore:', error);
+    console.error('[CRM Auth] Falha ao autenticar Socket.IO:', error);
     return next(new Error('Falha ao validar sessão'));
   }
 });
@@ -1526,10 +1527,6 @@ io.on('connection', (socket) => {
 });
 
 async function startServer() {
-  initAuthStore().catch((error) => {
-    console.error('[CRM Auth] Falha ao inicializar autenticação no Firestore:', error instanceof Error ? error.message : error);
-  });
-
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       configFile: path.join(__dirname, 'vite.config.ts'),

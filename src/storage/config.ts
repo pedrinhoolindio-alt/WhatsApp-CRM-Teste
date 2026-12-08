@@ -1,6 +1,6 @@
 // Escolha do armazenamento do servidor, lida das variáveis de ambiente.
 //
-// - `legacy` (padrão): tudo continua como hoje (arquivos em data/, Firestore para usuários).
+// - `legacy` (padrão): tudo continua como hoje (arquivos em data/).
 // - `planilhas`: além de gravar como hoje, o servidor copia contatos, conversas, mensagens
 //   e anexos para a planilha e a pasta do OneDrive pelo fluxo "CRM - Armazenamento".
 //

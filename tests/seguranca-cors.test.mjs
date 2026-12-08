@@ -4,6 +4,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { io } from 'socket.io-client';
 import { startServer } from './helpers/server.mjs';
+import { OWNER_ENV } from './helpers/owner.mjs';
 import { readAllowedOrigins, isAllowedOrigin, CONTENT_SECURITY_POLICY } from '../src/security/http-security.ts';
 
 const EVIL = 'https://pagina-de-terceiro.example';
@@ -96,7 +97,7 @@ describe('servidor com origem extra liberada', () => {
 
 describe('produção', () => {
   test('CSP e HSTS presentes, sem script inline nem moldura de terceiros', async () => {
-    const srv = await startServer({ env: { NODE_ENV: 'production' } });
+    const srv = await startServer({ env: { NODE_ENV: 'production', ...OWNER_ENV } });
     try {
       const res = await fetch(srv.base + '/api/health');
       assert.equal(res.headers.get('content-security-policy'), CONTENT_SECURITY_POLICY);

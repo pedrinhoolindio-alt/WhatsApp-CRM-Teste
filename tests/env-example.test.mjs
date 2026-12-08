@@ -49,7 +49,7 @@ test('toda variável lida pelo código está documentada no .env.example', () =>
 
 test('o .env.example não contém valores de segredos', () => {
   const entries = exampleEntries();
-  for (const name of ['FIREBASE_SERVICE_ACCOUNT_JSON', 'CRM_ADMIN_PASSWORD', 'CRM_POWER_AUTOMATE_URL', 'M365_CLIENT_SECRET']) {
+  for (const name of ['CRM_OWNER_PASSWORD_HASH', 'CRM_POWER_AUTOMATE_URL', 'M365_CLIENT_SECRET']) {
     assert.equal(entries.get(name), '', `${name} deve ficar vazio no .env.example`);
   }
   const text = readFileSync(path.join(ROOT, '.env.example'), 'utf8');

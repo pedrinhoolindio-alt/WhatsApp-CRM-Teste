@@ -1,7 +1,7 @@
 // Implementação de referência, em memória, das interfaces de repositório.
 //
 // USO: somente testes de contrato e desenvolvimento local. NÃO é um backend de produção
-// e não substitui Firestore nem SharePoint: perde tudo ao reiniciar. Não é usada pelo
+// e não substitui os arquivos locais, as planilhas nem SharePoint: perde tudo ao reiniciar. Não é usada pelo
 // server.ts. Serve para fixar o comportamento esperado de qualquer adaptador real
 // (concorrência, idempotência, opt-out e isolamento por organização).
 import { createHash, randomUUID } from 'node:crypto';

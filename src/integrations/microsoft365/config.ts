@@ -2,8 +2,8 @@
 //
 // Este módulo NÃO conecta ao tenant, NÃO obtém tokens e NÃO simula sucesso. Ele só diz se
 // a configuração está ausente, incompleta ou completa, sem nunca expor segredos.
-// Não é usado pelo server.ts ainda: o backend atual continua sendo o legado (Firestore +
-// arquivos locais). Variáveis documentadas em docs/arquitetura/microsoft365/variaveis-e-permissoes.md.
+// Não é usado pelo server.ts ainda: o backend atual continua sendo o legado (arquivos
+// locais + cópia para planilhas). Variáveis documentadas em docs/arquitetura/microsoft365/variaveis-e-permissoes.md.
 
 export type Microsoft365AuthMode = 'certificate' | 'client_secret' | 'managed_identity';
 
