@@ -1,6 +1,7 @@
 // F1.4 parte 3: rotas de conversas e de anexos extraídas do server.ts para src/crm/routes.
 // Os routers são montados num app mínimo, com o usuário injetado como faz o requireAuth.
-// Registra o comportamento que já existia.
+// Registra o comportamento que já existia. F1.8 (PR 4): as regras passaram a ser as do
+// contrato de permissões (contas com caixas; fila em prévia; fora do alcance = 404).
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,10 +10,11 @@ import path from 'node:path';
 import express from 'express';
 import { conversationRoutes } from '../src/crm/routes/conversations.ts';
 import { mediaRoutes } from '../src/crm/routes/media.ts';
+import { createConversationAccess } from '../src/crm/access.ts';
 
 const ADMIN = { id: 'admin', name: 'Admin', email: 'a@x.test', role: 'admin', active: true };
-const AGENT = { id: 'ag1', name: 'Ana', email: 'ag1@x.test', role: 'agent', active: true };
-const OTHER = { id: 'ag2', name: 'Bia', email: 'ag2@x.test', role: 'agent', active: true };
+const AGENT = { id: 'ag1', name: 'Ana', email: 'ag1@x.test', role: 'agent', active: true, kind: 'user', permissions: ['queue.view', 'queue.claim'] };
+const OTHER = { id: 'ag2', name: 'Bia', email: 'ag2@x.test', role: 'agent', active: true, kind: 'user', permissions: ['queue.view', 'queue.claim'] };
 const USERS = { admin: ADMIN, ag1: AGENT, ag2: OTHER };
 const MEDIA_ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 
@@ -24,10 +26,12 @@ function makeState() {
   const assignments = new Map();
   let saves = 0; let emits = 0;
   const withAssignment = c => { const a = assignments.get(c.id); return { ...c, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue' }; };
-  const canViewConversation = (user, c) => { const a = assignments.get(c.id); return user.role !== 'agent' || !a?.assignedTo || a.assignedTo === user.id; };
-  const visibleConversations = user => [...conversations.values()].filter(c => canViewConversation(user, c)).map(withAssignment);
+  const access = createConversationAccess({ conversations, assignments, withAssignment });
+  const canViewConversation = (user, c) => access.canView(user, c);
+  const visibleConversations = user => access.visible(user);
+  const assignableUser = id => USERS[id] ? { id, name: USERS[id].name } : null;
   return {
-    conversations, assignments, withAssignment, canViewConversation, visibleConversations,
+    conversations, assignments, withAssignment, canViewConversation, visibleConversations, access, assignableUser,
     saveAssignments: () => { saves++; }, emitConversationHistory: () => { emits++; },
     counts: () => ({ saves, emits })
   };
@@ -50,26 +54,30 @@ describe('rotas de conversas', () => {
   before(async () => { state = makeState(); dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-routes-')); srv = await listen(state, dir, new Map()); });
   after(() => srv.close());
 
-  test('assumir: grava, emite histórico e bloqueia outro atendente com 409', async () => {
+  test('assumir: grava, emite histórico; para outro atendente a conversa some (404)', async () => {
     const res = await post(srv.base, '/api/conversations/c1/claim', 'ag1');
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.conversation.assignedTo, 'ag1');
     assert.equal(body.conversation.status, 'in_progress');
     assert.deepEqual(state.counts(), { saves: 1, emits: 1 });
-    assert.equal((await post(srv.base, '/api/conversations/c1/claim', 'ag2')).status, 409);
+    assert.equal((await post(srv.base, '/api/conversations/c1/claim', 'ag2')).status, 404);
     assert.equal((await post(srv.base, '/api/conversations/nada/claim', 'ag1')).status, 404);
   });
 
-  test('lista: atendente não vê conversa de outro; admin vê todas', async () => {
-    const ids = async user => (await (await fetch(srv.base + '/api/conversations', { headers: { 'x-user': user } })).json()).map(c => c.id).sort();
-    assert.deepEqual(await ids('ag2'), ['c2']);
-    assert.deepEqual(await ids('ag1'), ['c1', 'c2']);
-    assert.deepEqual(await ids('admin'), ['c1', 'c2']);
+  test('lista: atendente vê as suas por completo e a fila só em prévia; admin vê todas', async () => {
+    const list = async user => (await (await fetch(srv.base + '/api/conversations', { headers: { 'x-user': user } })).json());
+    const ag2 = await list('ag2');
+    assert.equal(ag2.length, 1);
+    assert.match(ag2[0].id, /^q_/);
+    assert.deepEqual(Object.keys(ag2[0]).sort(), ['displayName', 'id', 'lastMessageType', 'status', 'time']);
+    const ag1 = await list('ag1');
+    assert.deepEqual(ag1.map(c => c.id.startsWith('q_') ? 'prévia' : c.id).sort(), ['c1', 'prévia']);
+    assert.deepEqual((await list('admin')).map(c => c.id).sort(), ['c1', 'c2']);
   });
 
-  test('status: só o responsável (ou não atendente) muda; valor inválido dá 400', async () => {
-    assert.equal((await post(srv.base, '/api/conversations/c1/status', 'ag2', { status: 'closed' })).status, 403);
+  test('status: só o responsável (ou quem distribui) muda; fora do alcance 404; valor inválido dá 400', async () => {
+    assert.equal((await post(srv.base, '/api/conversations/c1/status', 'ag2', { status: 'closed' })).status, 404);
     assert.equal((await post(srv.base, '/api/conversations/c1/status', 'ag1', { status: 'xyz' })).status, 400);
     const res = await post(srv.base, '/api/conversations/c1/status', 'ag1', { status: 'waiting' });
     assert.equal(res.status, 200);
@@ -77,7 +85,7 @@ describe('rotas de conversas', () => {
     assert.equal(state.assignments.get('c1').assignedTo, 'ag1');
   });
 
-  test('transferir: atendente recebe 403; sem userId volta para a fila; alvo inválido dá 400', async () => {
+  test('transferir: sem a caixa de distribuir recebe 403; sem userId volta para a fila; alvo inválido dá 400', async () => {
     assert.equal((await post(srv.base, '/api/conversations/c1/assign', 'ag1', {})).status, 403);
     assert.equal((await post(srv.base, '/api/conversations/c1/assign', 'admin', { userId: 'ninguem' })).status, 400);
     const res = await post(srv.base, '/api/conversations/c1/assign', 'admin', {});
@@ -107,11 +115,11 @@ describe('rota de anexos', () => {
     assert.match(res.headers.get('content-disposition'), /^inline; filename="foto _1_.jpg"; filename\*=UTF-8''/);
   });
 
-  test('id inválido 400, desconhecido 404, atendente sem acesso 403', async () => {
+  test('id inválido 400, desconhecido 404, atendente sem acesso 404', async () => {
     assert.equal((await fetch(srv.base + '/api/media/abc')).status, 400);
     assert.equal((await fetch(srv.base + '/api/media/00000000-0000-0000-0000-000000000000')).status, 404);
     state.assignments.set('c1', { assignedTo: 'ag1', assignedName: 'Ana', assignedAt: null, status: 'in_progress' });
-    assert.equal((await fetch(srv.base + '/api/media/' + MEDIA_ID, { headers: { 'x-user': 'ag2' } })).status, 403);
+    assert.equal((await fetch(srv.base + '/api/media/' + MEDIA_ID, { headers: { 'x-user': 'ag2' } })).status, 404);
     assert.equal((await fetch(srv.base + '/api/media/' + MEDIA_ID, { headers: { 'x-user': 'ag1' } })).status, 200);
   });
 

@@ -10,6 +10,7 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
   O papel dele no código é `admin`.
 - Sessão em memória, cookie HttpOnly; novo login invalida a sessão anterior; logout invalida a sessão.
 - Multioperador desativado: `GET /api/users` devolve `[]`, `POST /api/users` devolve 410.
+  (Atualização PR 4 do ADR-002: `GET /api/users` lista os destinos de transferência para quem tem `conversations.assign`.)
   Os ramos de código para `agent`/`supervisor` continuam no código, mas nenhum usuário com esses papéis pode existir.
 - Bypass de desenvolvimento (`CRM_DEV_AUTH_BYPASS=true`) só vale com `NODE_ENV=development`; em produção é ignorado.
 
@@ -40,7 +41,7 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | GET | /api/whatsapp/status | sessão + admin | src/whatsapp/hardening.ts |
 | POST | /api/whatsapp/connect | sessão + admin | server.ts |
 | POST | /api/whatsapp/disconnect | sessão + admin | server.ts |
-| GET | /api/users | sessão (403 para agent); devolve `[]` | requireAuth + listUsers |
+| GET | /api/users | sessão + `conversations.assign` (403 sem a caixa); id e nome do administrador geral e das contas ativas (PR 4) | server.ts |
 | POST | /api/users | sessão; sempre 410 | createUser |
 | GET | /api/conversations | sessão; filtra por `canViewConversation` | routes/conversations.ts |
 | POST | /api/conversations/:id/claim | sessão | routes/conversations.ts |

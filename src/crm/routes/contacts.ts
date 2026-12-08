@@ -2,6 +2,8 @@
 // mudar comportamento; o estado e o socket do WhatsApp chegam por injeção.
 import express from 'express';
 import { currentUser, type CrmUser } from '../../auth.js';
+import { actorOf } from '../access.js';
+import { canEditContact, canViewAllContacts } from '../../domain/access-contract.js';
 import { contactKey } from '../stores.js';
 import { publicErrorMessage } from '../durable.js';
 import { phoneFromJid, formatTime, validRecipientJid } from '../../whatsapp/messages.js';
@@ -23,7 +25,7 @@ export type ContactRoutesDeps = {
   persistContacts: () => void;
   resolveRecipientJidFromPhone: (phone: string) => Promise<string | null>;
   canViewConversation: (user: CrmUser, conversation: StoredConversation) => boolean;
-  visibleConversations: (user: CrmUser) => StoredConversation[];
+  visibleConversations: (user: CrmUser) => unknown[];
   emitConversationHistory: () => void;
   emitConversationEvent: (event: string, payload: any, chatId: string) => void;
   /** F1.7: outros endereços (PN/LID) de cada conversa. */
@@ -43,6 +45,12 @@ export function contactRoutes({ whatsapp, contacts, conversations, upsertContact
     try {
       const jid = await resolveRecipientJidFromPhone(phone);
       if (!jid) return res.status(422).json({ error: 'Este número não foi encontrado no WhatsApp. Confira o número e tente novamente.' });
+      // F1.8 (PR 4): conversa que já existe segue as regras de acesso; nada é alterado nela
+      // (nem o contato) por quem não a vê por completo.
+      const already = conversations.get(jid) ?? conversations.get(conversationAliases.get(jid) ?? '') ?? conversationByPhone(conversations, phone);
+      if (already && !canViewConversation(currentUser(req), already)) {
+        return res.status(409).json({ error: 'Este número já tem um atendimento que não está com você. Peça a quem distribui os atendimentos.' });
+      }
       const contact = upsertContact({ jid, phone, whatsappName: '' });
       if (name) {
         const updated = { ...contact, crmName: name, updatedAt: new Date().toISOString() };
@@ -72,19 +80,30 @@ export function contactRoutes({ whatsapp, contacts, conversations, upsertContact
     }
   });
 
+  // F1.8 (PR 4): contacts.view_all vê todos; sem ela, só os contatos das conversas que o
+  // usuário vê por completo (pelo telefone ou pelo endereço do WhatsApp).
+  function visibleContact(actor: CrmUser, contact: StoredContact): boolean {
+    if (canViewAllContacts(actorOf(actor))) return true;
+    const phone = (contact.phone || '').replace(/\D/g, '');
+    return [...conversations.values()].some(conversation => canViewConversation(actor, conversation) &&
+      ((phone && (conversation.phone || '').replace(/\D/g, '') === phone) || conversation.id === contact.jid));
+  }
+
   router.get('/api/contacts', (req, res) => {
     const actor = currentUser(req);
-    if (actor.role !== 'agent') return res.json([...contacts.values()]);
-    const allowed = new Set(visibleConversations(actor).map(conversation => conversation.phone.replace(/\D/g, '')).filter(Boolean));
-    res.json([...contacts.values()].filter(contact => allowed.has(contact.phone.replace(/\D/g, ''))));
+    res.json([...contacts.values()].filter(contact => visibleContact(actor, contact)));
   });
 
   router.put('/api/contacts/:id', async (req, res) => {
     const id = req.params.id;
     const actor = currentUser(req);
-    if (actor.role === 'agent') {
-      const linked = [...conversations.values()].find(conversation => conversation.id === id || conversation.phone === id || conversation.id === contacts.get(id)?.jid);
-      if (!linked || !canViewConversation(actor, linked)) return res.status(403).json({ error: 'Você não tem acesso a este contato.' });
+    if (actorOf(actor).kind !== 'admin') {
+      // Fora do alcance = 404 (não revela que existe); visível sem contacts.edit = 403.
+      const stored = contacts.get(id) || [...contacts.values()].find(contact => contact.jid === id || (contact.phone && contact.phone === id));
+      const linked = [...conversations.values()].find(conversation => conversation.id === id || conversation.phone === id || conversation.id === stored?.jid || conversation.id === conversationAliases.get(id));
+      const visible = (linked && canViewConversation(actor, linked)) || (stored && visibleContact(actor, stored));
+      if (!visible) return res.status(404).json({ error: 'Contato não encontrado.' });
+      if (!canEditContact(actorOf(actor))) return res.status(403).json({ error: 'Sua conta não pode editar contatos.' });
     }
     const existing = contacts.get(id) || [...contacts.values()].find(contact =>
       contact.jid === id || (contact.phone && contact.phone === id)

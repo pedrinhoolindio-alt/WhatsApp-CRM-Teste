@@ -72,7 +72,7 @@ describe('login do proprietário em produção', () => {
     const me = await fetch(srv.base + '/api/auth/me', { headers: { cookie } });
     assert.equal(me.status, 200);
     const users = await fetch(srv.base + '/api/users', { headers: { cookie } });
-    assert.deepEqual(await json(users), { users: [] });
+    assert.deepEqual(await json(users), { users: [{ id: 'owner', name: TEST_OWNER.name }] });
     const create = await post(srv.base, '/api/users', { name: 'X', email: 'x@y.z', password: 'senha-grande-demais', role: 'agent' }, { cookie });
     assert.equal(create.status, 410);
     assert.equal((await fetch(srv.base + '/api/conversations', { headers: { cookie } })).status, 200);

@@ -151,8 +151,10 @@ describe('gestão de contas (servidor sem TOTP, senha de confirmação)', () => 
     assert.equal((await c.api('PUT', `/api/admin/users/${anaId}/name`, { name: '' })).status, 400);
   });
 
-  test('contas ainda não entram: GET /api/users segue vazio e o login com a senha temporária falha', async () => {
-    assert.deepEqual((await json(await c.api('GET', '/api/users'))).users, []);
+  test('lista de transferência só com id e nome; senha temporária antiga (já redefinida) não entra', async () => {
+    const team = (await json(await c.api('GET', '/api/users'))).users;
+    assert.equal(team[0].id, 'owner');
+    for (const member of team) assert.deepEqual(Object.keys(member).sort(), ['id', 'name']);
     const users = JSON.parse(fs.readFileSync(path.join(dataDir, 'users.json'), 'utf8')).users;
     assert.equal(users.length, 1);
     const anon = client(srv);

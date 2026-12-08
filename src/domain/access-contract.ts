@@ -4,10 +4,9 @@
 // modelos, capacidades exclusivas do administrador geral, visibilidade das conversas, prévia
 // da fila, transições de status e o escopo de cada rota HTTP e de cada evento Socket.IO.
 //
-// Ainda NÃO está ligado às rotas: o modo proprietário continua valendo. Os PRs seguintes do
-// plano (contas → login → permissões aplicadas) passam a usar estas funções. As diferenças
-// entre o contrato e o código atual estão em CURRENT_DIVERGENCES, cada uma com o PR do plano
-// que a resolve. Funções puras, sem estado e sem E/S.
+// Ligado às rotas e aos eventos desde o PR 4 do plano (src/crm/access.ts). CURRENT_DIVERGENCES
+// registrava as diferenças entre o contrato e o código; o PR 4 resolveu todas (lista vazia).
+// Funções puras, sem estado e sem E/S.
 import { createHmac } from 'node:crypto';
 import type { ConversationStatus } from '../crm/types.js';
 
@@ -326,7 +325,7 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/auth/logout': { access: 'public' },
   'POST /api/auth/change-password': { access: 'session' },
   'GET /api/auth/me': { access: 'session' },
-  'GET /api/users': { access: 'admin', capability: 'accounts.manage' },
+  'GET /api/users': { access: 'scoped', rule: 'canAssign: só id e nome das contas ativas e do administrador geral (destinos de transferência)' },
   'POST /api/users': { access: 'disabled' },
   'GET /api/health': { access: 'public' },
   'GET /api/health/ready': { access: 'public' },
@@ -382,47 +381,6 @@ export function shouldDeliverConversationEvent(actor: Actor, assignment: Assignm
 
 export type Divergence = { id: string; where: string; today: string; contract: string; fixedInPlanStep: 2 | 3 | 4 | 5 | 6 | 7 };
 
-export const CURRENT_DIVERGENCES: readonly Divergence[] = Object.freeze([
-  {
-    id: 'C1',
-    where: 'POST /api/conversations/:id/status',
-    today: 'aceita qualquer status válido a partir de qualquer estado (ex.: closed → in_progress)',
-    contract: 'decideTransition: transição fora da tabela recebe 409',
-    fixedInPlanStep: 4
-  },
-  {
-    id: 'C2',
-    where: 'visibleConversations / canViewConversation (server.ts)',
-    today: 'papel agent vê por completo toda conversa sem responsável',
-    contract: 'conversationAccess: sem view_all, a fila aparece só como queuePreview (sem texto) e só com queue.view',
-    fixedInPlanStep: 4
-  },
-  {
-    id: 'C3',
-    where: 'POST /api/conversations/:id/claim',
-    today: 'não-agent assume conversa que já tem responsável',
-    contract: 'canClaim exige conversa sem responsável; mudar de responsável é transferência (canAssign)',
-    fixedInPlanStep: 4
-  },
-  {
-    id: 'C4',
-    where: 'GET /api/users',
-    today: 'qualquer sessão recebe [] (cadastro desligado)',
-    contract: 'só o administrador geral (accounts.manage)',
-    fixedInPlanStep: 2
-  },
-  {
-    id: 'C5',
-    where: 'papéis admin/supervisor/agent (src/auth.ts, src/domain/authorization.ts)',
-    today: 'PR 3: contas de usuário fazem login (kind user + caixas), mas as rotas ainda decidem pelo papel; por isso a sessão de usuário fica bloqueada (403) até o PR 4',
-    contract: 'administrador geral único + usuários com caixas (Actor)',
-    fixedInPlanStep: 4
-  },
-  {
-    id: 'C6',
-    where: 'emitConversationEvent / whatsapp:history (server.ts)',
-    today: 'entrega por canViewConversation (regra de papéis)',
-    contract: 'shouldDeliverConversationEvent e histórico por usuário com prévias',
-    fixedInPlanStep: 4
-  }
-]);
+/** Resolvidas no PR 4: C1 transições, C2 fila em prévia, C3 assumir só da fila, C4 /api/users,
+ * C5 papéis → Actor com caixas, C6 eventos e histórico por usuário. */
+export const CURRENT_DIVERGENCES: readonly Divergence[] = Object.freeze([]);

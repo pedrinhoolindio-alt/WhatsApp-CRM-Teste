@@ -3,6 +3,7 @@
 import express from 'express';
 import { verifyMediaFile } from '../media-integrity.js';
 import { currentUser, type CrmUser } from '../../auth.js';
+import { actorOf } from '../access.js';
 import type { StoredConversation, StoredMediaAttachment } from '../types.js';
 
 export type MediaRoutesDeps = {
@@ -24,9 +25,11 @@ export function mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, ca
     const media = mediaFiles.get(id);
     if (!media) return res.status(404).json({ error: 'Anexo não encontrado.' });
     const actor = currentUser(req);
-    if (actor.role === 'agent') {
+    // F1.8 (PR 4): anexo só para quem vê a conversa dele por completo; fora disso, 404.
+    // O administrador geral também baixa anexo cuja conversa não existe mais.
+    if (actorOf(actor).kind !== 'admin') {
       const owningConversation = [...conversations.values()].find(conversation => conversation.messages.some(message => message.attachment?.id === id));
-      if (!owningConversation || !canViewConversation(actor, owningConversation)) return res.status(403).json({ error: 'Você não tem acesso a este anexo.' });
+      if (!owningConversation || !canViewConversation(actor, owningConversation)) return res.status(404).json({ error: 'Anexo não encontrado.' });
     }
 
     // F1.6: abre o arquivo uma vez (sem seguir link), confere tamanho e hash e envia exatamente

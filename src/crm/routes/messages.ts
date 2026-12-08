@@ -23,7 +23,8 @@ export type MessageRoutesDeps = {
   conversations: Map<string, StoredConversation>;
   persistMediaIndex: () => void;
   resolveRecipientJidFromPhone: (phone: string) => Promise<string | null>;
-  canViewConversation: (user: CrmUser, conversation: StoredConversation) => boolean;
+  /** F1.8 (PR 4): ok = pode enviar; forbidden = vê mas não pode responder (403); none = 404. */
+  replyAccess: (user: CrmUser, conversation: StoredConversation) => 'ok' | 'forbidden' | 'none';
   /** F1.7: envios repetidos com o mesmo Idempotency-Key não reenviam (src/crm/idempotency.ts). */
   idempotency?: IdempotencyCache;
   /** F1.7: liga o anexo enviado ao eco da mensagem, sem baixar de novo (src/crm/outgoing-media.ts). */
@@ -32,7 +33,7 @@ export type MessageRoutesDeps = {
   conversationAliases?: ConversationAliases;
 };
 
-export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, canViewConversation, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry(), conversationAliases = createConversationAliases() }: MessageRoutesDeps) {
+export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry(), conversationAliases = createConversationAliases() }: MessageRoutesDeps) {
   const router = express.Router();
   const sendOnce = idempotent(idempotency, 'send', req => fingerprintOf(req.body?.jid, req.body?.to, req.body?.text));
   /**
@@ -76,7 +77,9 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
       } else if (validRecipientJid(requestedJid)) recipientJid = requestedJid;
       else return res.status(422).json({ error: 'Esta conversa não possui um destinatário válido para envio.' });
       const linkedConversation = target.conversation ?? [...conversations.values()].find(conversation => conversation.id === requestedJid || (digits && conversation.phone.replace(/\D/g, '') === digits));
-      if (!linkedConversation || !canViewConversation(actor, linkedConversation)) return res.status(403).json({ error: 'Você não tem acesso a este atendimento.' });
+      const reply = linkedConversation ? replyAccess(actor, linkedConversation) : 'none';
+      if (!linkedConversation || reply === 'none') return res.status(404).json({ error: 'Conversa não encontrada.' });
+      if (reply === 'forbidden') return res.status(403).json({ error: 'Sua conta não pode responder nesta conversa.' });
       // F1.7: o eco do envio (e as respostas) por este endereço entram nesta conversa.
       conversationAliases.link(recipientJid, linkedConversation.id);
       const buffer = req.body as Buffer;
@@ -143,7 +146,9 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
       }
 
       const linkedConversation = target.conversation ?? [...conversations.values()].find(conversation => conversation.id === requested || (digits && conversation.phone.replace(/\D/g, '') === digits));
-      if (!linkedConversation || !canViewConversation(actor, linkedConversation)) return res.status(403).json({ error: 'Você não tem acesso a este atendimento.' });
+      const reply = linkedConversation ? replyAccess(actor, linkedConversation) : 'none';
+      if (!linkedConversation || reply === 'none') return res.status(404).json({ error: 'Conversa não encontrada.' });
+      if (reply === 'forbidden') return res.status(403).json({ error: 'Sua conta não pode responder nesta conversa.' });
       // F1.7: o eco do envio (e as respostas) por este endereço entram nesta conversa.
       conversationAliases.link(recipientJid, linkedConversation.id);
 

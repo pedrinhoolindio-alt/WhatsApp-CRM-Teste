@@ -63,13 +63,15 @@ describe('rotas de atendimento com falha de gravação', () => {
       conversations, assignments, saveAssignments,
       emitConversationHistory: () => { emits++; },
       withAssignment: c => ({ ...c, ...(assignments.get(c.id) || { status: 'queue' }) }),
-      visibleConversations: () => [...conversations.values()]
+      visibleConversations: () => [...conversations.values()],
+      access: { resolve: id => conversations.get(id), access: () => 'full' },
+      assignableUser: () => null
     }));
     const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     const base = `http://127.0.0.1:${server.address().port}`;
     const post = (url, body) => fetch(base + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
     try {
-      for (const [url, body] of [['/api/conversations/c1/claim'], ['/api/conversations/c1/assign', {}], ['/api/conversations/c1/status', { status: 'closed' }]]) {
+      for (const [url, body] of [['/api/conversations/c1/claim'], ['/api/conversations/c1/assign', {}], ['/api/conversations/c1/status', { status: 'in_progress' }]]) {
         const res = await post(url, body);
         assert.equal(res.status, 500, url);
         assert.deepEqual(await res.json(), { error: 'Não foi possível salvar o atendimento. Tente novamente.' });

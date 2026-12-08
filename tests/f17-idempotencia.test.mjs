@@ -37,7 +37,7 @@ function makeEnv({ now, maxEntries, waitMs } = {}) {
     conversations, mediaFiles, mediaDir: dir,
     persistMediaIndex: () => {},
     resolveRecipientJidFromPhone: async phone => phone + '@s.whatsapp.net',
-    canViewConversation: () => true,
+    replyAccess: () => 'ok',
     idempotency: createIdempotencyCache({ ...(now ? { now } : {}), ...(maxEntries ? { maxEntries } : {}), ...(waitMs ? { waitMs } : {}) })
   };
   return { deps, sent, control, mediaFiles, dir };

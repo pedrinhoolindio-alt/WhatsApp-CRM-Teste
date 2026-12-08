@@ -42,10 +42,12 @@ import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessa
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import { formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
 import { publicWhatsAppError, WHATSAPP_PUBLIC_ERRORS } from './src/whatsapp/public-error.js';
-import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, verifyOwnerReauth, changePassword, configureUserAccounts, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
+import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, socketSessionUser, login as loginUser, logout as logoutUser, whoAmI, createUser, ownerUser, currentUser, verifyOwnerReauth, changePassword, configureUserAccounts, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
 import { UsersStore } from './src/accounts/users-store.js';
 import { accountRoutes } from './src/accounts/routes.js';
 import { AuditLog } from './src/ops/audit-log.js';
+import { actorOf, createConversationAccess } from './src/crm/access.js';
+import { canAssign } from './src/domain/access-contract.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
 // usuário do serviço: arquivos 0600 e pastas 0700.
@@ -119,10 +121,9 @@ const requireAuth: express.RequestHandler = AUTH_DISABLED
 // Rotas públicas de autenticação. Todo o restante da API exige sessão válida.
 app.get('/api/auth/options', authOptions);
 app.post('/api/auth/login', loginUser);
-app.post('/api/auth/logout', logoutUser);
-app.post('/api/auth/change-password', (req, res) => AUTH_DISABLED ? res.status(400).json({ error: 'Indisponível no modo de pré-visualização.' }) : changePassword(req, res));
+app.post('/api/auth/logout', (req, res) => { res.on('finish', () => revalidateSockets()); return logoutUser(req, res); });
+app.post('/api/auth/change-password', (req, res) => { if (AUTH_DISABLED) return res.status(400).json({ error: 'Indisponível no modo de pré-visualização.' }); res.on('finish', () => revalidateSockets()); return changePassword(req, res); });
 app.get('/api/auth/me', (req, res, next) => AUTH_DISABLED ? res.json({ user: PREVIEW_USER }) : whoAmI(req, res));
-app.get('/api/users', requireAuth, listUsers);
 app.post('/api/users', requireAuth, createUser);
 app.use('/api', (req, res, next) => {
   if (req.path === '/health' || req.path === '/health/ready' || req.path.startsWith('/auth/')) return next();
@@ -256,14 +257,22 @@ function withAssignment(conversation: StoredConversation): StoredConversation {
   const a = assignments.get(conversation.id);
   return { ...conversation, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue' };
 }
-function canViewConversation(user: CrmUser, conversation: StoredConversation) {
-  const a = assignments.get(conversation.id);
-  return user.role !== 'agent' || !a?.assignedTo || a.assignedTo === user.id;
-}
-function visibleConversations(user: CrmUser) { return [...conversations.values()].filter(c => canViewConversation(user, c)).map(withAssignment); }
+// F1.8 (ADR-002, PR 4): visibilidade pelo contrato de permissões (src/crm/access.ts).
+// Conversa completa = histórico, contato e anexos; prévia da fila = sem texto nem telefone.
+const conversationAccess = createConversationAccess({ conversations, assignments, withAssignment });
+function canViewConversation(user: CrmUser, conversation: StoredConversation) { return conversationAccess.canView(user, conversation); }
+function visibleConversations(user: CrmUser) { return conversationAccess.visible(user); }
+/** Eventos de conversa só para quem a vê por completo (shouldDeliverConversationEvent). */
 function emitConversationEvent(event: string, payload: any, chatId: string) {
   const conversation = conversations.get(chatId); if (!conversation) return;
-  for (const client of io.sockets.sockets.values()) { const user = client.data.crmUser as CrmUser | undefined; if (user && canViewConversation(user, conversation)) client.emit(event, payload); }
+  for (const client of io.sockets.sockets.values()) {
+    const user = client.data.crmUser as CrmUser | undefined;
+    if (!user) continue;
+    const level = conversationAccess.access(user, conversation);
+    if (level === 'full') client.emit(event, payload);
+    // Quem vê a fila só em prévia recebe a lista nova (sem o conteúdo da mensagem).
+    else if (level === 'preview' && event === 'whatsapp:message') client.emit('whatsapp:history', visibleConversations(user));
+  }
 }
 function emitAdminEvent(event: string, payload?: any) {
   emitToAdmins(io.sockets.sockets.values(), event, payload);
@@ -812,13 +821,31 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
 const usersStore = new UsersStore(path.join(DATA_DIR, 'users.json'), { ownerEmail: process.env.CRM_OWNER_EMAIL || '' });
 const auditLog = new AuditLog(path.join(DATA_DIR, 'audit'));
 configureUserAccounts({ users: usersStore, audit: auditLog });
-app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth, sessions: { revoke: revokeUserSessions, unlock: unlockAccount } }));
-app.use(conversationRoutes({ conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations }));
+app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth, sessions: { revoke: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }, unlock: unlockAccount } }));
+// Destino de transferência: conta ativa (cadastro lido na hora) ou o administrador geral.
+function assignableUser(id: string): { id: string; name: string } | null {
+  const owner = ownerUser();
+  if (owner && id === owner.id) return { id: owner.id, name: owner.name };
+  try {
+    const account = usersStore.get(id);
+    return account && account.active ? { id: account.id, name: account.name } : null;
+  } catch { return null; }
+}
+app.get('/api/users', requireAuth, (req, res) => {
+  // F1.8 (PR 4): lista para transferir atendimentos. Só para quem distribui (conversations.assign);
+  // só id e nome, nunca e-mail. A gestão completa das contas é /api/admin/users.
+  if (!canAssign(actorOf(currentUser(req)))) return res.status(403).json({ error: 'Sua conta não distribui atendimentos.' });
+  let accounts: Array<{ id: string; name: string }> = [];
+  try { accounts = usersStore.list().filter(account => account.active).map(account => ({ id: account.id, name: account.name })); } catch { accounts = []; }
+  const owner = ownerUser();
+  return res.json({ users: owner ? [{ id: owner.id, name: owner.name }, ...accounts] : accounts });
+});
+app.use(conversationRoutes({ conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access: conversationAccess, assignableUser }));
 app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation }));
 
 const whatsappAccess = { socket: () => sock, connected: () => isConnected };
 app.use(contactRoutes({ whatsapp: whatsappAccess, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases }));
-app.use(messageRoutes({ whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, canViewConversation, outgoingMedia, conversationAliases }));
+app.use(messageRoutes({ whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases }));
 
 io.use(async (socket, next) => {
   try {
@@ -832,6 +859,20 @@ io.use(async (socket, next) => {
     return next(new Error('Falha ao validar sessão'));
   }
 });
+
+// F1.8 (PR 4): socket aberto não sobrevive à sessão. Reconfere todos os sockets sem contar
+// como atividade: na hora, quando o administrador encerra sessões, desativa, troca permissões
+// ou redefine a senha (e em saídas e trocas de senha), e a cada 15 s para expiração e
+// mudanças feitas fora do servidor (CLI). Atualiza nome e permissões de quem continua.
+function revalidateSockets() {
+  if (AUTH_DISABLED) return;
+  for (const client of io.sockets.sockets.values()) {
+    const user = socketSessionUser(client.handshake.headers.cookie);
+    if (!user) { client.disconnect(true); continue; }
+    client.data.crmUser = user;
+  }
+}
+setInterval(revalidateSockets, 15_000).unref();
 
 io.on('connection', (socket) => {
   socket.emit('whatsapp:status', {
