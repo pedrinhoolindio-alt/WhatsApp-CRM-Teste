@@ -69,7 +69,11 @@ if (process.env.CRM_DEV_AUTH_BYPASS === 'true' && process.env.NODE_ENV === 'prod
   throw new Error('CRM_DEV_AUTH_BYPASS=true não é permitido com NODE_ENV=production.');
 }
 // Acesso exclusivo do proprietário (Issue #51): em produção, sem credencial válida o servidor não sobe.
-if (!AUTH_DISABLED) assertOwnerAuthForStartup();
+if (!AUTH_DISABLED) {
+  assertOwnerAuthForStartup(process.env, {
+    totpStateFile: path.join(process.env.CRM_DATA_DIR || path.join(__dirname, 'data'), 'owner-totp.json')
+  });
+}
 const PREVIEW_USER: CrmUser = { id: 'ai-studio-preview', name: 'Administrador (preview)', email: 'preview@local.test', role: 'admin', active: true };
 const requireAuth: express.RequestHandler = AUTH_DISABLED
   ? (req, _res, next) => { (req as any).crmUser = PREVIEW_USER; next(); }

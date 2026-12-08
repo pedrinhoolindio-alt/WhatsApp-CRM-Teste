@@ -21,9 +21,12 @@ async function freePort() {
   });
 }
 
-export async function startServer({ env = {} } = {}) {
+// `workDir`: pasta de trabalho do teste (para simular reinício com os mesmos dados); quem
+// passa a pasta cuida de apagá-la. Sem ela, cada servidor usa uma pasta nova e temporária.
+export async function startServer({ env = {}, workDir: givenWorkDir } = {}) {
   const port = await freePort();
-  const workDir = mkdtempSync(path.join(tmpdir(), 'crm-test-'));
+  const workDir = givenWorkDir ?? mkdtempSync(path.join(tmpdir(), 'crm-test-'));
+  const removeWorkDir = () => { if (!givenWorkDir) rmSync(workDir, { recursive: true, force: true }); };
   const dataDir = path.join(workDir, 'data');
   const authDir = path.join(workDir, 'baileys');
   const childEnv = {
@@ -54,7 +57,7 @@ export async function startServer({ env = {} } = {}) {
   let ready = false;
   while (!ready && Date.now() < deadline) {
     if (child.exitCode !== null) {
-      rmSync(workDir, { recursive: true, force: true });
+      removeWorkDir();
       throw new Error('Servidor encerrou ao iniciar:\n' + output);
     }
     try {
@@ -65,7 +68,7 @@ export async function startServer({ env = {} } = {}) {
   }
   if (!ready) {
     child.kill('SIGKILL');
-    rmSync(workDir, { recursive: true, force: true });
+    removeWorkDir();
     throw new Error('Servidor não ficou pronto em 60 segundos:\n' + output);
   }
 
@@ -82,7 +85,7 @@ export async function startServer({ env = {} } = {}) {
           child.once('exit', () => { clearTimeout(timer); resolve(); });
         });
       }
-      rmSync(workDir, { recursive: true, force: true });
+      removeWorkDir();
     }
   };
 }

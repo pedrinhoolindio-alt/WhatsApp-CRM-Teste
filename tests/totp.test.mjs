@@ -1,6 +1,9 @@
 // Verificação em duas etapas do proprietário (TOTP, RFC 6238), sem provedor externo.
-import { test, describe, before, after } from 'node:test';
+import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { startServer, json } from './helpers/server.mjs';
 import { TEST_OWNER, OWNER_ENV } from './helpers/owner.mjs';
 import {
@@ -67,47 +70,101 @@ describe('TOTP (RFC 6238)', () => {
 describe('login com verificação em duas etapas', () => {
   const secret = generateTotpSecret();
   const key = parseTotpSecret(secret);
-  const codeNow = (offset = 0) => totpCodeForStep(key, totpStep(Date.now()) + offset);
-  let srv;
-  before(async () => { srv = await startServer({ env: { NODE_ENV: 'production', ...OWNER_ENV, CRM_OWNER_TOTP_SECRET: secret } }); });
-  after(async () => { await srv?.stop(); });
+  const env = { NODE_ENV: 'production', ...OWNER_ENV, CRM_OWNER_TOTP_SECRET: secret };
+  const stepNow = () => totpStep(Date.now());
+  const codeNow = (offset = 0) => totpCodeForStep(key, stepNow() + offset);
+  const login = (srv, code) => post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password, ...(code === undefined ? {} : { code }) });
+  /** Pasta de dados com o registro do último passo aceito já gravado (como numa partida anterior). */
+  function workDirWithLastStep(lastStep) {
+    const workDir = mkdtempSync(path.join(tmpdir(), 'crm-totp-'));
+    mkdirSync(path.join(workDir, 'data'), { recursive: true });
+    if (lastStep !== undefined) writeFileSync(path.join(workDir, 'data', 'owner-totp.json'), JSON.stringify({ lastStep }));
+    return workDir;
+  }
 
   test('a tela sabe que precisa pedir o código; o segredo não aparece em lugar nenhum', async () => {
-    const options = await fetch(srv.base + '/api/auth/options');
-    assert.equal(options.status, 200);
-    assert.deepEqual(await json(options), { totp: true });
-    assert.ok(!srv.output.includes(secret), 'segredo fora do log');
+    const workDir = workDirWithLastStep(stepNow() - 5);
+    const srv = await startServer({ env, workDir });
+    try {
+      const options = await fetch(srv.base + '/api/auth/options');
+      assert.equal(options.status, 200);
+      assert.deepEqual(await json(options), { totp: true });
+      assert.ok(!srv.output.includes(secret), 'segredo fora do log');
+    } finally { await srv.stop(); rmSync(workDir, { recursive: true, force: true }); }
   });
 
   test('sem código, com código errado ou com senha errada: 401 com a mesma mensagem', async () => {
-    const wrong = codeNow() === '000000' ? '111111' : '000000';
-    const attempts = [
-      { email: TEST_OWNER.email, password: TEST_OWNER.password },
-      { email: TEST_OWNER.email, password: TEST_OWNER.password, code: wrong },
-      { email: TEST_OWNER.email, password: 'senha-errada-qualquer', code: codeNow() }
-    ];
-    for (const body of attempts) {
-      const res = await post(srv.base, '/api/auth/login', body);
-      assert.equal(res.status, 401);
-      assert.deepEqual(await json(res), { error: 'E-mail, senha ou código inválidos.' });
-    }
+    const workDir = workDirWithLastStep(stepNow() - 5);
+    const srv = await startServer({ env, workDir });
+    try {
+      const wrong = codeNow() === '000000' ? '111111' : '000000';
+      const attempts = [
+        { email: TEST_OWNER.email, password: TEST_OWNER.password },
+        { email: TEST_OWNER.email, password: TEST_OWNER.password, code: wrong },
+        { email: TEST_OWNER.email, password: 'senha-errada-qualquer', code: codeNow() }
+      ];
+      for (const body of attempts) {
+        const res = await post(srv.base, '/api/auth/login', body);
+        assert.equal(res.status, 401);
+        assert.deepEqual(await json(res), { error: 'E-mail, senha ou código inválidos.' });
+      }
+    } finally { await srv.stop(); rmSync(workDir, { recursive: true, force: true }); }
   });
 
-  test('senha e código certos entram; o mesmo código não entra de novo', async () => {
-    // Código do próximo passo (relógio do celular adiantado): aceito e marca o passo como usado.
-    const code = codeNow(1);
-    const ok = await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password, code });
-    assert.equal(ok.status, 200, JSON.stringify(await json(ok.clone())));
-    const replay = await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password, code });
-    assert.equal(replay.status, 401);
-    const older = await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password, code: codeNow() });
-    assert.equal(older.status, 401, 'código de passo anterior ao usado também é recusado');
+  test('código usado não entra de novo, nem depois de reiniciar o servidor com os mesmos dados', async () => {
+    const workDir = workDirWithLastStep(stepNow() - 5);
+    let srv = await startServer({ env, workDir });
+    try {
+      const code = codeNow();
+      const ok = await login(srv, code);
+      assert.equal(ok.status, 200, JSON.stringify(await json(ok.clone())));
+      assert.equal((await login(srv, code)).status, 401, 'mesmo processo');
+      const saved = JSON.parse(readFileSync(path.join(workDir, 'data', 'owner-totp.json'), 'utf8'));
+      assert.ok(saved.lastStep >= stepNow() - 1, 'passo gravado em disco');
+      assert.equal(statSync(path.join(workDir, 'data', 'owner-totp.json')).mode & 0o777, 0o600);
+
+      await srv.stop();
+      srv = await startServer({ env, workDir });
+      assert.equal((await login(srv, code)).status, 401, 'depois de reiniciar');
+      assert.equal((await login(srv, totpCodeForStep(key, saved.lastStep - 1))).status, 401, 'passo anterior');
+      const next = await login(srv, totpCodeForStep(key, saved.lastStep + 1));
+      assert.equal(next.status, 200, 'código do passo seguinte entra');
+    } finally { await srv.stop(); rmSync(workDir, { recursive: true, force: true }); }
+  });
+
+  test('sem o registro em disco (primeira partida ou pasta perdida), recusa os códigos da janela atual', async () => {
+    // Perto da virada do passo de 30 s o relógio pode mudar entre a partida e o login;
+    // começa logo depois de uma virada para o teste não depender de sorte.
+    const intoStep = (Date.now() / 1000) % 30;
+    if (intoStep > 20) await new Promise(resolve => setTimeout(resolve, (30 - intoStep + 0.5) * 1000));
+    const workDir = workDirWithLastStep(undefined);
+    const srv = await startServer({ env, workDir });
+    try {
+      for (const offset of [-1, 0, 1]) assert.equal((await login(srv, codeNow(offset))).status, 401, String(offset));
+    } finally { await srv.stop(); rmSync(workDir, { recursive: true, force: true }); }
+  });
+
+  test('se não conseguir gravar o registro, o login não acontece (503)', async () => {
+    const workDir = workDirWithLastStep(stepNow() - 5);
+    const srv = await startServer({ env, workDir });
+    try {
+      // Um diretório no lugar do arquivo faz a gravação falhar.
+      rmSync(path.join(workDir, 'data', 'owner-totp.json'));
+      mkdirSync(path.join(workDir, 'data', 'owner-totp.json'));
+      const res = await login(srv, codeNow());
+      assert.equal(res.status, 503);
+      assert.equal(res.headers.get('set-cookie'), null, 'sem sessão');
+    } finally { await srv.stop(); rmSync(workDir, { recursive: true, force: true }); }
   });
 
   test('códigos errados contam no limite de tentativas', async () => {
-    let last;
-    for (let i = 0; i < 6; i++) last = await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password, code: 'abcdef' });
-    assert.equal(last.status, 429);
+    const workDir = workDirWithLastStep(stepNow() - 5);
+    const srv = await startServer({ env, workDir });
+    try {
+      let last;
+      for (let i = 0; i < 6; i++) last = await login(srv, 'abcdef');
+      assert.equal(last.status, 429);
+    } finally { await srv.stop(); rmSync(workDir, { recursive: true, force: true }); }
   });
 });
 
