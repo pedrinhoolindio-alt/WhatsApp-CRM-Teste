@@ -155,7 +155,8 @@ export function loadMediaIndexFile(file: string, mediaDir: string, target: Map<s
     const validStorageName = typeof item?.storageName === 'string' && /^[0-9a-f-]{36}\.[a-z0-9]{1,12}$/i.test(item.storageName);
     const validText = ['originalName', 'mimetype', 'url', 'createdAt'].every(key => typeof item?.[key] === 'string');
     if (!validId || !validStorageName || !MEDIA_KINDS.includes(item?.kind)
-      || !Number.isFinite(item?.size) || item.size < 0 || !validText) {
+      || !Number.isFinite(item?.size) || item.size < 0 || !validText
+      || (item.sha256 !== undefined && (typeof item.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(item.sha256)))) {
       throw new LocalStoreReadError(file, 'corrompido');
     }
     target.set(item.id, item as StoredMediaAttachment);

@@ -161,7 +161,7 @@ export function getIncomingMediaDescriptor(message: any): { kind: MediaKind; ori
 }
 
 export function toPublicMediaAttachment(media: StoredMediaAttachment): PublicMediaAttachment {
-  const { storageName: _storageName, ...publicMedia } = media;
+  const { storageName: _storageName, sha256: _sha256, ...publicMedia } = media;
   return publicMedia;
 }
 

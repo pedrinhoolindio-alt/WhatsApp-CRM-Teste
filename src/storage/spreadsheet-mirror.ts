@@ -32,7 +32,12 @@ export type MirrorConversation = {
   status: ConversationStatus; assignedTo: string | null; assignedName: string | null; assignedAt: string | null;
   messages: MirrorMessage[];
 };
-export type MirrorAttachment = { id: string; kind: AttachmentKind; originalName: string; mimetype: string; filePath: string };
+export type MirrorAttachment = { id: string; kind: AttachmentKind; originalName: string; mimetype: string; filePath: string; sha256?: string };
+
+/** F1.6: arquivo local diferente do hash do índice; não é copiado para o OneDrive. */
+export class LocalAttachmentIntegrityError extends Error {
+  constructor(message: string) { super(message); this.name = 'LocalAttachmentIntegrityError'; }
+}
 export type MirrorSnapshot = { contacts: MirrorContact[]; conversations: MirrorConversation[]; attachments: MirrorAttachment[] };
 
 export type MirrorRepositories = {
@@ -234,6 +239,10 @@ export class SpreadsheetMirror {
             skipAttachments = true;
             continue;
           }
+          if (error instanceof LocalAttachmentIntegrityError) {
+            this.heldAttachments.set(job.id, `Anexo ${job.id}: ${error.message} Restaure o arquivo do backup; a cópia no OneDrive não foi alterada.`);
+            continue;
+          }
           if (error instanceof AttachmentConflictError) {
             this.heldAttachments.set(job.id, `Anexo ${job.id}: ${safeError(error)} Confira à mão; nada foi sobrescrito.`);
             continue;
@@ -367,6 +376,10 @@ export class SpreadsheetMirror {
   private async copyAttachment(attachment: MirrorAttachment) {
     // put() é idempotente: não duplica arquivo nem linha se uma tentativa anterior caiu no meio.
     const content = this.readFile(attachment.filePath);
+    // F1.6: um arquivo local danificado nunca substitui a cópia boa que possa existir no OneDrive.
+    if (attachment.sha256 && createHash('sha256').update(content).digest('hex') !== attachment.sha256) {
+      throw new LocalAttachmentIntegrityError('o arquivo local não confere com o hash registrado.');
+    }
     await this.options.repositories.attachments.put(
       this.ctx, { id: attachment.id, kind: attachment.kind, originalName: attachment.originalName, mimetype: attachment.mimetype }, content
     );

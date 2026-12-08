@@ -8,6 +8,7 @@ import { currentUser, type CrmUser } from '../../auth.js';
 import { validRecipientJid, sanitizeIncomingFilename, extensionForIncomingMedia, toPublicMediaAttachment } from '../../whatsapp/messages.js';
 import { cacheMessageForRetry } from '../../whatsapp/retry-cache.js';
 import { publicErrorMessage } from '../durable.js';
+import { sha256Of } from '../media-integrity.js';
 import type { MediaKind, StoredConversation, StoredMediaAttachment } from '../types.js';
 import type { WhatsAppAccess } from './contacts.js';
 
@@ -56,7 +57,7 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
       const finalPath = path.join(MEDIA_DIR, storageName);
       fs.mkdirSync(MEDIA_DIR, { recursive: true });
       await fs.promises.writeFile(finalPath, buffer, { flag: 'wx' });
-      const stored: StoredMediaAttachment = { id, kind, originalName, mimetype, size: buffer.length, url: '/api/media/' + id, createdAt: new Date().toISOString(), storageName };
+      const stored: StoredMediaAttachment = { id, kind, originalName, mimetype, size: buffer.length, url: '/api/media/' + id, createdAt: new Date().toISOString(), storageName, sha256: sha256Of(buffer) };
       try {
         mediaFiles.set(id, stored);
         persistMediaIndex();

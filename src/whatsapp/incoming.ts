@@ -2,9 +2,10 @@
 // comportamento; o estado do CRM e o download do Baileys chegam por injeção.
 import fs from 'fs';
 import path from 'path';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { once } from 'events';
 import type { PublicMediaAttachment, StoredConversation, StoredContact, StoredMediaAttachment } from '../crm/types.js';
+import { trackPartialFile } from '../crm/media-integrity.js';
 import { phoneFromJid, formatTime, messageTimestampMs, extractText, getIncomingMediaDescriptor, toPublicMediaAttachment, isViewOnceMessage, isEphemeralMessage } from './messages.js';
 
 export type IncomingDeps = {
@@ -32,72 +33,84 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
     const finalPath = path.join(MEDIA_DIR, storageName);
 
     fs.mkdirSync(MEDIA_DIR, { recursive: true });
-
-    const mediaStream = await downloadMediaMessage(
-      message,
-      'stream',
-      {},
-      {
-        logger: baileysLogger,
-        reuploadRequest: async (mediaMessage: any) => currentSocket.updateMediaMessage(mediaMessage)
-      }
-    );
-
-    const output = fs.createWriteStream(tempPath, { flags: 'wx' });
-    let totalBytes = 0;
-
+    // F1.6: a auditoria de anexos não apaga este .part enquanto o download estiver ativo.
+    const releasePartial = trackPartialFile(path.basename(tempPath));
     try {
-      for await (const rawChunk of mediaStream as AsyncIterable<Buffer>) {
-        const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
-        totalBytes += chunk.length;
+      return await saveIncomingAttachment(descriptor);
+    } finally {
+      releasePartial();
+    }
 
-        if (totalBytes > MAX_INCOMING_MEDIA_BYTES) {
-          mediaStream.destroy();
-          throw new Error(`Anexo excede o limite de ${Math.round(MAX_INCOMING_MEDIA_BYTES / 1024 / 1024)} MB.`);
+    async function saveIncomingAttachment(descriptor: NonNullable<ReturnType<typeof getIncomingMediaDescriptor>>): Promise<PublicMediaAttachment> {
+      const mediaStream = await downloadMediaMessage(
+        message,
+        'stream',
+        {},
+        {
+          logger: baileysLogger,
+          reuploadRequest: async (mediaMessage: any) => currentSocket.updateMediaMessage(mediaMessage)
+        }
+      );
+
+      const output = fs.createWriteStream(tempPath, { flags: 'wx' });
+      let totalBytes = 0;
+      const hash = createHash('sha256');
+
+      try {
+        for await (const rawChunk of mediaStream as AsyncIterable<Buffer>) {
+          const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+          totalBytes += chunk.length;
+
+          if (totalBytes > MAX_INCOMING_MEDIA_BYTES) {
+            mediaStream.destroy();
+            throw new Error(`Anexo excede o limite de ${Math.round(MAX_INCOMING_MEDIA_BYTES / 1024 / 1024)} MB.`);
+          }
+
+          hash.update(chunk);
+          if (!output.write(chunk)) await once(output, 'drain');
         }
 
-        if (!output.write(chunk)) await once(output, 'drain');
-      }
+        const finished = once(output, 'finish');
+        output.end();
+        await finished;
+        await fs.promises.rename(tempPath, finalPath);
 
-      const finished = once(output, 'finish');
-      output.end();
-      await finished;
-      await fs.promises.rename(tempPath, finalPath);
+        const stored: StoredMediaAttachment = {
+          id,
+          kind: descriptor.kind,
+          originalName: descriptor.originalName,
+          mimetype: descriptor.mimetype,
+          size: totalBytes,
+          url: `/api/media/${id}`,
+          createdAt: new Date().toISOString(),
+          storageName,
+          sha256: hash.digest('hex')
+        };
 
-      const stored: StoredMediaAttachment = {
-        id,
-        kind: descriptor.kind,
-        originalName: descriptor.originalName,
-        mimetype: descriptor.mimetype,
-        size: totalBytes,
-        url: `/api/media/${id}`,
-        createdAt: new Date().toISOString(),
-        storageName
-      };
+        mediaFiles.set(id, stored);
+        try {
+          persistMediaIndex();
+        } catch (error) {
+          mediaFiles.delete(id);
+          await fs.promises.rm(finalPath, { force: true });
+          throw error;
+        }
 
-      mediaFiles.set(id, stored);
-      try {
-        persistMediaIndex();
+        console.log('[CRM][media] Anexo recebido e salvo:', {
+          id,
+          kind: stored.kind,
+          mimetype: stored.mimetype,
+          size: stored.size
+        });
+
+        return toPublicMediaAttachment(stored);
       } catch (error) {
-        mediaFiles.delete(id);
-        await fs.promises.rm(finalPath, { force: true });
+        mediaStream.destroy();
+        output.destroy();
+        await fs.promises.rm(tempPath, { force: true }).catch(() => undefined);
+        await fs.promises.rm(finalPath, { force: true }).catch(() => undefined);
         throw error;
       }
-
-      console.log('[CRM][media] Anexo recebido e salvo:', {
-        id,
-        kind: stored.kind,
-        mimetype: stored.mimetype,
-        size: stored.size
-      });
-
-      return toPublicMediaAttachment(stored);
-    } catch (error) {
-      mediaStream.destroy();
-      output.destroy();
-      await fs.promises.rm(tempPath, { force: true }).catch(() => undefined);
-      await fs.promises.rm(finalPath, { force: true }).catch(() => undefined);
-      throw error;
     }
   }
 

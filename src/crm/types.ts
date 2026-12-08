@@ -15,6 +15,8 @@ export type PublicMediaAttachment = {
 
 export type StoredMediaAttachment = PublicMediaAttachment & {
   storageName: string;
+  /** F1.6: SHA-256 (hex) do arquivo. Ausente só em anexos gravados antes da F1.6. */
+  sha256?: string;
 };
 
 export type StoredMessage = {
