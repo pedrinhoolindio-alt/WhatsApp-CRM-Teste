@@ -1,15 +1,16 @@
 # ADR-002 — Vários atendentes com nível de acesso próprio
 
-- **Status:** proposto. A direção foi confirmada pelo Pedro em 08/12/2026, às 19:44 ("Sim, planejar agora"). Os
-  detalhes dependem das perguntas da seção 9 e da revisão técnica. Nada aqui foi implementado.
+- **Status:** proposto, com todas as perguntas de produto respondidas pelo Pedro (última em 08/12/2026, às 20:18).
+  Passa a aceito com o merge deste PR. Nada aqui foi implementado.
 - **Revisão 2:** incorpora o parecer técnico do PR #88 sobre a matriz sem presumir decisões, o supervisor, as contas,
   as transições, o Socket.IO, o armazenamento, o TOTP, a auditoria, o Kanban e a reordenação dos PRs.
 - **Revisão 3:** detalha o que a reavaliação técnica pediu. São sete pontos: o [P4] condicionado à resposta, o envelope
   do TOTP cifrado, a lista fechada da auditoria que falha fechada, a desativação incrementando a versão, os critérios
   entre arquivo e banco, a prévia da fila minimizada e a identificação dos cartões na migração do Kanban.
 - **Revisão 4:** registra as respostas do Pedro de 08/12, 20:10 (volume, TOTP dos atendentes, horário e limites dos
-  alertas). Só a pergunta 1b segue aberta. Na mesma revisão, o parecer técnico de 20:12 pediu precisões: seção 11
+  alertas). Na mesma revisão, o parecer técnico de 20:12 pediu precisões: seção 11
   condicionada à 1b, valores de inatividade e de tentativas, relógio do TMA e validação e backup do `settings.json`.
+- **Revisão 5:** 20:18, o Pedro respondeu a 1b: **só ele é o administrador geral.**
 - **Respostas do Pedro (08/12):**
   - 20:05: responder em conversas de outros é permitido. Hoje isso é a caixa `conversations.reply_any`.
   - 20:05: o Pedro pediu alertas de tempo estourado (TME, TMA etc.), descritos na seção 8A.
@@ -37,8 +38,9 @@ recebe** eventos do cliente pelo Socket.IO, só emite. Por isso, no tempo real, 
 Há **dois tipos de acesso**:
 
 1. **Administrador geral:** acessa tudo. É o proprietário, configurado só pelo ambiente e com TOTP. A API e a interface
-   não conseguem criar, editar, desativar nem rebaixar o proprietário. A recomendação é que ele seja o único
-   administrador geral (pergunta 1b da seção 9).
+   não conseguem criar, editar, desativar nem rebaixar o proprietário. Ele é o **único** administrador geral e o único
+   que gere contas (resposta do Pedro à 1b, 08/12 20:18). Nenhuma conta cadastrada pode receber acesso de
+   administrador geral.
 2. **Usuário com permissões marcadas:** cada pessoa cadastrada recebe as permissões que o administrador marcar em
    caixas de seleção. Não há papéis fixos: "supervisor" passa a ser só um nome para um conjunto de caixas marcadas.
    - No servidor, a conta guarda `permissions: string[]` com códigos do catálogo da seção 3. Um código desconhecido,
@@ -334,7 +336,7 @@ atribuição da conversa, com gravação durável como na F1.6, para que os temp
 ## 9. Perguntas em aberto (decisões de produto do Pedro)
 
 1. ~~Níveis~~ **Respondida (20:07):** dois tipos de acesso, com permissões marcadas em caixas (seções 2 e 3).
-   - **1b.** Só você é o administrador geral, ou outra pessoa também pode ser? A recomendação é que seja só você.
+   - ~~1b~~ **Respondida (20:18): só o Pedro** é administrador geral.
 2. ~~[P1]~~ Virou as caixas `queue.view` e `queue.claim`, marcadas por pessoa, e não precisa mais de resposta.
 3. ~~Volume~~ **Respondida (20:10):** ainda não se sabe. Arquivo local com vigilância dos limites (seção 5).
 4. ~~[P4]~~ **Respondida (20:10): não.** Atendentes entram com e-mail e senha, com os controles da seção 6.
@@ -347,7 +349,7 @@ atribuição da conversa, com gravação durável como na F1.6, para que os temp
 1. **Contrato de domínio e de autorização.** Uma tabela executável com o catálogo de permissões, visibilidade, transições e o escopo de
    cada rota e evento. Testes de contrato, positivos e negativos, marcam onde o código atual diverge. As contas ainda
    não são ativadas.
-2. **Contas.** Depende da resposta à 1b para definir quem gere contas. O `data/users.json` com schema, gravação atômica, backup e restauração, a CLI `npm run user:add` e a
+2. **Contas.** O `data/users.json` com schema, gravação atômica, backup e restauração, a CLI `npm run user:add` e a
    gestão só pelo proprietário (cadastro com caixas de permissão e modelos), com confirmação da senha e do TOTP do proprietário. As operações de conta já entram na auditoria.
 3. **Login por conta.** Senha com política mínima, troca obrigatória da senha temporária, limite de tentativas, sessões com `credentialVersion`, revogação e desconexão dos
    sockets.
@@ -365,9 +367,8 @@ Cada PR precisa de CI verde no HEAD exato e de revisão independente. Nenhum PR 
 
 ## 11. Consequências
 
-- O modo proprietário da Issue #51 deixa de ser exclusivo. **Se a resposta à 1b for "só o proprietário"**, ele continua
-  sendo o único administrador geral e o único que gere contas. Se houver outro administrador geral, a seção 2 e o PR 2
-  do plano mudam antes da implementação (como ele é criado, se tem TOTP e se pode gerir o proprietário).
+- O modo proprietário da Issue #51 deixa de ser exclusivo, mas o proprietário continua sendo o único administrador
+  geral e o único que gere contas (1b). Ter outro administrador geral no futuro exige um novo ADR.
 - Com mais contas, a superfície de ataque aumenta. Sem TOTP nos atendentes, a política de senha, o limite de tentativas, as sessões curtas, a revogação, a auditoria e
   os testes negativos fazem parte do aceite de cada PR.
 - Nenhum PR de implementação começa antes das respostas da seção 9 e do merge deste ADR.
