@@ -2,7 +2,7 @@
 // comportamento; o estado do CRM e o download do Baileys chegam por injeção.
 import fs from 'fs';
 import path from 'path';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { once } from 'events';
 import type { PublicMediaAttachment, StoredConversation, StoredContact, StoredMediaAttachment } from '../crm/types.js';
 import { phoneFromJid, formatTime, extractText, getIncomingMediaDescriptor, toPublicMediaAttachment, isViewOnceMessage, isEphemeralMessage } from './messages.js';
@@ -45,6 +45,7 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
 
     const output = fs.createWriteStream(tempPath, { flags: 'wx' });
     let totalBytes = 0;
+    const hash = createHash('sha256');
 
     try {
       for await (const rawChunk of mediaStream as AsyncIterable<Buffer>) {
@@ -56,6 +57,7 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
           throw new Error(`Anexo excede o limite de ${Math.round(MAX_INCOMING_MEDIA_BYTES / 1024 / 1024)} MB.`);
         }
 
+        hash.update(chunk);
         if (!output.write(chunk)) await once(output, 'drain');
       }
 
@@ -72,7 +74,8 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
         size: totalBytes,
         url: `/api/media/${id}`,
         createdAt: new Date().toISOString(),
-        storageName
+        storageName,
+        sha256: hash.digest('hex')
       };
 
       mediaFiles.set(id, stored);

@@ -31,6 +31,7 @@ import { loadAssignmentsFile, saveAssignmentsFile, loadContactsFile, persistCont
 import { createRecipientResolver } from './src/whatsapp/recipient.js';
 import { createIncomingHandlers } from './src/whatsapp/incoming.js';
 import { persistOrRevert, publicErrorMessage, StoreUnavailableError } from './src/crm/durable.js';
+import { auditMediaStore, describeMediaAudit, type MediaAuditReport } from './src/crm/media-integrity.js';
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import { formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
@@ -202,6 +203,30 @@ function persistMediaIndex() { persistMediaIndexFile(MEDIA_INDEX_FILE, mediaFile
 
 loadMediaIndexFile(MEDIA_INDEX_FILE, MEDIA_DIR, mediaFiles);
 
+// F1.6: auditoria dos anexos na partida, em segundo plano (não atrasa a subida). Anexos antigos
+// ganham hash; ausentes e corrompidos ficam no relatório de /api/storage/status.
+let mediaAudit: MediaAuditReport | null = null;
+void auditMediaStore(MEDIA_DIR, mediaFiles).then(({ report, hashes }) => {
+  const filled: StoredMediaAttachment[] = [];
+  for (const [id, sha256] of hashes) {
+    const media = mediaFiles.get(id);
+    if (media && !media.sha256) { media.sha256 = sha256; filled.push(media); }
+  }
+  if (filled.length) {
+    try {
+      persistMediaIndex();
+      report.hashed = filled.length;
+    } catch (error) {
+      for (const media of filled) delete media.sha256;
+      console.error('[CRM][media] Não foi possível gravar o hash dos anexos antigos:', (error as Error)?.message);
+    }
+  }
+  mediaAudit = report;
+  const summary = describeMediaAudit(report);
+  if (report.missing.length || report.corrupt.length) console.error('[CRM][media] Auditoria encontrou anexos com problema:', summary);
+  else console.log('[CRM][media] Auditoria de anexos concluída:', summary);
+}).catch(error => console.error('[CRM][media] Auditoria de anexos falhou:', (error as Error)?.message));
+
 // Cópia para as planilhas do OneDrive (só com CRM_STORAGE_BACKEND=planilhas).
 // Os arquivos locais continuam sendo a fonte principal nesta etapa; o espelho lê este
 // retrato periodicamente e grava em segundo plano o que mudou.
@@ -213,7 +238,7 @@ function storageSnapshot(): MirrorSnapshot {
       assignedTo: c.assignedTo ?? null, assignedName: c.assignedName ?? null, assignedAt: c.assignedAt ?? null,
       messages: c.messages.map(m => ({ id: m.id, fromMe: m.fromMe, text: m.text, attachmentId: m.attachment?.id ?? null }))
     })),
-    attachments: [...mediaFiles.values()].map(m => ({ id: m.id, kind: m.kind, originalName: m.originalName, mimetype: m.mimetype, filePath: path.join(MEDIA_DIR, m.storageName) }))
+    attachments: [...mediaFiles.values()].map(m => ({ id: m.id, kind: m.kind, originalName: m.originalName, mimetype: m.mimetype, filePath: path.join(MEDIA_DIR, m.storageName), ...(m.sha256 ? { sha256: m.sha256 } : {}) }))
   };
 }
 const storageConfig = readStorageConfig();
@@ -515,7 +540,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
   }
 }
 
-app.get('/api/storage/status', storageStatusHandler(storage, currentUser, () => restoreStatus));
+app.get('/api/storage/status', storageStatusHandler(storage, currentUser, () => restoreStatus, () => mediaAudit));
 
 // S1: rota pública só diz que o processo está vivo. Estado e diagnóstico do WhatsApp ficam
 // em /api/whatsapp/status, que exige sessão de administrador.

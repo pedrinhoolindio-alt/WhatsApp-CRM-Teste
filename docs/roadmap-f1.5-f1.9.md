@@ -60,6 +60,8 @@ Cada etapa deve ser dividida em PRs pequenos, de responsabilidade única. A tabe
 6. Criar procedimento testável de backup/restauração de `data/`, excluindo a sessão Baileys do backup comum.
 7. A fatia inicial deve ser seguida por ensaios de reinício, falha de disco, integridade dos binários e recuperação do espelho; não declarar a etapa concluída apenas pela proteção dos JSON.
 
+**Fatia de anexos (integridade):** cada anexo novo guarda no índice o SHA-256 do arquivo (não aparece na API). Antes de entregar um anexo o servidor confere caminho, tamanho e hash: ausente responde 404, trocado ou truncado responde 409 sem enviar bytes, e o registro continua no índice para que o arquivo correto possa voltar do backup. Na partida, uma auditoria em segundo plano lista anexos ausentes, corrompidos e arquivos sem índice (em `/api/storage/status`, campo `media`), calcula o hash dos anexos antigos e remove apenas restos de download (`.part`) parados há mais de uma hora; nada mais é apagado. O espelho não envia ao OneDrive um arquivo local que não confere com o hash, para não substituir uma cópia boa. Limite conhecido: a conferência acontece antes do envio; um arquivo trocado durante o próprio download não é detectado nesse pedido.
+
 **Aceite:** testes de reinício e falha simulada; testes de contrato dos repositórios; contagens e hashes conferidos com dados sintéticos; falha de armazenamento nunca aparece como sucesso; limites e retenção documentados.
 
 **Fora do escopo:** trocar Excel por outro banco ou migrar dados reais sem ADR e plano próprios.
