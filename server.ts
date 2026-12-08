@@ -1,3 +1,4 @@
+import './src/ops/safe-console.js'; // F1.7: logs seguros (src/ops/safe-log.ts), antes de qualquer outro módulo.
 import express from 'express';
 import cors from 'cors';
 import http from 'node:http';
