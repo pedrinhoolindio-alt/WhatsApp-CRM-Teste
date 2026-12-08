@@ -1,7 +1,7 @@
 // Sobe o server.ts real em uma porta livre, com diretórios de dados temporários
 // e sem sessão do WhatsApp. Nenhuma credencial é usada; nenhuma mensagem é enviada.
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
@@ -23,6 +23,23 @@ async function freePort() {
 
 // `workDir`: pasta de trabalho do teste (para simular reinício com os mesmos dados); quem
 // passa a pasta cuida de apagá-la. Sem ela, cada servidor usa uma pasta nova e temporária.
+
+/** Algum processo do grupo ainda vivo? Zumbis (já mortos, esperando o pai) não contam. */
+function groupAlive(pgid) {
+  try { process.kill(-pgid, 0); } catch { return false; }
+  let entries;
+  try { entries = readdirSync('/proc'); } catch { return true; } // sem /proc: fica com o kill
+  for (const name of entries) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      const stat = readFileSync(`/proc/${name}/stat`, 'utf8');
+      const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      if (Number(fields[2]) === pgid && fields[0] !== 'Z' && fields[0] !== 'X') return true;
+    } catch { /* processo sumiu no meio da leitura */ }
+  }
+  return false;
+}
+
 export async function startServer({ env = {}, workDir: givenWorkDir } = {}) {
   const port = await freePort();
   const workDir = givenWorkDir ?? mkdtempSync(path.join(tmpdir(), 'crm-test-'));
@@ -101,6 +118,11 @@ export async function startServer({ env = {}, workDir: givenWorkDir } = {}) {
         const exited = new Promise(resolve => child.once('exit', resolve));
         try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
         await exited;
+      }
+      // O tsx sobe o servidor num processo filho: o pai pode sair antes de o servidor morrer de
+      // fato. Espera o grupo inteiro sumir (até 5 s), para o teste não ver o servidor "caído" ainda vivo.
+      for (const deadline = Date.now() + 5000; Date.now() < deadline && groupAlive(child.pid);) {
+        await new Promise(resolve => setTimeout(resolve, 20));
       }
     },
     /** Pausa e retoma o grupo do servidor (SIGSTOP/SIGCONT), como um processo suspenso. */
