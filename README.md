@@ -63,7 +63,7 @@ O CRM não usa Firebase nem Firestore (Issue #51). Nesta fase só o proprietári
    - `CRM_OWNER_NAME`: nome exibido (opcional).
    - `CRM_OWNER_PASSWORD_HASH`: o valor gerado no passo 1.
 
-Em produção o servidor **não sobe** sem e-mail e hash válidos. A sessão usa cookie `HttpOnly` e `SameSite=Strict` (`Secure` em produção), dura 12 horas e fica em memória: reiniciar o servidor pede login de novo, e um login novo encerra a sessão anterior. Depois de 5 senhas erradas o login passa a responder 429 com espera crescente. Para trocar a senha, gere outro hash, atualize o segredo e reinicie.
+Em produção o servidor **não sobe** sem e-mail e hash válidos. A sessão usa cookie `HttpOnly` e `SameSite=Strict` (`Secure` em produção), dura 12 horas e fica em memória: reiniciar o servidor pede login de novo, e um login novo encerra a sessão anterior. Depois de 5 senhas erradas vindas da mesma origem (IP; IPv6 por /64), o login responde 429 com espera crescente **só para aquela origem**; não há bloqueio global, então falhas de terceiros não trancam o proprietário. Atrás de proxy reverso, defina `CRM_TRUST_PROXY` com o número exato de proxies confiáveis (padrão 0: o `X-Forwarded-For` é ignorado). Para trocar a senha, gere outro hash, atualize o segredo e reinicie.
 
 Cadastro de usuários (`POST /api/users`) e transferência para outros atendentes ficam desativados enquanto o acesso for exclusivo do proprietário.
 

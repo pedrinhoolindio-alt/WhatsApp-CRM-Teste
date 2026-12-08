@@ -37,6 +37,13 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: true, credentials: true } });
 
+// Atrás de proxy reverso, CRM_TRUST_PROXY = número de proxies confiáveis na frente do servidor
+// (ex.: 1). Vazio/0 = conexão direta: o X-Forwarded-For é ignorado e não pode ser forjado.
+const TRUST_PROXY_HOPS = Number(process.env.CRM_TRUST_PROXY || 0);
+if (!Number.isInteger(TRUST_PROXY_HOPS) || TRUST_PROXY_HOPS < 0 || TRUST_PROXY_HOPS > 5) {
+  throw new Error('CRM_TRUST_PROXY deve ser um número inteiro de 0 a 5.');
+}
+if (TRUST_PROXY_HOPS > 0) app.set('trust proxy', TRUST_PROXY_HOPS);
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 

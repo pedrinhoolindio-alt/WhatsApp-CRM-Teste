@@ -5,7 +5,8 @@
 // - Sessão: token aleatório de 32 bytes em cookie HttpOnly + SameSite=Strict (+ Secure em
 //   produção), validade de 12 h. O servidor guarda só o hash do token, em memória:
 //   reiniciar o servidor exige novo login. Um login novo encerra a sessão anterior.
-// - Força bruta: depois de 5 erros por IP (ou 20 no total), espera crescente com 429.
+// - Força bruta: depois de 5 erros da mesma origem, espera crescente com 429 para aquela
+//   origem. Sem bloqueio global: terceiros não conseguem trancar o proprietário.
 // - Falha fechada: em produção o servidor não sobe sem credencial válida
 //   (ver assertOwnerAuthForStartup). Nada aqui faz chamada de rede.
 import { randomBytes, createHash } from 'node:crypto';
@@ -79,45 +80,77 @@ function findSession(token: string): CrmUser | null {
 }
 
 // ---------------------------------------------------------------- limite de tentativas
+//
+// Só por origem (IP; IPv6 agrupado por /64). NÃO existe bloqueio global: falhas de
+// terceiros nunca impedem o login correto vindo de outra origem (revisão do PR #52).
+// Contra tentativa distribuída, a defesa é a própria senha (mínimo 12 caracteres) com
+// scrypt, que torna cada tentativa cara.
 
 const FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const MAX_LOCK_MS = 15 * 60 * 1000;
-const PER_IP_FREE_ATTEMPTS = 5;
-const GLOBAL_FREE_ATTEMPTS = 20;
+const PER_ORIGIN_FREE_ATTEMPTS = 5;
+/** Teto do mapa de origens. Acima disso saem as mais antigas, nunca o mapa inteiro. */
+export const MAX_TRACKED_ORIGINS = 10_000;
 type Counter = { failures: number; lastFailure: number; lockedUntil: number };
-const perIp = new Map<string, Counter>();
-const globalCounter: Counter = { failures: 0, lastFailure: 0, lockedUntil: 0 };
+const perOrigin = new Map<string, Counter>();
 
-function fresh(counter: Counter, now: number) {
-  if (counter.failures && now - counter.lastFailure > FAILURE_WINDOW_MS) {
-    counter.failures = 0; counter.lockedUntil = 0;
-  }
-  return counter;
+function expired(counter: Counter, now: number) {
+  return now - counter.lastFailure > FAILURE_WINDOW_MS && counter.lockedUntil <= now;
 }
 
-function registerFailure(counter: Counter, freeAttempts: number, now: number) {
+function registerFailure(key: string, now: number) {
+  const previous = perOrigin.get(key);
+  const counter = previous && !expired(previous, now) ? previous : { failures: 0, lastFailure: 0, lockedUntil: 0 };
   counter.failures += 1;
   counter.lastFailure = now;
-  if (counter.failures >= freeAttempts) {
-    counter.lockedUntil = now + Math.min(MAX_LOCK_MS, 30_000 * 2 ** (counter.failures - freeAttempts));
+  if (counter.failures >= PER_ORIGIN_FREE_ATTEMPTS) {
+    counter.lockedUntil = now + Math.min(MAX_LOCK_MS, 30_000 * 2 ** Math.min(10, counter.failures - PER_ORIGIN_FREE_ATTEMPTS));
   }
+  // Reinsere para manter a ordem do Map = da falha mais antiga para a mais recente.
+  perOrigin.delete(key);
+  perOrigin.set(key, counter);
+  if (perOrigin.size > MAX_TRACKED_ORIGINS) {
+    // Remove as origens mais antigas que NÃO estão bloqueadas. Uma origem bloqueada nunca é
+    // esquecida só porque o mapa encheu: inundar o mapa com origens novas não apaga o
+    // próprio bloqueio. Cada origem bloqueada custou 5 senhas erradas (scrypt) ao atacante.
+    for (const [oldKey, oldCounter] of perOrigin) {
+      if (perOrigin.size <= MAX_TRACKED_ORIGINS) break;
+      if (oldCounter.lockedUntil <= now) perOrigin.delete(oldKey);
+    }
+  }
+}
+
+/**
+ * Origem da requisição. Atrás de proxy, só use CRM_TRUST_PROXY (que alimenta req.ip) com
+ * o número exato de proxies confiáveis: senão o X-Forwarded-For seria forjável.
+ */
+export function originKey(ip: string | undefined): string {
+  const value = (ip || '').replace(/^::ffff:/, '');
+  if (!value) return 'desconhecido';
+  if (!value.includes(':')) return value;
+  // IPv6: um cliente costuma controlar um /64 inteiro; agrupa pelos 4 primeiros blocos.
+  const [head, tail = ''] = value.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const full = value.includes('::') ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right] : left;
+  return full.slice(0, 4).map(part => part.toLowerCase().replace(/^0+(?=.)/, '')).join(':') + '::/64';
 }
 
 function clientKey(req: Request) {
-  return req.ip || req.socket.remoteAddress || 'desconhecido';
+  return originKey(req.ip || req.socket.remoteAddress);
 }
 
-function retryAfterSeconds(req: Request, now: number): number {
-  const ip = perIp.get(clientKey(req));
-  const until = Math.max(ip ? fresh(ip, now).lockedUntil : 0, fresh(globalCounter, now).lockedUntil);
-  return until > now ? Math.ceil((until - now) / 1000) : 0;
+function retryAfterSeconds(key: string, now: number): number {
+  const counter = perOrigin.get(key);
+  if (!counter || counter.lockedUntil <= now) return 0;
+  return Math.ceil((counter.lockedUntil - now) / 1000);
 }
 
-/** Só para testes: zera sessões e contadores. */
-export function resetAuthStateForTests() {
-  sessions.clear(); perIp.clear();
-  Object.assign(globalCounter, { failures: 0, lastFailure: 0, lockedUntil: 0 });
-}
+/** Só para testes. */
+export function trackedOriginsForTests() { return perOrigin.size; }
+export function recordFailureForTests(ip: string, now = Date.now()) { registerFailure(originKey(ip), now); }
+export function retryAfterForTests(ip: string, now = Date.now()) { return retryAfterSeconds(originKey(ip), now); }
+export function resetAuthStateForTests() { sessions.clear(); perOrigin.clear(); }
 
 // ---------------------------------------------------------------- rotas
 
@@ -141,7 +174,8 @@ export async function login(req: Request, res: Response) {
     return res.status(503).json({ error: 'Acesso do proprietário não configurado neste servidor. Defina CRM_OWNER_EMAIL e CRM_OWNER_PASSWORD_HASH (npm run owner:hash).' });
   }
   const now = Date.now();
-  const wait = retryAfterSeconds(req, now);
+  const key = clientKey(req);
+  const wait = retryAfterSeconds(key, now);
   if (wait > 0) {
     res.setHeader('Retry-After', String(wait));
     return res.status(429).json({ error: `Muitas tentativas. Tente de novo em ${wait} segundos.` });
@@ -153,17 +187,12 @@ export async function login(req: Request, res: Response) {
   const passwordOk = verifyOwnerPassword(password, ownerConfig.password);
   const emailOk = sameText(email, ownerConfig.user.email);
   if (!passwordOk || !emailOk) {
-    const key = clientKey(req);
-    const counter = perIp.get(key) ?? { failures: 0, lastFailure: 0, lockedUntil: 0 };
-    if (perIp.size > 10_000 && !perIp.has(key)) perIp.clear();
-    perIp.set(key, fresh(counter, now));
-    registerFailure(counter, PER_IP_FREE_ATTEMPTS, now);
-    registerFailure(fresh(globalCounter, now), GLOBAL_FREE_ATTEMPTS, now);
+    registerFailure(key, now);
     console.warn('[CRM Auth] Tentativa de login recusada.');
     return res.status(401).json({ error: 'E-mail ou senha inválidos.' });
   }
 
-  perIp.delete(clientKey(req));
+  perOrigin.delete(key);
   sessions.clear(); // uma sessão por vez, como antes
   const token = randomBytes(32).toString('base64url');
   sessions.set(tokenHash(token), { userId: OWNER_ID, expiresAt: now + sessionTtlMs });

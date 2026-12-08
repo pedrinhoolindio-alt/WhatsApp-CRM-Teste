@@ -6,6 +6,7 @@ import { io } from 'socket.io-client';
 import { startServer, json } from './helpers/server.mjs';
 import { TEST_OWNER, OWNER_ENV } from './helpers/owner.mjs';
 import { hashOwnerPassword, parseOwnerPasswordHash, verifyOwnerPassword } from '../src/owner-credentials.ts';
+import { originKey, MAX_TRACKED_ORIGINS, recordFailureForTests, retryAfterForTests, trackedOriginsForTests, resetAuthStateForTests } from '../src/auth.ts';
 
 const post = (base, route, body, headers = {}) => fetch(base + route, {
   method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body)
@@ -116,5 +117,76 @@ describe('limite de tentativas', () => {
       assert.ok(Number(blocked.headers.get('retry-after')) > 0);
       assert.ok(srv.alive, srv.output);
     } finally { await srv.stop(); }
+  });
+});
+
+describe('limite por origem, sem bloqueio global (revisão do PR #52)', () => {
+  const from = ip => ({ 'X-Forwarded-For': ip });
+  let srv;
+  before(async () => { srv = await startServer({ env: { NODE_ENV: 'production', CRM_TRUST_PROXY: '1', ...OWNER_ENV } }); });
+  after(async () => { await srv?.stop(); });
+
+  test('falhas distribuídas entre muitos IPs não impedem o login do proprietário', async () => {
+    // 3 rodadas de 25 IPs diferentes, 5 falhas cada (todos ficam bloqueados).
+    for (let round = 0; round < 3; round++) {
+      for (let i = 0; i < 25; i++) {
+        const ip = `203.0.113.${round * 25 + i + 1}`;
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const res = await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: 'errada-' + attempt }, from(ip));
+          assert.equal(res.status, 401);
+        }
+      }
+      const owner = await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password }, from('198.51.100.7'));
+      assert.equal(owner.status, 200, 'rodada ' + (round + 1));
+    }
+    assert.ok(srv.alive, srv.output);
+  });
+
+  test('a origem que errou 5 vezes fica bloqueada; as outras não', async () => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: 'errada-' + attempt }, from('192.0.2.50'));
+    }
+    const blocked = await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password }, from('192.0.2.50'));
+    assert.equal(blocked.status, 429);
+    const other = await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password }, from('192.0.2.51'));
+    assert.equal(other.status, 200);
+  });
+});
+
+describe('sem CRM_TRUST_PROXY o X-Forwarded-For é ignorado', () => {
+  test('trocar o cabeçalho não escapa do limite da conexão real', async () => {
+    const srv = await startServer({ env: { NODE_ENV: 'production', ...OWNER_ENV } });
+    try {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: 'errada' }, { 'X-Forwarded-For': '10.0.0.' + attempt });
+      }
+      const res = await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password }, { 'X-Forwarded-For': '10.9.9.9' });
+      assert.equal(res.status, 429);
+    } finally { await srv.stop(); }
+  });
+
+  test('CRM_TRUST_PROXY inválido impede o servidor de subir', async () => {
+    await assert.rejects(() => startServer({ env: { NODE_ENV: 'production', ...OWNER_ENV, CRM_TRUST_PROXY: 'true' } }), /CRM_TRUST_PROXY/);
+  });
+});
+
+describe('mapa de origens', () => {
+  test('IPv6 é agrupado por /64 e IPv4 mapeado vira IPv4', () => {
+    assert.equal(originKey('2001:db8:1:2:aaaa::1'), '2001:db8:1:2::/64');
+    assert.equal(originKey('2001:db8:1:2:bbbb:cccc:dddd:eeee'), '2001:db8:1:2::/64');
+    assert.equal(originKey('2001:db8::1'), '2001:db8:0:0::/64');
+    assert.equal(originKey('::ffff:192.0.2.1'), '192.0.2.1');
+    assert.equal(originKey(undefined), 'desconhecido');
+  });
+
+  test('o mapa não cresce sem limite e inundar origens não apaga um bloqueio', () => {
+    resetAuthStateForTests();
+    const now = Date.now();
+    for (let i = 0; i < 5; i++) recordFailureForTests('192.0.2.200', now);
+    assert.ok(retryAfterForTests('192.0.2.200', now) > 0);
+    for (let i = 0; i < MAX_TRACKED_ORIGINS + 500; i++) recordFailureForTests(`10.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`, now);
+    assert.ok(trackedOriginsForTests() <= MAX_TRACKED_ORIGINS, String(trackedOriginsForTests()));
+    assert.ok(retryAfterForTests('192.0.2.200', now) > 0, 'o bloqueio continua');
+    resetAuthStateForTests();
   });
 });
