@@ -217,9 +217,16 @@ class StartCancelledError extends Error {
 }
 let reconnectInfo: { attempt: number; nextAt: string } | { stopped: ReconnectStopReason } | null = null;
 
+// Recriação única do socket após o 515 (restartRequired), também cancelável.
+let restartTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Cancela qualquer nova tentativa agendada: reconexão automática e recriação após 515. */
 function cancelReconnect() {
   if (reconnectTimer) clearTimeout(reconnectTimer);
   reconnectTimer = null;
+  if (restartTimer) clearTimeout(restartTimer);
+  restartTimer = null;
+  reconnecting = false;
 }
 let lastConnectionDiagnosis: Record<string, any> | null = null;
 let saveCredsQueue: Promise<void> = Promise.resolve();
@@ -611,8 +618,12 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
           isConnected = false;
           isStarting = false;
           reconnecting = true;
-          setTimeout(() => {
+          if (restartTimer) clearTimeout(restartTimer);
+          restartTimer = setTimeout(() => {
+            restartTimer = null;
             reconnecting = false;
+            // Desistência se, nesse meio-tempo, houve "Desconectar" ou perda da trava.
+            if (manualStop || generation !== startGeneration) return;
             startWhatsApp().catch((err) => {
               console.error('[Baileys] Falha ao reiniciar sessão Baileys após pareamento:', err);
               io.emit('whatsapp:error', err instanceof Error ? err.message : 'Falha ao reiniciar conexão.');

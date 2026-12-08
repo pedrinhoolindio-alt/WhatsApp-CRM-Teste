@@ -177,6 +177,7 @@ async function startCrm(authDir, extraEnv = {}) {
   return {
     srv,
     sockets: async () => (await json(await fetch(control + '/state', { headers }))).sockets.length,
+    end: statusCode => fetch(control + '/end', { method: 'POST', headers, body: JSON.stringify({ socket: 'last', statusCode }) }).then(r => r.json()),
     fakeSockets: async () => (await json(await fetch(control + '/state', { headers }))).sockets,
     status: async () => json(await fetch(srv.base + '/api/whatsapp/status')),
     connect: () => fetch(srv.base + '/api/whatsapp/connect', { method: 'POST' }),
@@ -299,6 +300,40 @@ describe('F1.7 — dois processos do CRM na mesma sessão', () => {
         await crm.stop();
         fs.rmSync(shared, { recursive: true, force: true });
       }
+    }
+  });
+
+  test('perder a trava com a recriação do 515 pendente: não recria o socket, mesmo se a trava for liberada logo depois', async () => {
+    const shared = tmp();
+    const authDir = path.join(shared, 'baileys');
+    fs.mkdirSync(authDir);
+    fs.writeFileSync(path.join(authDir, 'creds.json'), JSON.stringify({ registered: true, me: { id: '5500000000000:1@s.whatsapp.net' } }));
+    const crm = await startCrm(authDir, { WHATSAPP_SESSION_LOCK_HEARTBEAT_MS: '50', WHATSAPP_RECONNECT_DELAYS_MS: '20' });
+    const lockDir = authDir + '.lock';
+    try {
+      await until(async () => (await crm.sockets()) === 1);
+      // 515: o servidor agenda a recriação do socket para daqui a 500 ms...
+      await crm.end(515);
+      // ...e, antes disso, outra instância toma a trava.
+      const { gen } = current(lockDir);
+      fs.writeFileSync(path.join(lockDir, `${gen + 1}.json`), JSON.stringify({ pid: process.pid, host: os.hostname(), token: 'outra-instancia', startedAt: new Date().toISOString() }));
+      await until(async () => (await crm.status()).reconnect?.stopped === 'lock_lost', 400);
+      // A outra instância libera em seguida: a trava fica livre antes do timer do 515 vencer.
+      fs.writeFileSync(path.join(lockDir, `${gen + 2}.json`), JSON.stringify({ token: 'outra-instancia', released: true }));
+
+      await sleep(1200);
+      assert.equal(await crm.sockets(), 1, 'nenhum socket novo depois do 515');
+      const status = await crm.status();
+      assert.equal(status.connected, false);
+      assert.equal(status.reconnect?.stopped, 'lock_lost');
+      assert.equal(current(lockDir).record.released, true, 'a instância antiga não readquiriu a trava sozinha');
+
+      // "Conectar" explícito volta a funcionar, adquirindo a trava livre.
+      assert.equal((await crm.connect()).status, 200);
+      await until(async () => (await crm.sockets()) === 2);
+    } finally {
+      await crm.stop();
+      fs.rmSync(shared, { recursive: true, force: true });
     }
   });
 });
