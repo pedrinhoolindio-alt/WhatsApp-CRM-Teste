@@ -7,6 +7,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Writable } from 'node:stream';
 import { redactLogText, formatSafe, installSafeConsole, installSafeStream } from '../src/ops/safe-log.ts';
 import { startServer, json } from './helpers/server.mjs';
 
@@ -88,8 +89,22 @@ describe('F1.7 — filtro de logs', () => {
     stream.write(Buffer.from(`buffer +55 85 99999-0001\n`), () => {});
     stream.write(`com encoding ${PHONE}\n`, 'utf8');
     assert.deepEqual(written.map(w => w[0]), ['direto [jid]\n', 'buffer [número]\n', 'com encoding [número]\n']);
-    assert.equal(typeof written[1][1], 'function', 'callback preservado');
+    assert.equal(written[1][1], 'utf8', 'Buffer filtrado é escrito como texto UTF-8');
+    assert.equal(typeof written[1][2], 'function', 'callback preservado');
     assert.equal(written[2][1], 'utf8', 'encoding preservado');
+  });
+
+  test('Buffer com encoding do chamador: o encoding não vale para o texto filtrado; callback preservado', () => {
+    const written = [];
+    const real = new Writable({ write(chunk, _enc, done) { written.push(chunk.toString('utf8')); done(); } });
+    installSafeStream(real);
+    let called = 0;
+    real.write(Buffer.from(`acentuação ${PHONE}\n`, 'utf8'), 'hex', () => { called++; });
+    real.write(new Uint8Array(Buffer.from(`uint8 ${JID}\n`)), 'latin1');
+    return new Promise(resolve => real.end(resolve)).then(() => {
+      assert.deepEqual(written, ['acentuação [número]\n', 'uint8 [jid]\n']);
+      assert.equal(called, 1);
+    });
   });
 });
 

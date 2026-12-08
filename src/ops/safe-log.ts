@@ -50,9 +50,12 @@ export function installSafeStream(stream: WritableLike) {
   stream.write = (chunk: unknown, ...rest: unknown[]) => {
     if (typeof chunk === 'string') return original(redactLogText(chunk), ...rest);
     if (chunk instanceof Uint8Array) {
-      const encoding = typeof rest[0] === 'string' ? rest.shift() : undefined;
-      void encoding;
-      return original(redactLogText(Buffer.from(chunk).toString('utf8')), ...rest);
+      // Com Buffer/Uint8Array o Node ignora o encoding (os bytes já estão definidos). Os bytes
+      // são lidos como UTF-8, filtrados e escritos como texto UTF-8; o encoding do chamador não
+      // é repassado porque passaria a valer para o texto filtrado (ex.: 'hex' o corromperia).
+      // O callback continua sendo repassado.
+      if (typeof rest[0] === 'string') rest.shift();
+      return original(redactLogText(Buffer.from(chunk).toString('utf8')), 'utf8', ...rest);
     }
     return original(chunk, ...rest);
   };
