@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { currentUser, type CrmUser } from '../../auth.js';
-import { validRecipientJid, sanitizeIncomingFilename, extensionForIncomingMedia, toPublicMediaAttachment } from '../../whatsapp/messages.js';
+import { validRecipientJid, phoneFromJid, sanitizeIncomingFilename, extensionForIncomingMedia, toPublicMediaAttachment } from '../../whatsapp/messages.js';
 import { cacheMessageForRetry } from '../../whatsapp/retry-cache.js';
 import { publicErrorMessage } from '../durable.js';
 import { sha256Of } from '../media-integrity.js';
@@ -35,6 +35,19 @@ export type MessageRoutesDeps = {
 export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, canViewConversation, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry(), conversationAliases = createConversationAliases() }: MessageRoutesDeps) {
   const router = express.Router();
   const sendOnce = idempotent(idempotency, 'send', req => fingerprintOf(req.body?.jid, req.body?.to, req.body?.text));
+  /**
+   * F1.8 (D3): `jid` e `to` precisam apontar para a mesma conversa. Antes, `jid` de uma
+   * conversa e `to` de outro número registravam o envio numa conversa e entregavam em outra.
+   * Devolve a conversa indicada por `jid` (ou por um endereço já aprendido dela), ou
+   * `mismatch` quando o telefone informado não é o dessa conversa.
+   */
+  function conversationForRequest(requested: string, digits: string): { conversation?: StoredConversation; mismatch: boolean } {
+    const conversation = requested ? (conversations.get(requested) ?? conversations.get(conversationAliases.get(requested) ?? '')) : undefined;
+    if (!conversation || !digits) return { conversation, mismatch: false };
+    const expected = conversation.phone.replace(/\D/g, '') || phoneFromJid(conversation.id).replace(/\D/g, '');
+    return { conversation, mismatch: expected !== digits };
+  }
+  const MISMATCH_ERROR = 'O telefone informado não pertence a esta conversa. Atualize a conversa e tente de novo.';
   const sendMediaOnce = idempotent(idempotency, 'send-media', req => fingerprintOf(req.query, req.get('content-type'), req.get('x-file-name'), req.get('x-caption'), Buffer.isBuffer(req.body) ? req.body : null));
 
   router.post('/api/messages/send-media', express.raw({ type: '*/*', limit: '50mb' }), sendMediaOnce, async (req, res) => {
@@ -51,6 +64,8 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
     let caption = '';
     try { caption = decodeURIComponent(rawCaption).slice(0, 1000); } catch { caption = rawCaption.slice(0, 1000); }
     const kind: Exclude<MediaKind, 'sticker'> = mimetype.startsWith('image/') ? 'image' : mimetype.startsWith('video/') ? 'video' : mimetype.startsWith('audio/') ? 'audio' : 'document';
+    const target = conversationForRequest(requestedJid, digits);
+    if (target.mismatch) return res.status(409).json({ error: MISMATCH_ERROR });
     try {
       let recipientJid = '';
       if (digits.length >= 10 && digits.length <= 15) {
@@ -60,7 +75,7 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
         else return res.status(422).json({ error: 'O WhatsApp não confirmou este número como destinatário.' });
       } else if (validRecipientJid(requestedJid)) recipientJid = requestedJid;
       else return res.status(422).json({ error: 'Esta conversa não possui um destinatário válido para envio.' });
-      const linkedConversation = [...conversations.values()].find(conversation => conversation.id === requestedJid || (digits && conversation.phone.replace(/\D/g, '') === digits));
+      const linkedConversation = target.conversation ?? [...conversations.values()].find(conversation => conversation.id === requestedJid || (digits && conversation.phone.replace(/\D/g, '') === digits));
       if (!linkedConversation || !canViewConversation(actor, linkedConversation)) return res.status(403).json({ error: 'Você não tem acesso a este atendimento.' });
       // F1.7: o eco do envio (e as respostas) por este endereço entram nesta conversa.
       conversationAliases.link(recipientJid, linkedConversation.id);
@@ -105,6 +120,8 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
     const digits = typeof to === 'string' ? to.replace(/\D/g, '') : '';
     const actor = currentUser(req);
     let recipientJid = '';
+    const target = conversationForRequest(requested, digits);
+    if (target.mismatch) return res.status(409).json({ error: MISMATCH_ERROR });
 
     try {
       // Sempre que houver telefone real, resolvemos o endereço PN no WhatsApp.
@@ -125,7 +142,7 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
         return res.status(422).json({ error: 'Esta conversa não possui um número de telefone confirmado para envio. Atualize o cadastro do cliente.' });
       }
 
-      const linkedConversation = [...conversations.values()].find(conversation => conversation.id === requested || (digits && conversation.phone.replace(/\D/g, '') === digits));
+      const linkedConversation = target.conversation ?? [...conversations.values()].find(conversation => conversation.id === requested || (digits && conversation.phone.replace(/\D/g, '') === digits));
       if (!linkedConversation || !canViewConversation(actor, linkedConversation)) return res.status(403).json({ error: 'Você não tem acesso a este atendimento.' });
       // F1.7: o eco do envio (e as respostas) por este endereço entram nesta conversa.
       conversationAliases.link(recipientJid, linkedConversation.id);

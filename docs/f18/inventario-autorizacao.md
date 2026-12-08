@@ -49,7 +49,7 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | GET | /api/contacts | sessão | routes/contacts.ts |
 | POST | /api/contacts/start | sessão | routes/contacts.ts |
 | PUT | /api/contacts/:id | sessão | routes/contacts.ts |
-| POST | /api/messages/send | sessão; jid precisa ser válido (422) e do CRM (403) | routes/messages.ts |
+| POST | /api/messages/send | sessão; jid precisa ser válido (422) e do CRM (403); `to` de outra conversa 409 | routes/messages.ts |
 | POST | /api/messages/send-media | sessão; mesmas regras de destino | routes/messages.ts |
 
 O teste "inventário" lê `server.ts` e `src/crm/routes/*.ts` e falha se aparecer rota `/api` que não esteja nesta tabela.
@@ -109,7 +109,9 @@ O servidor **não recebe** eventos do cliente: só emite.
 - **D2** `PUT /api/contacts/:id` com id desconhecido cria o contato (upsert), em vez de 404.
 - **D3** Em `POST /api/messages/send`, se `jid` aponta para a conversa A e `to` para o telefone de B,
   a conversa vinculada é A, mas o envio vai para o jid resolvido de B. Problema de integridade
-  (mensagem registrada na conversa errada). Proposta: PR separado de correção, com teste.
+  (mensagem registrada na conversa errada). **Corrigida** em PR separado: quando `jid` indica uma
+  conversa e `to` traz outro telefone, `send` e `send-media` respondem 409 sem enviar nem gravar nada
+  (`tests/f18-envio-destino.test.mjs`).
 - **D4** Ramos de código para `agent`/`supervisor` continuam ativos no código (inalcançáveis hoje).
   Ficam até a decisão sobre multioperador; não foram removidos para não misturar escopo.
 - **D5** `whatsapp:error` vai para todos os sockets com `err.message` cru.
@@ -122,4 +124,4 @@ O servidor **não recebe** eventos do cliente: só emite.
 
 - Testes rodam com o dublê do Baileys e dados fictícios (`5585999990001`); nenhuma conta real.
 - Não cobre o frontend além do Kanban, nem as planilhas/Power Automate.
-- Não muda comportamento de produção; correções de D2, D3 e D5 iriam em PRs próprios, com justificativa.
+- O inventário em si não muda comportamento; D3 foi corrigida em PR próprio, e D2 e D5 ficam para PRs próprios, com justificativa.
