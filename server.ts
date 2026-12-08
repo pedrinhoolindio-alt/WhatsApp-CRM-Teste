@@ -27,11 +27,12 @@ import { conversationRoutes } from './src/crm/routes/conversations.js';
 import { mediaRoutes } from './src/crm/routes/media.js';
 import { contactRoutes } from './src/crm/routes/contacts.js';
 import { messageRoutes } from './src/crm/routes/messages.js';
-import { loadAssignmentsFile, saveAssignmentsFile, contactKey, loadContactsFile, persistContactsFile, upsertContactIn, loadMediaIndexFile, persistMediaIndexFile } from './src/crm/stores.js';
+import { loadAssignmentsFile, saveAssignmentsFile, loadContactsFile, persistContactsFile, upsertContactIn, loadMediaIndexFile, persistMediaIndexFile } from './src/crm/stores.js';
 import { createRecipientResolver } from './src/whatsapp/recipient.js';
 import { createIncomingHandlers } from './src/whatsapp/incoming.js';
+import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
-import { phoneFromJid, formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
+import { formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
 import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, type CrmUser } from './src/auth.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
@@ -322,73 +323,9 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       });
     }
 
-    const syncWhatsAppContacts = (items: any[]) => {
-      if (!Array.isArray(items) || items.length === 0) return;
-      let changed = false;
-      for (const item of items) {
-        const jid = typeof item?.id === 'string' ? item.id : typeof item?.jid === 'string' ? item.jid : '';
-        // "name" é o nome salvo na agenda sincronizada. "notify" é o pushName
-        // do perfil e pode ser o nome da própria conta conectada; não usar como agenda.
-        const whatsappName = typeof item?.name === 'string' ? item.name.trim() : '';
-        if (!whatsappName) continue;
-        if (!jid || !whatsappName) continue;
+    const syncWhatsAppContacts = (items: any[]) => syncContacts(items, { contacts, conversations, persistContacts, emitConversationEvent });
 
-        const phone = phoneFromJid(jid) || (typeof item?.phoneNumber === 'string' ? item.phoneNumber.replace(/\D/g, '') : '');
-        const existing = [...contacts.values()].find(contact =>
-          contact.jid === jid || (phone && contact.phone === phone)
-        );
-        const id = existing?.id || contactKey(phone, jid);
-        const updated: StoredContact = {
-          id,
-          jid,
-          phone: phone || existing?.phone || '',
-          whatsappName,
-          crmName: existing?.crmName || '',
-          updatedAt: new Date().toISOString()
-        };
-        contacts.set(id, updated);
-        changed = true;
-
-        for (const conversation of conversations.values()) {
-          const matches = conversation.id === jid || (phone && conversation.phone.replace(/\D/g, '') === phone);
-          if (matches) {
-            conversation.name = whatsappName;
-            emitConversationEvent('whatsapp:contact-updated', {
-              chatId: conversation.id,
-              name: whatsappName,
-              whatsappName,
-              phone: updated.phone
-            }, conversation.id);
-          }
-        }
-      }
-      if (changed) persistContacts();
-    };
-
-    const ownWhatsAppName = String((state.creds.me as any)?.name || '').trim().toLocaleLowerCase('pt-BR');
-    if (ownWhatsAppName) {
-      let staleNamesRemoved = false;
-      for (const contact of contacts.values()) {
-        if (contact.whatsappName.trim().toLocaleLowerCase('pt-BR') === ownWhatsAppName) {
-          contact.whatsappName = '';
-          contact.updatedAt = new Date().toISOString();
-          staleNamesRemoved = true;
-          for (const conversation of conversations.values()) {
-            if (conversation.phone && contact.phone && conversation.phone.replace(/\D/g, '') === contact.phone.replace(/\D/g, '')) {
-              conversation.name = contact.crmName || contact.phone;
-              emitConversationEvent('whatsapp:contact-updated', {
-                chatId: conversation.id,
-                name: conversation.name,
-                whatsappName: '',
-                clearWhatsappName: true,
-                phone: contact.phone
-              }, conversation.id);
-            }
-          }
-        }
-      }
-      if (staleNamesRemoved) persistContacts();
-    }
+    clearOwnWhatsAppName(state.creds.me, { contacts, conversations, persistContacts, emitConversationEvent });
 
     currentSocket.ev.on('contacts.upsert', (items: any[]) => syncWhatsAppContacts(items));
     currentSocket.ev.on('contacts.update', (items: any[]) => syncWhatsAppContacts(items));
@@ -522,46 +459,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
     });
 
     currentSocket.ev.on('messages.update', (updates) => {
-      for (const item of updates || []) {
-        const update = item.update || {};
-        if (typeof update.status !== 'number') continue;
-
-        const statusNames: Record<number, string> = {
-          0: 'failed',
-          1: 'pending',
-          2: 'sent',
-          3: 'delivered',
-          4: 'read',
-          5: 'played'
-        };
-        const statusName = statusNames[update.status] || 'unknown';
-        const stubCodes = Array.isArray((update as any).messageStubParameters)
-          ? (update as any).messageStubParameters.map((value: unknown) => String(value)).slice(0, 5)
-          : [];
-        const messageId = item.key?.id || null;
-
-        // O retorno de sendMessage() confirma apenas a aceitação inicial.
-        // Este evento posterior informa se o WhatsApp marcou como enviado,
-        // entregue, lido ou se houve falha (ex.: stub 463).
-        console.log('[WhatsApp][message-status]', {
-          id: messageId,
-          status: update.status,
-          statusName,
-          stubCodes,
-          messageStubType: (update as any).messageStubType ?? null,
-          hasReceipt: Array.isArray((update as any).userReceipt) && (update as any).userReceipt.length > 0
-        });
-
-        if (messageId) {
-          const owningConversation = [...conversations.values()].find(conversation => conversation.messages.some(message => message.id === messageId));
-          if (owningConversation) emitConversationEvent('whatsapp:message-status', {
-            id: messageId,
-            status: update.status,
-            statusName,
-            errorCode: statusName === 'failed' && stubCodes.length ? stubCodes.join(',') : null
-          }, owningConversation.id);
-        }
-      }
+      handleMessageStatusUpdates(updates, { conversations, emitConversationEvent });
     });
 
     return { status: 'Aguardando QR Code ou confirmação de sessão...' };
