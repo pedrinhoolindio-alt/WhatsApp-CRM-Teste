@@ -24,7 +24,8 @@ import { initialRestoreStatus, mergeRestoredHistory, restoreMissingAssignments, 
 import { readAllowedOrigins, isAllowedOrigin, originGuard, securityHeaders } from './src/security/http-security.js';
 import { restrictTree, whatsappStatusHandler, emitToAdmins, sanitizeExternalError } from './src/whatsapp/hardening.js';
 import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
-import type { MediaKind, PublicMediaAttachment, StoredMediaAttachment, StoredMessage, StoredConversation } from './src/crm/types.js';
+import type { MediaKind, PublicMediaAttachment, StoredMediaAttachment, StoredMessage, StoredConversation, AssignmentRecord, StoredContact } from './src/crm/types.js';
+import { loadAssignmentsFile, saveAssignmentsFile, contactKey, loadContactsFile, persistContactsFile, upsertContactIn, loadMediaIndexFile, persistMediaIndexFile } from './src/crm/stores.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import {
   phoneFromJid, validRecipientJid, formatTime, extractText, getIncomingMediaDescriptor,
@@ -119,24 +120,9 @@ let saveCredsQueue: Promise<void> = Promise.resolve();
 
 const conversations = new Map<string, StoredConversation>();
 const ASSIGNMENTS_FILE = path.join(process.env.CRM_DATA_DIR || path.join(__dirname, 'data'), 'conversation-assignments.json');
-type AssignmentRecord = { assignedTo: string | null; assignedName: string | null; assignedAt: string | null; status: 'queue' | 'in_progress' | 'waiting' | 'closed' };
 const assignments = new Map<string, AssignmentRecord>();
-function loadAssignments() {
-  try {
-    fs.mkdirSync(path.dirname(ASSIGNMENTS_FILE), { recursive: true });
-    const rows = JSON.parse(fs.readFileSync(ASSIGNMENTS_FILE, 'utf8'));
-    if (rows && typeof rows === 'object' && !Array.isArray(rows)) for (const [id, value] of Object.entries(rows)) {
-      const item = value as any;
-      if (item && ['queue', 'in_progress', 'waiting', 'closed'].includes(item.status)) assignments.set(id, { assignedTo: typeof item.assignedTo === 'string' ? item.assignedTo : null, assignedName: typeof item.assignedName === 'string' ? item.assignedName : null, assignedAt: typeof item.assignedAt === 'string' ? item.assignedAt : null, status: item.status });
-    }
-  } catch { /* Assignment file is created on first update. */ }
-}
-function saveAssignments() {
-  fs.mkdirSync(path.dirname(ASSIGNMENTS_FILE), { recursive: true });
-  const temp = ASSIGNMENTS_FILE + '.tmp';
-  fs.writeFileSync(temp, JSON.stringify(Object.fromEntries(assignments), null, 2), { mode: 0o600 });
-  fs.renameSync(temp, ASSIGNMENTS_FILE);
-}
+function loadAssignments() { loadAssignmentsFile(ASSIGNMENTS_FILE, assignments); }
+function saveAssignments() { saveAssignmentsFile(ASSIGNMENTS_FILE, assignments); }
 function withAssignment(conversation: StoredConversation): StoredConversation {
   const a = assignments.get(conversation.id);
   return { ...conversation, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue' };
@@ -160,15 +146,6 @@ function loadAssignmentsOnce() { loadAssignments(); }
 loadAssignmentsOnce();
 
 
-type StoredContact = {
-  id: string;
-  jid: string;
-  phone: string;
-  whatsappName: string;
-  crmName: string;
-  updatedAt: string;
-};
-
 const DATA_DIR = process.env.CRM_DATA_DIR || path.join(__dirname, 'data');
 const CONTACTS_FILE = path.join(DATA_DIR, 'contacts.json');
 const MEDIA_DIR = process.env.CRM_MEDIA_DIR || path.join(DATA_DIR, 'media');
@@ -179,86 +156,19 @@ const contacts = new Map<string, StoredContact>();
 const mediaFiles = new Map<string, StoredMediaAttachment>();
 const processingIncomingMessageIds = new Set<string>();
 
-function contactKey(phone: string, jid: string) {
-  return phone ? phone.replace(/\D/g, '') : jid;
-}
-
-function loadContacts() {
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    if (!fs.existsSync(CONTACTS_FILE)) return;
-    const rows = JSON.parse(fs.readFileSync(CONTACTS_FILE, 'utf8'));
-    if (Array.isArray(rows)) {
-      for (const row of rows) {
-        if (row?.id && row?.jid) contacts.set(String(row.id), row as StoredContact);
-      }
-    }
-  } catch (error) {
-    console.error('[CRM][contacts] Não foi possível carregar cadastros:', error);
-  }
-}
-
-function persistContacts() {
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tempFile = CONTACTS_FILE + '.tmp';
-    fs.writeFileSync(tempFile, JSON.stringify([...contacts.values()], null, 2), 'utf8');
-    fs.renameSync(tempFile, CONTACTS_FILE);
-  } catch (error) {
-    console.error('[CRM][contacts] Não foi possível salvar cadastros:', error);
-    throw error;
-  }
-}
+function persistContacts() { persistContactsFile(CONTACTS_FILE, contacts); }
 
 function upsertContact(input: { jid: string; phone?: string; whatsappName?: string }) {
-  const phone = (input.phone || '').replace(/\D/g, '');
-  const id = contactKey(phone, input.jid);
-  const previous = contacts.get(id) || [...contacts.values()].find(c =>
-    (phone && c.phone === phone) || c.jid === input.jid
-  );
-  const contact: StoredContact = {
-    id: previous?.id || id,
-    jid: input.jid || previous?.jid || '',
-    phone: phone || previous?.phone || '',
-    whatsappName: input.whatsappName?.trim() || previous?.whatsappName || '',
-    crmName: previous?.crmName || '',
-    updatedAt: new Date().toISOString()
-  };
-  contacts.set(contact.id, contact);
+  const contact = upsertContactIn(contacts, input);
   persistContacts();
   return contact;
 }
 
-loadContacts();
+loadContactsFile(CONTACTS_FILE, contacts);
 
-function loadMediaIndex() {
-  try {
-    fs.mkdirSync(MEDIA_DIR, { recursive: true });
-    if (!fs.existsSync(MEDIA_INDEX_FILE)) return;
+function persistMediaIndex() { persistMediaIndexFile(MEDIA_INDEX_FILE, mediaFiles); }
 
-    const rows = JSON.parse(fs.readFileSync(MEDIA_INDEX_FILE, 'utf8'));
-    if (!Array.isArray(rows)) return;
-
-    for (const row of rows) {
-      const validId = typeof row?.id === 'string' && /^[0-9a-f-]{36}$/i.test(row.id);
-      const validStorageName = typeof row?.storageName === 'string' && /^[0-9a-f-]{36}\.[a-z0-9]{1,12}$/i.test(row.storageName);
-      if (!validId || !validStorageName || !['image', 'video', 'audio', 'document', 'sticker'].includes(row.kind)) continue;
-      if (!Number.isFinite(Number(row.size)) || Number(row.size) < 0) continue;
-      mediaFiles.set(row.id, row as StoredMediaAttachment);
-    }
-  } catch (error) {
-    console.error('[CRM][media] Não foi possível carregar o índice de anexos:', error);
-  }
-}
-
-function persistMediaIndex() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tempFile = MEDIA_INDEX_FILE + '.tmp';
-  fs.writeFileSync(tempFile, JSON.stringify([...mediaFiles.values()], null, 2), 'utf8');
-  fs.renameSync(tempFile, MEDIA_INDEX_FILE);
-}
-
-loadMediaIndex();
+loadMediaIndexFile(MEDIA_INDEX_FILE, MEDIA_DIR, mediaFiles);
 
 // Cópia para as planilhas do OneDrive (só com CRM_STORAGE_BACKEND=planilhas).
 // Os arquivos locais continuam sendo a fonte principal nesta etapa; o espelho lê este
