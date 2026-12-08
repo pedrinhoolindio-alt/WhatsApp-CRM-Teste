@@ -96,6 +96,9 @@ export function makeWASocket(config) {
     // Como o Baileys (emitOwnEvents, padrão ligado): usa o id pedido em options.messageId e,
     // depois do envio, repete a própria mensagem como messages.upsert 'append'.
     async sendMessage(jid, content = {}, options = {}) {
+      // Teste de logs: um texto com "[falhar]" faz o envio falhar com o destinatário na mensagem,
+      // como erros reais do Baileys.
+      if (typeof content?.text === 'string' && content.text.includes('[falhar]')) throw new Error(`falha ao enviar para ${jid}`);
       const id = options?.messageId || 'FAKE' + Date.now();
       const message = ownMessage(content);
       record.sent.push({ jid, id, kind: message ? Object.keys(message)[0] : 'unknown' });
