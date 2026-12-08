@@ -77,7 +77,8 @@ Inventário completo em [`.env.example`](../../.env.example); o teste
 ou se alguém colar um valor de segredo no arquivo.
 
 Segredos de fato: `CRM_POWER_AUTOMATE_URL`, `CRM_OWNER_PASSWORD_HASH` (hash da senha
-do proprietário; a senha em si não fica em lugar nenhum) e a pasta
+do proprietário; a senha em si não fica em lugar nenhum), `CRM_OWNER_TOTP_SECRET`
+(segredo da verificação em duas etapas) e a pasta
 `WHATSAPP_AUTH_DIR`. Onde guardar: segredos do Codespaces no ambiente de desenvolvimento e
 o gerenciador de segredos da hospedagem em produção. Nunca em issue, PR, chat ou print.
 Se a URL do fluxo vazar: no Power Automate, salvar o gatilho de novo gera outra URL
@@ -94,6 +95,8 @@ Se a URL do fluxo vazar: no Power Automate, salvar o gatilho de novo gera outra 
 - [ ] `CRM_TRUST_PROXY` igual ao número real de proxies na frente do servidor (0 se não houver).
 - [ ] S1, S2, S6 (CORS) e S7 resolvidos antes de expor a URL.
 - [ ] `CRM_OWNER_EMAIL` e `CRM_OWNER_PASSWORD_HASH` configurados (sem eles o servidor não sobe).
+- [ ] `CRM_OWNER_TOTP_SECRET` configurado e testado no celular (verificação em duas etapas; obrigatória em produção, sem ela o servidor não sobe).
+- [ ] Uma única instância do Node usando a pasta de dados: o registro do último código TOTP (`owner-totp.json`) não tem trava entre processos.
 - [ ] Backup da pasta `data/` (sem `.baileys_auth`) além da planilha.
 - [ ] Número de WhatsApp de produção diferente do de desenvolvimento.
 

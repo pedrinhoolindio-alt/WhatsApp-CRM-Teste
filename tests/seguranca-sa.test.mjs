@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync as mkdir2, symlinkSync } from 'node:fs';
 import { startServer, json } from './helpers/server.mjs';
-import { OWNER_ENV, TEST_OWNER } from './helpers/owner.mjs';
+import { OWNER_ENV, ownerLoginBody, TEST_OWNER } from './helpers/owner.mjs';
 import { restrictTree, whatsappStatusHandler, emitToAdmins, sanitizeExternalError } from '../src/whatsapp/hardening.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -50,7 +50,7 @@ describe('S1: autorização da rota de diagnóstico por papel', () => {
   test('com o login real do proprietário (produção) a rota responde 200', async () => {
     const srv = await startServer({ env: { NODE_ENV: 'production', ...OWNER_ENV } });
     try {
-      const login = await fetch(srv.base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: TEST_OWNER.email, password: TEST_OWNER.password }) });
+      const login = await fetch(srv.base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(await ownerLoginBody(srv.base)) });
       assert.equal(login.status, 200);
       const cookie = (login.headers.get('set-cookie') || '').split(';')[0];
       const res = await fetch(srv.base + '/api/whatsapp/status', { headers: { cookie } });

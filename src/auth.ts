@@ -7,17 +7,26 @@
 //   reiniciar o servidor exige novo login. Um login novo encerra a sessão anterior.
 // - Força bruta: depois de 5 erros da mesma origem, espera crescente com 429 para aquela
 //   origem. Sem bloqueio global: terceiros não conseguem trancar o proprietário.
+// - Verificação em duas etapas, OBRIGATÓRIA em produção (fora dela, opcional): com
+//   CRM_OWNER_TOTP_SECRET definido,
+//   o login exige também o código de 6 dígitos do app autenticador (src/totp.ts). Cada código
+//   vale uma vez, também depois de reiniciar: o último passo aceito fica gravado em disco
+//   (owner-totp.json na pasta de dados) antes de a sessão ser criada. Erros de código contam
+//   no mesmo limite de tentativas.
 // - Falha fechada: em produção o servidor não sobe sem credencial válida
 //   (ver assertOwnerAuthForStartup). Nada aqui faz chamada de rede.
 import { randomBytes, createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Request, Response, NextFunction } from 'express';
 import { parseOwnerPasswordHash, verifyOwnerPassword, sameText, type OwnerPasswordHash } from './owner-credentials.js';
+import { parseTotpSecret, totpStep as totpStepAt, verifyTotp } from './totp.js';
 
 export type CrmRole = 'admin' | 'supervisor' | 'agent';
 export type CrmUser = { id: string; name: string; email: string; role: CrmRole; active: boolean };
 
 type Env = Record<string, string | undefined>;
-type OwnerConfig = { ok: true; user: CrmUser; password: OwnerPasswordHash } | { ok: false; problems: string[] };
+type OwnerConfig = { ok: true; user: CrmUser; password: OwnerPasswordHash; totp: Uint8Array | null } | { ok: false; problems: string[] };
 
 export const OWNER_ID = 'owner';
 const cookieName = 'conversacrm_session';
@@ -33,8 +42,12 @@ export function readOwnerConfig(env: Env = process.env): OwnerConfig {
   const password = rawHash ? parseOwnerPasswordHash(rawHash) : null;
   if (!rawHash) problems.push('CRM_OWNER_PASSWORD_HASH ausente (gere com `npm run owner:hash`).');
   else if (!password) problems.push('CRM_OWNER_PASSWORD_HASH em formato inválido (gere de novo com `npm run owner:hash`).');
+  const rawTotp = (env.CRM_OWNER_TOTP_SECRET ?? '').trim();
+  const totp = rawTotp ? parseTotpSecret(rawTotp) : null;
+  // Segredo presente mas inválido é erro (não desliga a segunda etapa em silêncio).
+  if (rawTotp && !totp) problems.push('CRM_OWNER_TOTP_SECRET em formato inválido (gere de novo com `npm run owner:totp`).');
   if (problems.length || !password) return { ok: false, problems };
-  return { ok: true, user: { id: OWNER_ID, name, email, role: 'admin', active: true }, password };
+  return { ok: true, user: { id: OWNER_ID, name, email, role: 'admin', active: true }, password, totp };
 }
 
 let ownerConfig: OwnerConfig = readOwnerConfig();
@@ -43,8 +56,14 @@ let ownerConfig: OwnerConfig = readOwnerConfig();
  * Chamado na partida. Em produção, credencial ausente ou inválida impede o servidor de subir.
  * Fora de produção só avisa: o login responde 503 até a credencial ser configurada.
  */
-export function assertOwnerAuthForStartup(env: Env = process.env): void {
+export function assertOwnerAuthForStartup(env: Env = process.env, options: { totpStateFile?: string; now?: number } = {}): void {
   ownerConfig = readOwnerConfig(env);
+  totpStateFile = options.totpStateFile ?? null;
+  lastTotpStep = loadLastTotpStep(options.now ?? Date.now());
+  if (ownerConfig.ok && !ownerConfig.totp && env.NODE_ENV === 'production') {
+    // Decisão do Pedro (PR #56): em produção a verificação em duas etapas é obrigatória.
+    ownerConfig = { ok: false, problems: ['CRM_OWNER_TOTP_SECRET ausente: a verificação em duas etapas é obrigatória em produção (gere com `npm run owner:totp`).'] };
+  }
   if (ownerConfig.ok) return;
   const message = 'Acesso do proprietário não configurado: ' + ownerConfig.problems.join(' ');
   if (env.NODE_ENV === 'production') throw new Error(message);
@@ -54,6 +73,36 @@ export function assertOwnerAuthForStartup(env: Env = process.env): void {
 // ---------------------------------------------------------------- sessões em memória
 
 const sessions = new Map<string, { userId: string; expiresAt: number }>();
+/** Passo TOTP do último código aceito: o mesmo código não entra duas vezes. */
+let lastTotpStep = -1;
+/** Onde o último passo aceito fica gravado, para valer também depois de reiniciar. */
+let totpStateFile: string | null = null;
+
+/**
+ * Lê o último passo aceito. Se o registro não existir ou estiver ilegível (primeira
+ * partida, pasta de dados perdida), não há como saber quais códigos da janela atual já
+ * foram usados: recusa todos eles (passo atual + 1). O proprietário espera no máximo
+ * ~1 minuto pelo próximo código; nunca se aceita um código possivelmente já usado.
+ */
+function loadLastTotpStep(now: number): number {
+  const failSafe = totpStepAt(now) + 1;
+  if (!totpStateFile) return failSafe;
+  try {
+    const stored = Number(JSON.parse(fs.readFileSync(totpStateFile, 'utf8'))?.lastStep);
+    return Number.isSafeInteger(stored) && stored >= 0 ? stored : failSafe;
+  } catch {
+    return failSafe;
+  }
+}
+
+/** Grava o passo aceito (arquivo temporário + rename, 0600). Lança se não conseguir. */
+function persistLastTotpStep(step: number) {
+  if (!totpStateFile) return;
+  fs.mkdirSync(path.dirname(totpStateFile), { recursive: true, mode: 0o700 });
+  const temp = totpStateFile + '.tmp';
+  fs.writeFileSync(temp, JSON.stringify({ lastStep: step }), { mode: 0o600 });
+  fs.renameSync(temp, totpStateFile);
+}
 
 function tokenHash(token: string) {
   return createHash('sha256').update(token).digest('hex');
@@ -119,7 +168,7 @@ function registerFailure(key: string, now: number) {
     }
     // 2º: teto rígido de memória. Se ainda passar (todas bloqueadas), descarta os bloqueios
     //     mais antigos. Para chegar aqui o atacante precisa de mais de 10.000 origens com 5
-    //     senhas erradas cada (mais de 50.000 scrypt); o descarte devolve 5 tentativas só
+    //     tentativas erradas cada (mais de 50.000 scrypt); o descarte devolve 5 tentativas só
     //     àquela origem antiga e nunca bloqueia o proprietário.
     for (const oldKey of perOrigin.keys()) {
       if (perOrigin.size <= MAX_TRACKED_ORIGINS) break;
@@ -158,7 +207,7 @@ function retryAfterSeconds(key: string, now: number): number {
 export function trackedOriginsForTests() { return perOrigin.size; }
 export function recordFailureForTests(ip: string, now = Date.now()) { registerFailure(originKey(ip), now); }
 export function retryAfterForTests(ip: string, now = Date.now()) { return retryAfterSeconds(originKey(ip), now); }
-export function resetAuthStateForTests() { sessions.clear(); perOrigin.clear(); }
+export function resetAuthStateForTests() { sessions.clear(); perOrigin.clear(); lastTotpStep = -1; totpStateFile = null; }
 
 // ---------------------------------------------------------------- rotas
 
@@ -191,13 +240,29 @@ export async function login(req: Request, res: Response) {
 
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
-  // O scrypt roda sempre, para que e-mail errado e senha errada levem o mesmo tempo.
+  const code = typeof req.body?.code === 'string' ? req.body.code : '';
+  // O scrypt e o TOTP rodam sempre, para que e-mail, senha ou código errado levem o mesmo
+  // tempo e a resposta não diga qual dos três falhou.
   const passwordOk = verifyOwnerPassword(password, ownerConfig.password);
   const emailOk = sameText(email, ownerConfig.user.email);
-  if (!passwordOk || !emailOk) {
+  const totpStep = ownerConfig.totp ? verifyTotp(code, ownerConfig.totp, now, lastTotpStep) : null;
+  const totpOk = !ownerConfig.totp || totpStep !== null;
+  if (!passwordOk || !emailOk || !totpOk) {
     registerFailure(key, now);
     console.warn('[CRM Auth] Tentativa de login recusada.');
-    return res.status(401).json({ error: 'E-mail ou senha inválidos.' });
+    return res.status(401).json({ error: ownerConfig.totp ? 'E-mail, senha ou código inválidos.' : 'E-mail ou senha inválidos.' });
+  }
+  if (totpStep !== null) {
+    // Grava ANTES de criar a sessão: se o disco falhar, o login não acontece, e o código
+    // não pode ser reaproveitado depois de um reinício. Sem await entre conferir e gravar,
+    // dois pedidos simultâneos com o mesmo código não passam os dois.
+    try {
+      persistLastTotpStep(totpStep);
+    } catch {
+      console.error('[CRM Auth] Não foi possível gravar o registro da verificação em duas etapas.');
+      return res.status(503).json({ error: 'Não foi possível concluir o login agora. Tente de novo em instantes.' });
+    }
+    lastTotpStep = totpStep;
   }
 
   perOrigin.delete(key);
@@ -206,6 +271,11 @@ export async function login(req: Request, res: Response) {
   sessions.set(tokenHash(token), { userId: OWNER_ID, expiresAt: now + sessionTtlMs });
   res.setHeader('Set-Cookie', buildCookieHeader(token, sessionTtlMs / 1000));
   return res.json({ user: ownerConfig.user });
+}
+
+/** Público: diz à tela de login se deve pedir o código. Não revela mais nada. */
+export async function authOptions(_req: Request, res: Response) {
+  return res.json({ totp: ownerConfig.ok && ownerConfig.totp !== null });
 }
 
 export async function logout(req: Request, res: Response) {

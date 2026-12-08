@@ -12,7 +12,8 @@
     "postinstall": "node scripts/patch-baileys-media-stream.mjs",
     "start:prod": "node scripts/run-server.mjs production",
     "build:dev": "tsc -b && vite build --mode development",
-    "owner:hash": "node --import tsx scripts/owner-hash.mjs"
+    "owner:hash": "node --import tsx scripts/owner-hash.mjs",
+    "owner:totp": "node --import tsx scripts/owner-totp.mjs"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.3.4",

@@ -4,7 +4,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { io } from 'socket.io-client';
 import { startServer, json } from './helpers/server.mjs';
-import { TEST_OWNER, OWNER_ENV } from './helpers/owner.mjs';
+import { TEST_OWNER, OWNER_ENV, ownerLoginBody } from './helpers/owner.mjs';
 import { hashOwnerPassword, parseOwnerPasswordHash, verifyOwnerPassword } from '../src/owner-credentials.ts';
 import { originKey, MAX_TRACKED_ORIGINS, recordFailureForTests, retryAfterForTests, trackedOriginsForTests, resetAuthStateForTests } from '../src/auth.ts';
 
@@ -62,7 +62,7 @@ describe('login do proprietário em produção', () => {
   after(async () => { await srv?.stop(); });
 
   test('login certo cria sessão com cookie seguro e abre a tela administrativa', async () => {
-    const login = await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email.toUpperCase(), password: TEST_OWNER.password });
+    const login = await post(srv.base, '/api/auth/login', await ownerLoginBody(srv.base, { email: TEST_OWNER.email.toUpperCase() }));
     assert.equal(login.status, 200);
     assert.deepEqual((await json(login)).user, { id: 'owner', name: TEST_OWNER.name, email: TEST_OWNER.email, role: 'admin', active: true });
     const setCookie = login.headers.get('set-cookie');
@@ -91,16 +91,16 @@ describe('login do proprietário em produção', () => {
   });
 
   test('um login novo encerra a sessão anterior', async () => {
-    const first = cookieFrom(await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password }));
-    const second = cookieFrom(await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password }));
+    const first = cookieFrom(await post(srv.base, '/api/auth/login', await ownerLoginBody(srv.base)));
+    const second = cookieFrom(await post(srv.base, '/api/auth/login', await ownerLoginBody(srv.base)));
     assert.equal((await fetch(srv.base + '/api/auth/me', { headers: { cookie: first } })).status, 401);
     assert.equal((await fetch(srv.base + '/api/auth/me', { headers: { cookie: second } })).status, 200);
   });
 
   test('e-mail errado com a senha certa é recusado', async () => {
-    const res = await post(srv.base, '/api/auth/login', { email: 'outra@pessoa.test', password: TEST_OWNER.password });
+    const res = await post(srv.base, '/api/auth/login', await ownerLoginBody(srv.base, { email: 'outra@pessoa.test' }));
     assert.equal(res.status, 401);
-    assert.equal((await json(res)).error, 'E-mail ou senha inválidos.');
+    assert.equal((await json(res)).error, 'E-mail, senha ou código inválidos.');
   });
 });
 
@@ -136,7 +136,7 @@ describe('limite por origem, sem bloqueio global (revisão do PR #52)', () => {
           assert.equal(res.status, 401);
         }
       }
-      const owner = await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password }, from('198.51.100.7'));
+      const owner = await post(srv.base, '/api/auth/login', await ownerLoginBody(srv.base), from('198.51.100.7'));
       assert.equal(owner.status, 200, 'rodada ' + (round + 1));
     }
     assert.ok(srv.alive, srv.output);
@@ -148,7 +148,7 @@ describe('limite por origem, sem bloqueio global (revisão do PR #52)', () => {
     }
     const blocked = await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password }, from('192.0.2.50'));
     assert.equal(blocked.status, 429);
-    const other = await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password }, from('192.0.2.51'));
+    const other = await post(srv.base, '/api/auth/login', await ownerLoginBody(srv.base), from('192.0.2.51'));
     assert.equal(other.status, 200);
   });
 });
