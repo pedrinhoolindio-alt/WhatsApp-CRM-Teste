@@ -48,7 +48,7 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | GET | /api/media/:id | sessão; id precisa ser UUID (400) e conhecido (404) | routes/media.ts |
 | GET | /api/contacts | sessão | routes/contacts.ts |
 | POST | /api/contacts/start | sessão | routes/contacts.ts |
-| PUT | /api/contacts/:id | sessão | routes/contacts.ts |
+| PUT | /api/contacts/:id | sessão; id precisa ser contato, conversa ou endereço PN/LID (404) | routes/contacts.ts |
 | POST | /api/messages/send | sessão; jid precisa ser válido (422) e do CRM (403); `to` de outra conversa 409 | routes/messages.ts |
 | POST | /api/messages/send-media | sessão; mesmas regras de destino | routes/messages.ts |
 
@@ -106,7 +106,10 @@ O servidor **não recebe** eventos do cliente: só emite.
 ## 7. Divergências encontradas (registradas, não corrigidas aqui)
 
 - **D1** A issue cita `assignments.json`; o arquivo real é `data/conversation-assignments.json`.
-- **D2** `PUT /api/contacts/:id` com id desconhecido cria o contato (upsert), em vez de 404.
+- **D2** `PUT /api/contacts/:id` com id desconhecido criava o contato (upsert). **Corrigida** em PR
+  próprio: id que não é contato, conversa (id, alias ou telefone) nem endereço PN/LID responde 404 sem
+  gravar. Conversa sem cadastro interno e endereço PN/LID continuam editáveis, como caracterizado na
+  Fase 0 (`tests/f18-contato-desconhecido.test.mjs`).
 - **D3** Em `POST /api/messages/send`, se `jid` aponta para a conversa A e `to` para o telefone de B,
   a conversa vinculada é A, mas o envio vai para o jid resolvido de B. Problema de integridade
   (mensagem registrada na conversa errada). **Corrigida** em PR separado: quando `jid` indica uma
@@ -124,4 +127,4 @@ O servidor **não recebe** eventos do cliente: só emite.
 
 - Testes rodam com o dublê do Baileys e dados fictícios (`5585999990001`); nenhuma conta real.
 - Não cobre o frontend além do Kanban, nem as planilhas/Power Automate.
-- O inventário em si não muda comportamento; D3 foi corrigida em PR próprio, e D2 e D5 ficam para PRs próprios, com justificativa.
+- O inventário em si não muda comportamento; D2 e D3 foram corrigidas em PRs próprios, e D5 fica para PR próprio, com justificativa.

@@ -4,7 +4,7 @@ import express from 'express';
 import { currentUser, type CrmUser } from '../../auth.js';
 import { contactKey } from '../stores.js';
 import { publicErrorMessage } from '../durable.js';
-import { phoneFromJid, formatTime } from '../../whatsapp/messages.js';
+import { phoneFromJid, formatTime, validRecipientJid } from '../../whatsapp/messages.js';
 import type { StoredContact, StoredConversation } from '../types.js';
 
 export type WhatsAppAccess = {
@@ -100,6 +100,12 @@ export function contactRoutes({ whatsapp, contacts, conversations, upsertContact
     if (phone && (phone.length < 10 || phone.length > 15)) {
       return res.status(400).json({ error: 'Informe o telefone com código do país e DDD. Exemplo: 5511999999999.' });
     }
+
+    // F1.8 (D2): um id que não é contato, conversa nem endereço do WhatsApp não cria cadastro.
+    // Continua permitido editar conversa sem cadastro interno e endereço PN/LID (chat antigo).
+    const knownConversation = conversations.has(id) || Boolean(conversationAliases.get(id)) ||
+      [...conversations.values()].some(conversation => conversation.phone && conversation.phone === id);
+    if (!existing && !knownConversation && !validRecipientJid(id)) return res.status(404).json({ error: 'Contato não encontrado.' });
 
     try {
       let resolvedJid = existing?.jid || (id.includes('@') ? id : '');
