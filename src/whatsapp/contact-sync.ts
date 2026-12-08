@@ -2,7 +2,7 @@
 // startWhatsApp no server.ts na F1.4 sem mudar comportamento; o estado chega por injeção.
 import { phoneFromJid } from './messages.js';
 import { contactKey } from '../crm/stores.js';
-import type { StoredContact, StoredConversation } from '../crm/types.js';
+import type { DeliveryStatusName, StoredContact, StoredConversation, StoredMessage } from '../crm/types.js';
 
 export type ContactSyncDeps = {
   contacts: Map<string, StoredContact>;
@@ -83,20 +83,29 @@ export function clearOwnWhatsAppName(me: any, { contacts, conversations, persist
 }
 
 /** Registra e repassa aos clientes o status de envio (enviado, entregue, lido, falha). */
+const STATUS_NAMES: Record<number, DeliveryStatusName> = { 0: 'failed', 1: 'pending', 2: 'sent', 3: 'delivered', 4: 'read', 5: 'played' };
+const STATUS_RANK: Record<DeliveryStatusName, number> = { failed: 0, pending: 1, sent: 2, delivered: 3, read: 4, played: 5 };
+
+/**
+ * F1.7: o status de entrega só avança. O WhatsApp repete e reordena recibos (ex.: "entregue"
+ * chegando depois de "lido"); repetir ou voltar não muda nada nem é reenviado à tela.
+ * Falha vale enquanto a mensagem não foi lida; um recibo de entrega ou leitura posterior
+ * (ex.: reenvio interno do WhatsApp) prevalece sobre a falha.
+ */
+export function nextDeliveryStatus(current: DeliveryStatusName | undefined, incoming: DeliveryStatusName): boolean {
+  if (current === incoming) return false;
+  if (!current) return true;
+  if (incoming === 'failed') return STATUS_RANK[current] < STATUS_RANK.read;
+  if (current === 'failed') return STATUS_RANK[incoming] >= STATUS_RANK.delivered;
+  return STATUS_RANK[incoming] > STATUS_RANK[current];
+}
+
 export function handleMessageStatusUpdates(updates: any[], { conversations, emitConversationEvent }: Pick<ContactSyncDeps, 'conversations' | 'emitConversationEvent'>) {
   for (const item of updates || []) {
     const update = item.update || {};
     if (typeof update.status !== 'number') continue;
 
-    const statusNames: Record<number, string> = {
-      0: 'failed',
-      1: 'pending',
-      2: 'sent',
-      3: 'delivered',
-      4: 'read',
-      5: 'played'
-    };
-    const statusName = statusNames[update.status] || 'unknown';
+    const statusName = (STATUS_NAMES[update.status] as DeliveryStatusName | undefined) ?? 'unknown';
     const stubCodes = Array.isArray((update as any).messageStubParameters)
       ? (update as any).messageStubParameters.map((value: unknown) => String(value)).slice(0, 5)
       : [];
@@ -114,14 +123,28 @@ export function handleMessageStatusUpdates(updates: any[], { conversations, emit
       hasReceipt: Array.isArray((update as any).userReceipt) && (update as any).userReceipt.length > 0
     });
 
-    if (messageId) {
-      const owningConversation = [...conversations.values()].find(conversation => conversation.messages.some(message => message.id === messageId));
-      if (owningConversation) emitConversationEvent('whatsapp:message-status', {
-        id: messageId,
-        status: update.status,
-        statusName,
-        errorCode: statusName === 'failed' && stubCodes.length ? stubCodes.join(',') : null
-      }, owningConversation.id);
+    if (!messageId || statusName === 'unknown') continue;
+    // Procura de trás para frente: recibos são quase sempre de mensagens recentes.
+    let owner: StoredConversation | undefined;
+    let message: StoredMessage | undefined;
+    for (const conversation of conversations.values()) {
+      for (let i = conversation.messages.length - 1; i >= 0; i--) {
+        if (conversation.messages[i].id === messageId) { owner = conversation; message = conversation.messages[i]; break; }
+      }
+      if (message) break;
     }
+    if (!owner || !message) continue;
+    if (!nextDeliveryStatus(message.deliveryStatus, statusName)) continue;
+
+    const errorCode = statusName === 'failed' && stubCodes.length ? stubCodes.join(',') : null;
+    message.deliveryStatus = statusName;
+    if (errorCode) message.deliveryErrorCode = errorCode;
+    else delete message.deliveryErrorCode;
+    emitConversationEvent('whatsapp:message-status', {
+      id: messageId,
+      status: update.status,
+      statusName,
+      errorCode
+    }, owner.id);
   }
 }
