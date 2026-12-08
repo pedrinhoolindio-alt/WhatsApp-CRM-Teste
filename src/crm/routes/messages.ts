@@ -11,6 +11,7 @@ import { publicErrorMessage } from '../durable.js';
 import { sha256Of } from '../media-integrity.js';
 import type { MediaKind, StoredConversation, StoredMediaAttachment } from '../types.js';
 import type { WhatsAppAccess } from './contacts.js';
+import { createIdempotencyCache, fingerprintOf, idempotent, type IdempotencyCache } from '../idempotency.js';
 
 export type MessageRoutesDeps = {
   whatsapp: WhatsAppAccess;
@@ -20,12 +21,16 @@ export type MessageRoutesDeps = {
   persistMediaIndex: () => void;
   resolveRecipientJidFromPhone: (phone: string) => Promise<string | null>;
   canViewConversation: (user: CrmUser, conversation: StoredConversation) => boolean;
+  /** F1.7: envios repetidos com o mesmo Idempotency-Key não reenviam (src/crm/idempotency.ts). */
+  idempotency?: IdempotencyCache;
 };
 
-export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, canViewConversation }: MessageRoutesDeps) {
+export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, canViewConversation, idempotency = createIdempotencyCache() }: MessageRoutesDeps) {
   const router = express.Router();
+  const sendOnce = idempotent(idempotency, 'send', req => fingerprintOf(req.body?.jid, req.body?.to, req.body?.text));
+  const sendMediaOnce = idempotent(idempotency, 'send-media', req => fingerprintOf(req.query, req.get('content-type'), req.get('x-file-name'), req.get('x-caption'), Buffer.isBuffer(req.body) ? req.body : null));
 
-  router.post('/api/messages/send-media', express.raw({ type: '*/*', limit: '50mb' }), async (req, res) => {
+  router.post('/api/messages/send-media', express.raw({ type: '*/*', limit: '50mb' }), sendMediaOnce, async (req, res) => {
     if (!whatsapp.socket() || !whatsapp.connected()) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
     if (!Buffer.isBuffer(req.body) || req.body.length === 0) return res.status(400).json({ error: 'Selecione um arquivo antes de enviar.' });
     const requestedJid = typeof req.query.jid === 'string' ? req.query.jid.trim() : '';
@@ -77,7 +82,7 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
       return res.status(502).json({ error: message });
     }
   });
-  router.post('/api/messages/send', async (req, res) => {
+  router.post('/api/messages/send', sendOnce, async (req, res) => {
     if (!whatsapp.socket() || !whatsapp.connected()) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
     const { jid: requestedJid, to, text } = req.body || {};
     if (typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'Informe o texto da mensagem.' });

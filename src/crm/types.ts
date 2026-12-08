@@ -28,7 +28,12 @@ export type StoredMessage = {
   at?: string;
   attachment?: PublicMediaAttachment;
   attachmentError?: string;
+  /** F1.7: último status de entrega conhecido (só avança; ver src/whatsapp/contact-sync.ts). */
+  deliveryStatus?: DeliveryStatusName;
+  deliveryErrorCode?: string;
 };
+
+export type DeliveryStatusName = 'failed' | 'pending' | 'sent' | 'delivered' | 'read' | 'played';
 
 export type StoredConversation = {
   id: string;
