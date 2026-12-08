@@ -47,6 +47,8 @@ Cada etapa deve ser dividida em PRs pequenos, de responsabilidade única. A tabe
 
 ### F1.6 — Persistência, integridade e recuperação
 
+**Execução em andamento:** primeira fatia implementada no PR de fail-closed dos arquivos locais. Ela protege os stores JSON de contatos, atribuições e índice de anexos contra corrupção/registro inválido e reforça a gravação atômica. Isso não conclui a F1.6.
+
 **Atividades**
 1. Auditar `src/persistence`, `src/storage` e adaptadores contra a matriz F1.5.
 2. Definir quando uma gravação é considerada confirmada localmente, quando entra no espelho e como falhas são comunicadas.
@@ -54,6 +56,7 @@ Cada etapa deve ser dividida em PRs pequenos, de responsabilidade única. A tabe
 4. Testar ciclo de anexos: arquivo, índice, hash, autorização, arquivo ausente/corrompido e recuperação.
 5. Validar concorrência, versionamento, idempotência, retry e retomada após falha parcial.
 6. Criar procedimento testável de backup/restauração de `data/`, excluindo a sessão Baileys do backup comum.
+7. A fatia inicial deve ser seguida por ensaios de reinício, falha de disco, integridade dos binários e recuperação do espelho; não declarar a etapa concluída apenas pela proteção dos JSON.
 
 **Aceite:** testes de reinício e falha simulada; testes de contrato dos repositórios; contagens e hashes conferidos com dados sintéticos; falha de armazenamento nunca aparece como sucesso; limites e retenção documentados.
 
