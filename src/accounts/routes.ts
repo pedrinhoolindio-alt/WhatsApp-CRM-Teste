@@ -11,8 +11,8 @@
 // - PR 3: desativar, redefinir a senha e mudar permissões encerram na hora as sessões da conta
 //   (além da credentialVersion, que já as invalida). O administrador também pode encerrar as
 //   sessões de uma conta e zerar a espera do limite de tentativas dela.
-// - As contas ainda não acessam os dados do CRM (PR 4). Por isso GET /api/users (lista para
-//   transferência) continua vazio.
+// - PR 6a: a tela de Configurações (src/ui/AccountsAdmin.tsx) usa estas rotas; a lista de
+//   destinos de transferência é GET /api/users (só id e nome).
 import express from 'express';
 import { currentUser, type ReauthResult } from '../auth.js';
 import { InvalidPermissionsError, PERMISSIONS, PERMISSION_LABELS, PERMISSION_REQUIRES, PERMISSION_TEMPLATES } from '../domain/access-contract.js';
