@@ -15,6 +15,8 @@ import { createIdempotencyCache, fingerprintOf, idempotent, type IdempotencyCach
 import { createConversationAliases, type ConversationAliases } from '../../whatsapp/conversation-identity.js';
 import { createOutgoingMediaRegistry, newOutgoingMessageId, type OutgoingMediaRegistry } from '../outgoing-media.js';
 import { MEDIA_DIR_MODE, MEDIA_FILE_MODE } from '../media-integrity.js';
+import type { AuditLog } from '../../ops/audit-log.js';
+import { auditDenied, beginAudit, type AuditedStep } from '../audited.js';
 
 export type MessageRoutesDeps = {
   whatsapp: WhatsAppAccess;
@@ -31,9 +33,11 @@ export type MessageRoutesDeps = {
   outgoingMedia?: OutgoingMediaRegistry;
   /** F1.7: o endereço usado no envio passa a apontar para a conversa (PN/LID). */
   conversationAliases?: ConversationAliases;
+  /** F1.8 (PR 5): intenção antes do envio (falha fechada) e resultado depois; recusas de escopo. */
+  audit?: AuditLog;
 };
 
-export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry(), conversationAliases = createConversationAliases() }: MessageRoutesDeps) {
+export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry(), conversationAliases = createConversationAliases(), audit }: MessageRoutesDeps) {
   const router = express.Router();
   const sendOnce = idempotent(idempotency, 'send', req => fingerprintOf(req.body?.jid, req.body?.to, req.body?.text));
   /**
@@ -67,6 +71,7 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
     const kind: Exclude<MediaKind, 'sticker'> = mimetype.startsWith('image/') ? 'image' : mimetype.startsWith('video/') ? 'video' : mimetype.startsWith('audio/') ? 'audio' : 'document';
     const target = conversationForRequest(requestedJid, digits);
     if (target.mismatch) return res.status(409).json({ error: MISMATCH_ERROR });
+    let step: AuditedStep | null = null;
     try {
       let recipientJid = '';
       if (digits.length >= 10 && digits.length <= 15) {
@@ -78,8 +83,17 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
       else return res.status(422).json({ error: 'Esta conversa não possui um destinatário válido para envio.' });
       const linkedConversation = target.conversation ?? [...conversations.values()].find(conversation => conversation.id === requestedJid || (digits && conversation.phone.replace(/\D/g, '') === digits));
       const reply = linkedConversation ? replyAccess(actor, linkedConversation) : 'none';
-      if (!linkedConversation || reply === 'none') return res.status(404).json({ error: 'Conversa não encontrada.' });
-      if (reply === 'forbidden') return res.status(403).json({ error: 'Sua conta não pode responder nesta conversa.' });
+      if (!linkedConversation || reply === 'none') {
+        if (linkedConversation) auditDenied(audit, actor, 'messages.send_media', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
+        return res.status(404).json({ error: 'Conversa não encontrada.' });
+      }
+      if (reply === 'forbidden') {
+        auditDenied(audit, actor, 'messages.send_media', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
+        return res.status(403).json({ error: 'Sua conta não pode responder nesta conversa.' });
+      }
+      // F1.8 (PR 5): intenção gravada antes de tocar no disco ou no WhatsApp. Sem ela, 503.
+      step = beginAudit(audit, res, actor, { action: 'messages.send_media', target: { type: 'conversation', id: linkedConversation.id }, conversationId: linkedConversation.id, details: { kind } });
+      if (!step) return;
       // F1.7: o eco do envio (e as respostas) por este endereço entram nesta conversa.
       conversationAliases.link(recipientJid, linkedConversation.id);
       const buffer = req.body as Buffer;
@@ -100,6 +114,7 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
         const sent = await whatsapp.socket()!.sendMessage(recipientJid, payload as any, { messageId });
         if (sent) cacheMessageForRetry(sent);
         if (!sent?.key?.id) throw new Error('O WhatsApp não confirmou o envio do arquivo.');
+        step.ok({ messageId: sent.key.id, kind });
         return res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp', attachment: toPublicMediaAttachment(stored) });
       } catch (error) {
         unregister();
@@ -109,6 +124,7 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
         throw error;
       }
     } catch (error) {
+      step?.error('send_failed', { kind });
       const message = publicErrorMessage(error, 'Não foi possível enviar o arquivo.');
       console.error('[WhatsApp][send-media] Falha no envio:', error);
       return res.status(502).json({ error: message });
@@ -125,6 +141,7 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
     let recipientJid = '';
     const target = conversationForRequest(requested, digits);
     if (target.mismatch) return res.status(409).json({ error: MISMATCH_ERROR });
+    let step: AuditedStep | null = null;
 
     try {
       // Sempre que houver telefone real, resolvemos o endereço PN no WhatsApp.
@@ -147,8 +164,17 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
 
       const linkedConversation = target.conversation ?? [...conversations.values()].find(conversation => conversation.id === requested || (digits && conversation.phone.replace(/\D/g, '') === digits));
       const reply = linkedConversation ? replyAccess(actor, linkedConversation) : 'none';
-      if (!linkedConversation || reply === 'none') return res.status(404).json({ error: 'Conversa não encontrada.' });
-      if (reply === 'forbidden') return res.status(403).json({ error: 'Sua conta não pode responder nesta conversa.' });
+      if (!linkedConversation || reply === 'none') {
+        if (linkedConversation) auditDenied(audit, actor, 'messages.send', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
+        return res.status(404).json({ error: 'Conversa não encontrada.' });
+      }
+      if (reply === 'forbidden') {
+        auditDenied(audit, actor, 'messages.send', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
+        return res.status(403).json({ error: 'Sua conta não pode responder nesta conversa.' });
+      }
+      // F1.8 (PR 5): intenção gravada antes do envio (nunca o texto). Sem ela, 503 e nada sai.
+      step = beginAudit(audit, res, actor, { action: 'messages.send', target: { type: 'conversation', id: linkedConversation.id }, conversationId: linkedConversation.id });
+      if (!step) return;
       // F1.7: o eco do envio (e as respostas) por este endereço entram nesta conversa.
       conversationAliases.link(recipientJid, linkedConversation.id);
 
@@ -159,9 +185,14 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
       });
       const sent = await whatsapp.socket()!.sendMessage(recipientJid, { text: text.trim() });
       if (sent) cacheMessageForRetry(sent); // Disponibiliza a mensagem enviada para retries de outros dispositivos.
-      if (!sent?.key?.id) return res.status(502).json({ error: 'O WhatsApp não confirmou o envio da mensagem.' });
+      if (!sent?.key?.id) {
+        step.error('not_confirmed');
+        return res.status(502).json({ error: 'O WhatsApp não confirmou o envio da mensagem.' });
+      }
+      step.ok({ messageId: sent.key.id });
       res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp' });
     } catch (error) {
+      step?.error('send_failed');
       const message = publicErrorMessage(error, 'Não foi possível enviar a mensagem.');
       console.error('[WhatsApp][send] Falha ao resolver ou enviar destinatário:', error);
       res.status(502).json({ error: message });

@@ -8,11 +8,16 @@
 // - transferir: conversations.assign; destino = conta ativa ou o administrador geral;
 // - status: decideTransition (409 transição inválida, 403 sem permissão);
 // - conversa fora do alcance do usuário responde 404, como se não existisse.
+//
+// PR 5 (seção 7): cada mudança grava a intenção na auditoria antes de acontecer (sem ela,
+// 503 e nada muda) e o resultado depois; recusas de escopo e de permissão viram `denied`.
 import express from 'express';
 import { currentUser, type CrmUser } from '../../auth.js';
 import { canAssign, canClaim, decideTransition, STATUSES } from '../../domain/access-contract.js';
 import { actorOf, type ConversationAccessControl, type VisibleConversation } from '../access.js';
 import type { AssignmentRecord, ConversationStatus, StoredConversation } from '../types.js';
+import type { AuditLog } from '../../ops/audit-log.js';
+import { auditDenied, beginAudit } from '../audited.js';
 
 export type ConversationRoutesDeps = {
   conversations: Map<string, StoredConversation>;
@@ -24,11 +29,13 @@ export type ConversationRoutesDeps = {
   access: Pick<ConversationAccessControl, 'access' | 'resolve'>;
   /** Destino válido de uma transferência: conta ativa ou o administrador geral. */
   assignableUser: (id: string) => { id: string; name: string } | null;
+  /** Auditoria (opcional nos testes de unidade). */
+  audit?: AuditLog;
 };
 
 const NOT_FOUND = { error: 'Conversa não encontrada.' };
 
-export function conversationRoutes({ assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access, assignableUser }: ConversationRoutesDeps) {
+export function conversationRoutes({ assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access, assignableUser, audit }: ConversationRoutesDeps) {
   const router = express.Router();
 
   // F1.6: se a gravação falhar, a memória já voltou ao estado do disco; responde erro sem
@@ -45,11 +52,18 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
   }
 
   /** Conversa pelo id (ou id da prévia) que este usuário enxerga ao menos como prévia. */
-  function target(req: express.Request): StoredConversation | null {
+  function target(req: express.Request, route: string): StoredConversation | null {
     const conversation = access.resolve(String(req.params.id ?? ''));
     if (!conversation) return null;
-    return access.access(currentUser(req), conversation) === 'none' ? null : conversation;
+    if (access.access(currentUser(req), conversation) !== 'none') return conversation;
+    auditDenied(audit, currentUser(req), route, { type: 'conversation', id: conversation.id }, conversation.id);
+    return null;
   }
+  function refuse(req: express.Request, route: string, conversation: StoredConversation) {
+    auditDenied(audit, currentUser(req), route, { type: 'conversation', id: conversation.id }, conversation.id);
+  }
+  const auditTarget = (conversation: StoredConversation) => ({ type: 'conversation' as const, id: conversation.id });
+  const describe = (record: AssignmentRecord | undefined) => ({ status: record?.status ?? 'queue', assignedTo: record?.assignedTo ?? null });
 
   router.get('/api/conversations', (req, res) => {
     res.json(visibleConversations(currentUser(req)));
@@ -57,7 +71,7 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
 
   router.post('/api/conversations/:id/claim', (req, res) => {
     const user = currentUser(req);
-    const conversation = target(req);
+    const conversation = target(req, 'conversations.claim');
     if (!conversation) return res.status(404).json(NOT_FOUND);
     const current = assignments.get(conversation.id);
     // Sem await entre conferir e gravar: dois pedidos simultâneos não assumem os dois.
@@ -65,34 +79,43 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
       if (current?.assignedTo || (current?.status ?? 'queue') !== 'queue') {
         return res.status(409).json({ error: 'Este atendimento não está mais na fila.' });
       }
+      refuse(req, 'conversations.claim', conversation);
       return res.status(403).json({ error: 'Sua conta não pode assumir conversas da fila.' });
     }
+    const step = beginAudit(audit, res, user, { action: 'conversations.claim', target: auditTarget(conversation), conversationId: conversation.id });
+    if (!step) return;
     assignments.set(conversation.id, { assignedTo: user.id, assignedName: user.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
-    if (!saved(res)) return;
+    if (!saved(res)) return step.error('save_failed');
+    step.ok({ statusBefore: describe(current).status, statusAfter: 'in_progress', assignedAfter: user.id });
     emitConversationHistory();
     return res.json({ ok: true, conversation: withAssignment(conversation) });
   });
 
   router.post('/api/conversations/:id/assign', (req, res) => {
     const user = currentUser(req);
-    const conversation = target(req);
+    const conversation = target(req, 'conversations.assign');
     if (!conversation) return res.status(404).json(NOT_FOUND);
-    if (!canAssign(actorOf(user))) return res.status(403).json({ error: 'Sua conta não pode distribuir nem transferir atendimentos.' });
-    const targetId = typeof req.body?.userId === 'string' ? req.body.userId : '';
-    if (!targetId) assignments.set(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
-    else {
-      const destination = assignableUser(targetId);
-      if (!destination) return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
-      assignments.set(conversation.id, { assignedTo: destination.id, assignedName: destination.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+    if (!canAssign(actorOf(user))) {
+      refuse(req, 'conversations.assign', conversation);
+      return res.status(403).json({ error: 'Sua conta não pode distribuir nem transferir atendimentos.' });
     }
-    if (!saved(res)) return;
+    const targetId = typeof req.body?.userId === 'string' ? req.body.userId : '';
+    const destination = targetId ? assignableUser(targetId) : null;
+    if (targetId && !destination) return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
+    const current = assignments.get(conversation.id);
+    const step = beginAudit(audit, res, user, { action: 'conversations.assign', target: auditTarget(conversation), conversationId: conversation.id });
+    if (!step) return;
+    if (!destination) assignments.set(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
+    else assignments.set(conversation.id, { assignedTo: destination.id, assignedName: destination.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+    if (!saved(res)) return step.error('save_failed');
+    step.ok({ assignedBefore: describe(current).assignedTo, assignedAfter: destination?.id ?? null, statusBefore: describe(current).status, statusAfter: destination ? 'in_progress' : 'queue' });
     emitConversationHistory();
     return res.json({ ok: true, conversation: withAssignment(conversation) });
   });
 
   router.post('/api/conversations/:id/status', (req, res) => {
     const user = currentUser(req);
-    const conversation = target(req);
+    const conversation = target(req, 'conversations.status');
     if (!conversation) return res.status(404).json(NOT_FOUND);
     const status = req.body?.status as ConversationStatus;
     if (!STATUSES.includes(status)) return res.status(400).json({ error: 'Status inválido.' });
@@ -100,8 +123,11 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
     const decision = decideTransition(actorOf(user), current, status);
     if (!decision.ok) {
       if (decision.reason === 'invalid_transition') return res.status(409).json({ error: 'Essa mudança de status não é permitida a partir do status atual.' });
+      refuse(req, 'conversations.status', conversation);
       return res.status(403).json({ error: 'Sua conta não pode fazer essa mudança neste atendimento.' });
     }
+    const step = beginAudit(audit, res, user, { action: 'conversations.status', target: auditTarget(conversation), conversationId: conversation.id, details: { kind: decision.kind } });
+    if (!step) return;
     if (decision.kind === 'claim') {
       assignments.set(conversation.id, { assignedTo: user.id, assignedName: user.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
     } else if (decision.kind === 'reopen' || decision.kind === 'return') {
@@ -109,7 +135,9 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
     } else {
       assignments.set(conversation.id, { assignedTo: current?.assignedTo ?? null, assignedName: current?.assignedName ?? null, assignedAt: current?.assignedAt ?? null, status });
     }
-    if (!saved(res)) return;
+    if (!saved(res)) return step.error('save_failed');
+    const after = assignments.get(conversation.id);
+    step.ok({ kind: decision.kind, statusBefore: describe(current).status, statusAfter: status, assignedBefore: describe(current).assignedTo, assignedAfter: after?.assignedTo ?? null });
     emitConversationHistory();
     return res.json({ ok: true, conversation: withAssignment(conversation) });
   });

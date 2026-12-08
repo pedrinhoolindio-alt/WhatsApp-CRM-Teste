@@ -46,6 +46,7 @@ import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authentica
 import { UsersStore } from './src/accounts/users-store.js';
 import { accountRoutes } from './src/accounts/routes.js';
 import { AuditLog } from './src/ops/audit-log.js';
+import { auditDenied, beginAudit } from './src/crm/audited.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canAssign } from './src/domain/access-contract.js';
 
@@ -767,15 +768,23 @@ app.get('/api/whatsapp/status', whatsappStatusHandler(() => ({
 }), currentUser));
 
 app.post('/api/whatsapp/connect', async (req, res) => {
-  if (currentUser(req).role !== 'admin') return res.status(403).json({ error: 'Somente o administrador pode conectar o WhatsApp.' });
+  if (currentUser(req).role !== 'admin') {
+    auditDenied(auditLog, currentUser(req), 'whatsapp.connect', { type: 'whatsapp', id: 'session' });
+    return res.status(403).json({ error: 'Somente o administrador pode conectar o WhatsApp.' });
+  }
+  // F1.8 (PR 5): intenção gravada antes de mexer na sessão; sem ela, 503 e nada muda.
+  const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.connect', target: { type: 'whatsapp', id: 'session' } });
+  if (!step) return;
   // F1.7: pedido do administrador cancela a espera e zera as tentativas automáticas.
   manualStop = false;
   cancelReconnect();
   reconnectAttempts = 0;
   try {
     const result = await startWhatsApp();
+    step.ok();
     res.json(result);
   } catch (error) {
+    step.error(error instanceof SessionLockedError ? 'session_locked' : 'start_failed');
     // F1.8 (D5): detalhe só no log; a resposta leva texto fixo (ou o aviso da trava da sessão).
     console.error('[WhatsApp][connect] Falha ao iniciar:', error);
     const message = publicWhatsAppError(error, WHATSAPP_PUBLIC_ERRORS.start);
@@ -785,7 +794,12 @@ app.post('/api/whatsapp/connect', async (req, res) => {
 });
 
 app.post('/api/whatsapp/disconnect', async (req, res) => {
-  if (currentUser(req).role !== 'admin') return res.status(403).json({ error: 'Somente o administrador pode desconectar o WhatsApp.' });
+  if (currentUser(req).role !== 'admin') {
+    auditDenied(auditLog, currentUser(req), 'whatsapp.disconnect', { type: 'whatsapp', id: 'session' });
+    return res.status(403).json({ error: 'Somente o administrador pode desconectar o WhatsApp.' });
+  }
+  const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.disconnect', target: { type: 'whatsapp', id: 'session' } });
+  if (!step) return;
   const current = sock;
   sock = null;
   isConnected = false;
@@ -799,6 +813,7 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
   reconnectAttempts = 0;
   reconnectInfo = { stopped: 'manual' };
 
+  let logoutFailed = false;
   try {
     if (current) {
       await current.logout();
@@ -806,12 +821,15 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
     }
   } catch (error) {
     console.error('Erro ao desconectar:', error);
+    logoutFailed = true;
   }
 
   // F1.7: sessão encerrada pelo administrador libera a trava para outra instância.
   releaseSessionLock();
   io.emit('whatsapp:disconnected', '');
   emitStatus();
+  // A sessão local é encerrada de qualquer jeito; o resultado registra se o logout no WhatsApp falhou.
+  if (logoutFailed) step.error('logout_failed'); else step.ok();
   res.json({ ok: true });
 });
 
@@ -821,6 +839,14 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
 const usersStore = new UsersStore(path.join(DATA_DIR, 'users.json'), { ownerEmail: process.env.CRM_OWNER_EMAIL || '' });
 const auditLog = new AuditLog(path.join(DATA_DIR, 'audit'));
 configureUserAccounts({ users: usersStore, audit: auditLog });
+// F1.8 (PR 5): intenções que ficaram sem resultado (queda no meio da ação) viram `unknown`,
+// nunca sucesso. Falha aqui não impede a partida: a intenção continua no arquivo.
+try {
+  const reconciled = auditLog.reconcilePending();
+  if (reconciled.closed || reconciled.unreadable) console.warn('[CRM][audit] Reconciliação na partida', reconciled);
+} catch (error) {
+  console.error('[CRM][audit] Falha na reconciliação da partida:', error);
+}
 app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth, sessions: { revoke: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }, unlock: unlockAccount } }));
 // Destino de transferência: conta ativa (cadastro lido na hora) ou o administrador geral.
 function assignableUser(id: string): { id: string; name: string } | null {
@@ -840,12 +866,12 @@ app.get('/api/users', requireAuth, (req, res) => {
   const owner = ownerUser();
   return res.json({ users: owner ? [{ id: owner.id, name: owner.name }, ...accounts] : accounts });
 });
-app.use(conversationRoutes({ conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access: conversationAccess, assignableUser }));
-app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation }));
+app.use(conversationRoutes({ conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access: conversationAccess, assignableUser, audit: auditLog }));
+app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation, audit: auditLog }));
 
 const whatsappAccess = { socket: () => sock, connected: () => isConnected };
-app.use(contactRoutes({ whatsapp: whatsappAccess, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases }));
-app.use(messageRoutes({ whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases }));
+app.use(contactRoutes({ whatsapp: whatsappAccess, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases, audit: auditLog }));
+app.use(messageRoutes({ whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog }));
 
 io.use(async (socket, next) => {
   try {

@@ -5,15 +5,19 @@ import { verifyMediaFile } from '../media-integrity.js';
 import { currentUser, type CrmUser } from '../../auth.js';
 import { actorOf } from '../access.js';
 import type { StoredConversation, StoredMediaAttachment } from '../types.js';
+import type { AuditLog } from '../../ops/audit-log.js';
+import { auditDenied } from '../audited.js';
 
 export type MediaRoutesDeps = {
   mediaDir: string;
   mediaFiles: Map<string, StoredMediaAttachment>;
   conversations: Map<string, StoredConversation>;
   canViewConversation: (user: CrmUser, conversation: StoredConversation) => boolean;
+  /** F1.8 (PR 5): anexo de conversa fora do alcance gera uma linha `denied`. */
+  audit?: AuditLog;
 };
 
-export function mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation }: MediaRoutesDeps) {
+export function mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation, audit }: MediaRoutesDeps) {
   const router = express.Router();
 
   router.get('/api/media/:id', async (req, res) => {
@@ -29,7 +33,10 @@ export function mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, ca
     // O administrador geral também baixa anexo cuja conversa não existe mais.
     if (actorOf(actor).kind !== 'admin') {
       const owningConversation = [...conversations.values()].find(conversation => conversation.messages.some(message => message.attachment?.id === id));
-      if (!owningConversation || !canViewConversation(actor, owningConversation)) return res.status(404).json({ error: 'Anexo não encontrado.' });
+      if (!owningConversation || !canViewConversation(actor, owningConversation)) {
+        if (owningConversation) auditDenied(audit, actor, 'media.get', { type: 'media', id }, owningConversation.id);
+        return res.status(404).json({ error: 'Anexo não encontrado.' });
+      }
     }
 
     // F1.6: abre o arquivo uma vez (sem seguir link), confere tamanho e hash e envia exatamente
