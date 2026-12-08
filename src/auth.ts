@@ -7,17 +7,21 @@
 //   reiniciar o servidor exige novo login. Um login novo encerra a sessão anterior.
 // - Força bruta: depois de 5 erros da mesma origem, espera crescente com 429 para aquela
 //   origem. Sem bloqueio global: terceiros não conseguem trancar o proprietário.
+// - Verificação em duas etapas (opcional, recomendada): com CRM_OWNER_TOTP_SECRET definido,
+//   o login exige também o código de 6 dígitos do app autenticador (src/totp.ts). Cada código
+//   vale uma vez. Erros de código contam no mesmo limite de tentativas.
 // - Falha fechada: em produção o servidor não sobe sem credencial válida
 //   (ver assertOwnerAuthForStartup). Nada aqui faz chamada de rede.
 import { randomBytes, createHash } from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import { parseOwnerPasswordHash, verifyOwnerPassword, sameText, type OwnerPasswordHash } from './owner-credentials.js';
+import { parseTotpSecret, verifyTotp } from './totp.js';
 
 export type CrmRole = 'admin' | 'supervisor' | 'agent';
 export type CrmUser = { id: string; name: string; email: string; role: CrmRole; active: boolean };
 
 type Env = Record<string, string | undefined>;
-type OwnerConfig = { ok: true; user: CrmUser; password: OwnerPasswordHash } | { ok: false; problems: string[] };
+type OwnerConfig = { ok: true; user: CrmUser; password: OwnerPasswordHash; totp: Uint8Array | null } | { ok: false; problems: string[] };
 
 export const OWNER_ID = 'owner';
 const cookieName = 'conversacrm_session';
@@ -33,8 +37,12 @@ export function readOwnerConfig(env: Env = process.env): OwnerConfig {
   const password = rawHash ? parseOwnerPasswordHash(rawHash) : null;
   if (!rawHash) problems.push('CRM_OWNER_PASSWORD_HASH ausente (gere com `npm run owner:hash`).');
   else if (!password) problems.push('CRM_OWNER_PASSWORD_HASH em formato inválido (gere de novo com `npm run owner:hash`).');
+  const rawTotp = (env.CRM_OWNER_TOTP_SECRET ?? '').trim();
+  const totp = rawTotp ? parseTotpSecret(rawTotp) : null;
+  // Segredo presente mas inválido é erro (não desliga a segunda etapa em silêncio).
+  if (rawTotp && !totp) problems.push('CRM_OWNER_TOTP_SECRET em formato inválido (gere de novo com `npm run owner:totp`).');
   if (problems.length || !password) return { ok: false, problems };
-  return { ok: true, user: { id: OWNER_ID, name, email, role: 'admin', active: true }, password };
+  return { ok: true, user: { id: OWNER_ID, name, email, role: 'admin', active: true }, password, totp };
 }
 
 let ownerConfig: OwnerConfig = readOwnerConfig();
@@ -45,7 +53,13 @@ let ownerConfig: OwnerConfig = readOwnerConfig();
  */
 export function assertOwnerAuthForStartup(env: Env = process.env): void {
   ownerConfig = readOwnerConfig(env);
-  if (ownerConfig.ok) return;
+  lastTotpStep = -1;
+  if (ownerConfig.ok) {
+    if (!ownerConfig.totp && env.NODE_ENV === 'production') {
+      console.warn('[CRM Auth] Verificação em duas etapas desligada. Recomendado: defina CRM_OWNER_TOTP_SECRET (npm run owner:totp).');
+    }
+    return;
+  }
   const message = 'Acesso do proprietário não configurado: ' + ownerConfig.problems.join(' ');
   if (env.NODE_ENV === 'production') throw new Error(message);
   console.warn('[CRM Auth] ' + message + ' O login fica indisponível até configurar.');
@@ -54,6 +68,8 @@ export function assertOwnerAuthForStartup(env: Env = process.env): void {
 // ---------------------------------------------------------------- sessões em memória
 
 const sessions = new Map<string, { userId: string; expiresAt: number }>();
+/** Passo TOTP do último código aceito: o mesmo código não entra duas vezes. */
+let lastTotpStep = -1;
 
 function tokenHash(token: string) {
   return createHash('sha256').update(token).digest('hex');
@@ -158,7 +174,7 @@ function retryAfterSeconds(key: string, now: number): number {
 export function trackedOriginsForTests() { return perOrigin.size; }
 export function recordFailureForTests(ip: string, now = Date.now()) { registerFailure(originKey(ip), now); }
 export function retryAfterForTests(ip: string, now = Date.now()) { return retryAfterSeconds(originKey(ip), now); }
-export function resetAuthStateForTests() { sessions.clear(); perOrigin.clear(); }
+export function resetAuthStateForTests() { sessions.clear(); perOrigin.clear(); lastTotpStep = -1; }
 
 // ---------------------------------------------------------------- rotas
 
@@ -191,14 +207,19 @@ export async function login(req: Request, res: Response) {
 
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
-  // O scrypt roda sempre, para que e-mail errado e senha errada levem o mesmo tempo.
+  const code = typeof req.body?.code === 'string' ? req.body.code : '';
+  // O scrypt e o TOTP rodam sempre, para que e-mail, senha ou código errado levem o mesmo
+  // tempo e a resposta não diga qual dos três falhou.
   const passwordOk = verifyOwnerPassword(password, ownerConfig.password);
   const emailOk = sameText(email, ownerConfig.user.email);
-  if (!passwordOk || !emailOk) {
+  const totpStep = ownerConfig.totp ? verifyTotp(code, ownerConfig.totp, now, lastTotpStep) : null;
+  const totpOk = !ownerConfig.totp || totpStep !== null;
+  if (!passwordOk || !emailOk || !totpOk) {
     registerFailure(key, now);
     console.warn('[CRM Auth] Tentativa de login recusada.');
-    return res.status(401).json({ error: 'E-mail ou senha inválidos.' });
+    return res.status(401).json({ error: ownerConfig.totp ? 'E-mail, senha ou código inválidos.' : 'E-mail ou senha inválidos.' });
   }
+  if (totpStep !== null) lastTotpStep = totpStep;
 
   perOrigin.delete(key);
   sessions.clear(); // uma sessão por vez, como antes
@@ -206,6 +227,11 @@ export async function login(req: Request, res: Response) {
   sessions.set(tokenHash(token), { userId: OWNER_ID, expiresAt: now + sessionTtlMs });
   res.setHeader('Set-Cookie', buildCookieHeader(token, sessionTtlMs / 1000));
   return res.json({ user: ownerConfig.user });
+}
+
+/** Público: diz à tela de login se deve pedir o código. Não revela mais nada. */
+export async function authOptions(_req: Request, res: Response) {
+  return res.json({ totp: ownerConfig.ok && ownerConfig.totp !== null });
 }
 
 export async function logout(req: Request, res: Response) {

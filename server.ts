@@ -24,7 +24,7 @@ import { initialRestoreStatus, mergeRestoredHistory, restoreMissingAssignments, 
 import { readAllowedOrigins, isAllowedOrigin, originGuard, securityHeaders } from './src/security/http-security.js';
 import { restrictTree, whatsappStatusHandler, emitToAdmins, sanitizeExternalError } from './src/whatsapp/hardening.js';
 import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
-import { assertOwnerAuthForStartup, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
+import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
 // usuário do serviço: arquivos 0600 e pastas 0700.
@@ -76,6 +76,7 @@ const requireAuth: express.RequestHandler = AUTH_DISABLED
   : authenticateRequest;
 
 // Rotas públicas de autenticação. Todo o restante da API exige sessão válida.
+app.get('/api/auth/options', authOptions);
 app.post('/api/auth/login', loginUser);
 app.post('/api/auth/logout', logoutUser);
 app.get('/api/auth/me', (req, res, next) => AUTH_DISABLED ? res.json({ user: PREVIEW_USER }) : whoAmI(req, res));

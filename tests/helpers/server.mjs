@@ -35,6 +35,7 @@ export async function startServer({ env = {} } = {}) {
     CRM_OWNER_EMAIL: '',
     CRM_OWNER_NAME: '',
     CRM_OWNER_PASSWORD_HASH: '',
+    CRM_OWNER_TOTP_SECRET: '',
     ...env
   };
   if (!('NODE_ENV' in env)) delete childEnv.NODE_ENV;

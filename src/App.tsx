@@ -780,6 +780,9 @@ export default function App() {
   const [checking, setChecking] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  // O servidor diz se o login pede o código do app autenticador (CRM_OWNER_TOTP_SECRET).
+  const [needsCode, setNeedsCode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -791,6 +794,9 @@ export default function App() {
       setChecking(false);
       return () => window.removeEventListener('crm:session-expired', handleSessionExpired);
     }
+    fetch('/api/auth/options', { credentials: 'same-origin' })
+      .then(async response => response.ok ? Boolean((await response.json()).totp) : false)
+      .then(setNeedsCode).catch(() => setNeedsCode(false));
     fetch('/api/auth/me', { credentials: 'same-origin' })
       .then(async response => response.ok ? (await response.json()).user as AuthUser : null)
       .then(setUser).catch(() => setUser(null)).finally(() => setChecking(false));
@@ -803,10 +809,10 @@ export default function App() {
       const response = await fetch('/api/auth/login', {
         method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify(needsCode ? { email, password, code } : { email, password })
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Não foi possível entrar.');
+      if (!response.ok) { setCode(''); throw new Error(data.error || 'Não foi possível entrar.'); }
       const meResponse = await fetch('/api/auth/me', { credentials: 'same-origin' });
       const meData = await meResponse.json().catch(() => null);
       if (!meResponse.ok || !meData?.user) {
@@ -833,6 +839,10 @@ export default function App() {
         <input type="email" required autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:16}}/>
         <label style={{display:'block',fontSize:13,marginBottom:7}}>Senha</label>
         <input type="password" required autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:18}}/>
+        {needsCode && <>
+          <label htmlFor="crm-totp" style={{display:'block',fontSize:13,marginBottom:7}}>Código do app autenticador</label>
+          <input id="crm-totp" type="text" required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="000000" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:18,letterSpacing:4}}/>
+        </>}
         {error && <p role="alert" style={{color:'#ff8c8c',fontSize:13}}>{error}</p>}
         <button type="submit" disabled={busy} style={{width:'100%',padding:14,border:0,borderRadius:9,background:'#2458e6',color:'#fff',fontWeight:700,cursor:'pointer'}}>{busy?'Entrando...':'Entrar'}</button>
       </form>

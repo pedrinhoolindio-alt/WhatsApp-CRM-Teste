@@ -26,6 +26,9 @@
     "CRM_OWNER_PASSWORD_HASH": {
       "description": "Hash da senha do proprietário (nunca a senha). Gere no terminal com: npm run owner:hash"
     },
+    "CRM_OWNER_TOTP_SECRET": {
+      "description": "Opcional, recomendado. Segredo da verificação em duas etapas (app autenticador). Gere com: npm run owner:totp"
+    },
     "CRM_STORAGE_BACKEND": {
       "description": "Opcional. 'planilhas' liga a cópia para o OneDrive; vazio mantém só arquivos locais."
     },

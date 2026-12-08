@@ -62,6 +62,7 @@ O CRM não usa Firebase nem Firestore (Issue #51). Nesta fase só o proprietári
    - `CRM_OWNER_EMAIL`: e-mail de login.
    - `CRM_OWNER_NAME`: nome exibido (opcional).
    - `CRM_OWNER_PASSWORD_HASH`: o valor gerado no passo 1.
+3. Recomendado: ligue a verificação em duas etapas. Rode `npm run owner:totp`, cadastre o segredo mostrado no app autenticador do celular (Google Authenticator, Microsoft Authenticator, Authy...) em "Inserir chave de configuração" e cole o mesmo valor em `CRM_OWNER_TOTP_SECRET`. A tela de login passa a pedir o código de 6 dígitos; cada código vale uma vez e erros contam no limite de tentativas. Se perder o celular, gere outro segredo e troque a variável.
 
 Em produção o servidor **não sobe** sem e-mail e hash válidos. A sessão usa cookie `HttpOnly` e `SameSite=Strict` (`Secure` em produção), dura 12 horas e fica em memória: reiniciar o servidor pede login de novo, e um login novo encerra a sessão anterior. Depois de 5 senhas erradas vindas da mesma origem (IP; IPv6 por /64), o login responde 429 com espera crescente **só para aquela origem**; não há bloqueio global, então falhas de terceiros não trancam o proprietário. Atrás de proxy reverso, defina `CRM_TRUST_PROXY` com o número exato de proxies confiáveis (padrão 0: o `X-Forwarded-For` é ignorado). Para trocar a senha, gere outro hash, atualize o segredo e reinicie.
 
