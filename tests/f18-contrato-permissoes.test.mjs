@@ -132,10 +132,15 @@ describe('visibilidade das conversas', () => {
   });
 
   test('conversa sem responsável mas fora do status queue não aparece como fila', () => {
-    const odd = { assignedTo: null, status: 'closed' };
-    assert.equal(conversationAccess(atendente, odd), 'none');
-    assert.equal(canClaim(atendente, odd), false);
-    assert.equal(canClaim(ADMIN, odd), false);
+    for (const status of ['closed', 'waiting', 'in_progress']) {
+      const odd = { assignedTo: null, status };
+      assert.equal(conversationAccess(atendente, odd), 'none', status);
+      assert.equal(canClaim(atendente, odd), false, status);
+      assert.equal(canClaim(ADMIN, odd), false, status);
+    }
+    // Registro sem status (legado) continua sendo fila.
+    assert.equal(conversationAccess(atendente, { assignedTo: null }), 'preview');
+    assert.ok(canClaim(atendente, { assignedTo: null }));
   });
 
   test('responsável com id vazio não dá acesso a ninguém', () => {
