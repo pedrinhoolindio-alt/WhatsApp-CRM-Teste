@@ -348,7 +348,9 @@ atribuição da conversa, com gravação durável como na F1.6, para que os temp
 
 1. **Contrato de domínio e de autorização.** Uma tabela executável com o catálogo de permissões, visibilidade, transições e o escopo de
    cada rota e evento. Testes de contrato, positivos e negativos, marcam onde o código atual diverge. As contas ainda
-   não são ativadas.
+   não são ativadas. Implementado em `src/domain/access-contract.ts` e `tests/f18-contrato-permissoes.test.mjs`; as
+   divergências do código atual ficam em `CURRENT_DIVERGENCES` (C1–C6). Achado: o id da conversa é o JID, que contém o
+   telefone completo, então a prévia da fila usa um id opaco (`queuePreviewId`, HMAC com chave gerada a cada partida).
 2. **Contas.** O `data/users.json` com schema, gravação atômica, backup e restauração, a CLI `npm run user:add` e a
    gestão só pelo proprietário (cadastro com caixas de permissão e modelos), com confirmação da senha e do TOTP do proprietário. As operações de conta já entram na auditoria.
 3. **Login por conta.** Senha com política mínima, troca obrigatória da senha temporária, limite de tentativas, sessões com `credentialVersion`, revogação e desconexão dos
