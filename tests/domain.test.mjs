@@ -21,7 +21,7 @@ describe('telefone', () => {
     assert.equal(validPhone('5585999990000'), true);
     assert.equal(validPhone('1234567890123456'), false);
   });
-  test('phoneKey é sha256 do telefone (mesmo id de documento usado hoje no Firestore)', () => {
+  test('phoneKey é sha256 do telefone (mesmo id usado pelo motor de campanhas antigo)', () => {
     assert.equal(phoneKey('5585999990000'), createHash('sha256').update('5585999990000').digest('hex'));
   });
   test('campaignRecipientId é determinístico por campanha + telefone', () => {

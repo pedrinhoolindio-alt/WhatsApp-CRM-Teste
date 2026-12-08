@@ -13,6 +13,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { io } from 'socket.io-client';
 import { startServer, json } from './helpers/server.mjs';
+import { OWNER_ENV } from './helpers/owner.mjs';
 
 const PREVIEW_USER = { id: 'ai-studio-preview', name: 'Administrador (preview)', email: 'preview@local.test', role: 'admin', active: true };
 
@@ -149,14 +150,23 @@ describe('modo desenvolvimento com bypass explicitamente habilitado', () => {
     assert.deepEqual(events.history, []);
   });
 
+  test('tela administrativa: /api/users responde sem Firebase e o processo continua de pé', async () => {
+    const res = await fetch(srv.base + '/api/users');
+    assert.equal(res.status, 200);
+    assert.deepEqual(await json(res), { users: [] });
+    const create = await fetch(srv.base + '/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(create.status, 410);
+    assert.ok(srv.alive, srv.output);
+  });
+
   test('o servidor continua de pé depois de todas as chamadas acima', () => {
     assert.ok(srv.alive, srv.output);
   });
 });
 
-describe('modo produção (NODE_ENV=production), sem credenciais do Firestore', () => {
+describe('modo produção (NODE_ENV=production), sem Firebase e com acesso do proprietário configurado', () => {
   let srv;
-  before(async () => { srv = await startServer({ env: { NODE_ENV: 'production' } }); });
+  before(async () => { srv = await startServer({ env: { NODE_ENV: 'production', ...OWNER_ENV } }); });
   after(async () => { await srv?.stop(); });
 
   test('GET /api/health continua público', async () => {
@@ -194,9 +204,18 @@ describe('modo produção (NODE_ENV=production), sem credenciais do Firestore', 
     assert.ok(srv.alive, srv.output);
   });
 
-  // Falha registrada na auditoria (risco R2). Não é reproduzida aqui porque
-  // derruba o processo; será coberta quando a Fundação Segura corrigir o problema.
-  test.todo('login, /api/users ou qualquer cookie sem Firestore disponível derrubam o processo (R2)');
+  // R2 eliminado (Issue #51): sem Firebase não há mais consulta externa que derrube o processo.
+  test('R2: login errado, cookie inventado e /api/users não derrubam o processo', async () => {
+    const login = await fetch(srv.base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'x@y.z', password: 'qualquer-coisa-123' }) });
+    assert.equal(login.status, 401);
+    for (const route of ['/api/auth/me', '/api/users', '/api/conversations']) {
+      const res = await fetch(srv.base + route, { headers: { cookie: 'conversacrm_session=inventado' } });
+      assert.equal(res.status, 401, route);
+    }
+    const health = await fetch(srv.base + '/api/health');
+    assert.equal(health.status, 200);
+    assert.ok(srv.alive, srv.output);
+  });
 });
 
 

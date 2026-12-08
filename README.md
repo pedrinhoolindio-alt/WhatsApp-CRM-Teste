@@ -16,7 +16,7 @@ Protótipo de painel de atendimento WhatsApp com interface web, QR Code, recebim
 
 ## Requisitos
 
-- Node.js 22 ou superior (exigido pelo `firebase-admin` 14; é a versão usada no CI).
+- Node.js 22 ou superior (é a versão usada no CI e no Codespaces).
 - npm.
 - Um ambiente de servidor que permita conexões de saída e mantenha arquivos locais.
 
@@ -50,17 +50,22 @@ npm start
 
 O projeto foi estruturado para importação de código, mas a conexão Baileys precisa de um processo Node.js persistente, armazenamento de sessão e conectividade de rede compatível. Um preview de frontend não garante que esse backend fique ativo ou que a sessão sobreviva a reinicializações. Em ambientes com frontend e backend em portas diferentes, configure um proxy/reverse proxy para as rotas `/api` e Socket.IO.
 
-## Configuração obrigatória de autenticação
+## Acesso exclusivo do proprietário
 
-Antes do primeiro início do servidor, configure as variáveis de ambiente:
+O CRM não usa Firebase nem Firestore (Issue #51). Nesta fase só o proprietário entra, com uma credencial que fica apenas no servidor:
 
-- `CRM_ADMIN_NAME`: nome do administrador inicial (opcional).
-- `CRM_ADMIN_EMAIL`: e-mail do administrador inicial.
-- `CRM_ADMIN_PASSWORD`: senha inicial com pelo menos 12 caracteres.
+1. Gere o hash da senha (mínimo 12 caracteres; a senha é digitada sem eco e não é gravada):
+   ```bash
+   npm run owner:hash
+   ```
+2. Configure as variáveis (segredos do Codespaces ou da hospedagem, nunca no repositório):
+   - `CRM_OWNER_EMAIL`: e-mail de login.
+   - `CRM_OWNER_NAME`: nome exibido (opcional).
+   - `CRM_OWNER_PASSWORD_HASH`: o valor gerado no passo 1.
 
-Na primeira inicialização sem usuários cadastrados, o servidor cria o administrador e grava usuários/sessões em `data/crm-auth.json`. Preserve esse arquivo em armazenamento persistente e inclua-o nos backups. Não o versione nem o compartilhe. Senhas são armazenadas com hash scrypt e salt individual; o cookie de sessão é HttpOnly.
+Em produção o servidor **não sobe** sem e-mail e hash válidos. A sessão usa cookie `HttpOnly` e `SameSite=Strict` (`Secure` em produção), dura 12 horas e fica em memória: reiniciar o servidor pede login de novo, e um login novo encerra a sessão anterior. Depois de 5 senhas erradas vindas da mesma origem (IP; IPv6 por /64), o login responde 429 com espera crescente **só para aquela origem**; não há bloqueio global, então falhas de terceiros não trancam o proprietário. Atrás de proxy reverso, defina `CRM_TRUST_PROXY` com o número exato de proxies confiáveis (padrão 0: o `X-Forwarded-For` é ignorado). Para trocar a senha, gere outro hash, atualize o segredo e reinicie.
 
-O administrador autenticado pode consultar e cadastrar usuários pelas rotas `GET /api/users` e `POST /api/users`. O cadastro exige `name`, `email`, `password` (mínimo 12 caracteres) e `role` (`admin`, `supervisor` ou `agent`). A tela Configurações permite ao administrador cadastrar usuários. Supervisores e administradores consultam a lista de atendentes ativos.
+Cadastro de usuários (`POST /api/users`) e transferência para outros atendentes ficam desativados enquanto o acesso for exclusivo do proprietário.
 
 ## Limitações conhecidas do MVP
 

@@ -21,7 +21,7 @@ import { readStorageConfig, describeStorageConfig } from './src/storage/config.j
 import { createStorageRuntime } from './src/storage/bootstrap.js';
 import { storageStatusHandler } from './src/storage/status-route.js';
 import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
-import { authenticateRequest, authenticateSocket, initAuthStore, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
+import { assertOwnerAuthForStartup, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
 
 const makeWASocket: typeof baileysMakeWASocket =
   typeof baileysMakeWASocket === 'function'
@@ -37,6 +37,13 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: true, credentials: true } });
 
+// Atrás de proxy reverso, CRM_TRUST_PROXY = número de proxies confiáveis na frente do servidor
+// (ex.: 1). Vazio/0 = conexão direta: o X-Forwarded-For é ignorado e não pode ser forjado.
+const TRUST_PROXY_HOPS = Number(process.env.CRM_TRUST_PROXY || 0);
+if (!Number.isInteger(TRUST_PROXY_HOPS) || TRUST_PROXY_HOPS < 0 || TRUST_PROXY_HOPS > 5) {
+  throw new Error('CRM_TRUST_PROXY deve ser um número inteiro de 0 a 5.');
+}
+if (TRUST_PROXY_HOPS > 0) app.set('trust proxy', TRUST_PROXY_HOPS);
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
@@ -45,6 +52,8 @@ const AUTH_DISABLED = process.env.NODE_ENV === 'development' && process.env.CRM_
 if (process.env.CRM_DEV_AUTH_BYPASS === 'true' && process.env.NODE_ENV === 'production') {
   throw new Error('CRM_DEV_AUTH_BYPASS=true não é permitido com NODE_ENV=production.');
 }
+// Acesso exclusivo do proprietário (Issue #51): em produção, sem credencial válida o servidor não sobe.
+if (!AUTH_DISABLED) assertOwnerAuthForStartup();
 const PREVIEW_USER: CrmUser = { id: 'ai-studio-preview', name: 'Administrador (preview)', email: 'preview@local.test', role: 'admin', active: true };
 const requireAuth: express.RequestHandler = AUTH_DISABLED
   ? (req, _res, next) => { (req as any).crmUser = PREVIEW_USER; next(); }
@@ -1204,14 +1213,9 @@ app.post('/api/conversations/:id/assign', async (req, res) => {
   const targetId = typeof req.body?.userId === 'string' ? req.body.userId : '';
   if (!targetId) assignments.set(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
   else {
-    try {
-      const target = await activeUserById(targetId);
-      if (!target || target.role !== 'agent') return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
-      assignments.set(conversation.id, { assignedTo: target.id, assignedName: target.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
-    } catch (error) {
-      console.error('[CRM][assign] Falha ao validar atendente no Firestore:', error);
-      return res.status(503).json({ error: 'Não foi possível validar o atendente no momento.' });
-    }
+    const target = await activeUserById(targetId);
+    if (!target || target.role !== 'agent') return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
+    assignments.set(conversation.id, { assignedTo: target.id, assignedName: target.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
   }
   saveAssignments(); emitConversationHistory();
   return res.json({ ok: true, conversation: withAssignment(conversation) });
@@ -1499,7 +1503,7 @@ io.use(async (socket, next) => {
     socket.data.crmUser = user;
     return next();
   } catch (error) {
-    console.error('[CRM Auth] Falha ao autenticar Socket.IO via Firestore:', error);
+    console.error('[CRM Auth] Falha ao autenticar Socket.IO:', error);
     return next(new Error('Falha ao validar sessão'));
   }
 });
@@ -1516,10 +1520,6 @@ io.on('connection', (socket) => {
 });
 
 async function startServer() {
-  initAuthStore().catch((error) => {
-    console.error('[CRM Auth] Falha ao inicializar autenticação no Firestore:', error instanceof Error ? error.message : error);
-  });
-
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       configFile: path.join(__dirname, 'vite.config.ts'),

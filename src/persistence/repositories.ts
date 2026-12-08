@@ -2,8 +2,8 @@
 //
 // As regras de negócio (rotas, motor de campanhas, automações) devem depender só destas
 // interfaces. Cada backend de armazenamento fornece um adaptador:
-// - legado (atual): Firestore para usuários/sessões/campanhas, JSON local para contatos,
-//   atribuições e índice de anexos, memória para conversas e mensagens;
+// - legado (atual): JSON local para contatos, atribuições e índice de anexos, memória para
+//   conversas e mensagens (acesso do proprietário por variáveis de ambiente, sem banco);
 // - Microsoft 365 (proposto): SharePoint Lists via Microsoft Graph para registros,
 //   biblioteca SharePoint para anexos, condicionado à prova de capacidade.
 //

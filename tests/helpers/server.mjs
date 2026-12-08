@@ -31,8 +31,10 @@ export async function startServer({ env = {} } = {}) {
     PORT: String(port),
     CRM_DATA_DIR: dataDir,
     WHATSAPP_AUTH_DIR: authDir,
-    // Impede que o SDK do Google procure credenciais reais da máquina.
-    GOOGLE_APPLICATION_CREDENTIALS: '',
+    // Nunca herda a credencial do proprietário da máquina: cada teste define a sua.
+    CRM_OWNER_EMAIL: '',
+    CRM_OWNER_NAME: '',
+    CRM_OWNER_PASSWORD_HASH: '',
     ...env
   };
   if (!('NODE_ENV' in env)) delete childEnv.NODE_ENV;
