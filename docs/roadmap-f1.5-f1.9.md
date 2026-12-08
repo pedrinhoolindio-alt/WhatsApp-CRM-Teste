@@ -51,6 +51,8 @@ Cada etapa deve ser dividida em PRs pequenos, de responsabilidade única. A tabe
 
 **Segunda fatia (reinício e falha parcial):** testes com o servidor real cobrem queda com `kill -9` logo após uma gravação confirmada, temporário deixado por queda no meio da gravação, arquivos corrompidos impedindo a partida sem alterar o original e falha de gravação simulada. Correção incluída: quando a gravação de contatos ou atendimentos falha, a memória volta ao estado do disco (antes a alteração não gravada continuava visível), a resposta é um erro genérico sem caminho de arquivo e a falha na sincronização de contatos do WhatsApp não interrompe os eventos do Baileys. Conversas e mensagens continuam só em memória (próxima fatia).
 
+**Terceira fatia (conversas e mensagens):** cada mensagem passa a guardar o horário real (`at`, do WhatsApp). O espelho grava esse horário na planilha (antes gravava o momento da cópia), e a restauração devolve as mensagens ordenadas por ele, inclusive as que chegam enquanto a planilha está sendo lida, sem duplicar (a versão em memória vence). O horário do WhatsApp é normalizado (número ou Long do protobuf; zero é válido; só ausente ou inválido usa o momento da chegada). Mensagem sem horário válido (histórico antigo) não impede a ordenação das demais: fica logo depois da mensagem que a precedia (sem anterior, no início), de forma determinística.
+
 **Atividades**
 1. Auditar `src/persistence`, `src/storage` e adaptadores contra a matriz F1.5.
 2. Definir quando uma gravação é considerada confirmada localmente, quando entra no espelho e como falhas são comunicadas.
@@ -59,6 +61,8 @@ Cada etapa deve ser dividida em PRs pequenos, de responsabilidade única. A tabe
 5. Validar concorrência, versionamento, idempotência, retry e retomada após falha parcial.
 6. Criar procedimento testável de backup/restauração de `data/`, excluindo a sessão Baileys do backup comum.
 7. A fatia inicial deve ser seguida por ensaios de reinício, falha de disco, integridade dos binários e recuperação do espelho; não declarar a etapa concluída apenas pela proteção dos JSON.
+
+**Fatia de anexos (integridade):** cada anexo novo guarda no índice o SHA-256 do arquivo (não aparece na API). Antes de entregar um anexo o servidor abre o arquivo uma única vez (sem seguir link simbólico; o nome no índice não pode ter diretório), confere tamanho e hash pelo mesmo descritor e envia exatamente os bytes conferidos: ausente responde 404, trocado ou truncado responde 409 sem enviar bytes, e o registro continua no índice para que o arquivo correto possa voltar do backup. Na partida, uma auditoria em segundo plano lista anexos ausentes, corrompidos e arquivos sem índice (em `/api/storage/status`, campo `media`), calcula o hash dos anexos antigos e remove apenas restos de download (`.part`) que não estão em andamento (o recebimento registra cada download ativo) e pararam há mais de uma hora; nada mais é apagado. O espelho não envia ao OneDrive um arquivo local que não confere com o hash, para não substituir uma cópia boa. Custo: o anexo é lido para a memória antes do envio (limite de recebimento: `WHATSAPP_MAX_INCOMING_MEDIA_MB`, padrão 50 MB).
 
 **Aceite:** testes de reinício e falha simulada; testes de contrato dos repositórios; contagens e hashes conferidos com dados sintéticos; falha de armazenamento nunca aparece como sucesso; limites e retenção documentados.
 

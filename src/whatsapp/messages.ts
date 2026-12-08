@@ -14,8 +14,28 @@ export function validRecipientJid(jid: string) {
   return /^\d{5,20}(?::\d{1,3})?@(s\.whatsapp\.net|hosted|lid|hosted\.lid)$/.test(jid);
 }
 
+/**
+ * F1.6: converte o messageTimestamp do Baileys (segundos Unix, como número ou Long do
+ * protobuf; aceita também texto só com dígitos e bigint) em milissegundos. Zero é um valor
+ * válido (1970-01-01). Devolve null só quando o valor falta ou é inválido (negativo,
+ * fracionário, fora do intervalo de Date).
+ */
+export function messageTimestampMs(value: unknown): number | null {
+  let seconds: number;
+  if (typeof value === 'number') seconds = value;
+  else if (typeof value === 'bigint') seconds = Number(value);
+  else if (typeof value === 'string' && /^\d+$/.test(value.trim())) seconds = Number(value.trim());
+  else if (value && typeof value === 'object' && typeof (value as any).toNumber === 'function') {
+    if ((value as any).high < 0 && !(value as any).unsigned) return null;
+    seconds = (value as any).toNumber();
+  } else return null;
+  if (!Number.isSafeInteger(seconds) || seconds < 0) return null;
+  const ms = seconds * 1000;
+  return ms <= 8.64e15 ? ms : null;
+}
+
 export function formatTime(timestamp?: number) {
-  return new Date(timestamp || Date.now()).toLocaleTimeString('pt-BR', {
+  return new Date(timestamp ?? Date.now()).toLocaleTimeString('pt-BR', {
     hour: '2-digit',
     minute: '2-digit'
   });
@@ -141,7 +161,7 @@ export function getIncomingMediaDescriptor(message: any): { kind: MediaKind; ori
 }
 
 export function toPublicMediaAttachment(media: StoredMediaAttachment): PublicMediaAttachment {
-  const { storageName: _storageName, ...publicMedia } = media;
+  const { storageName: _storageName, sha256: _sha256, ...publicMedia } = media;
   return publicMedia;
 }
 

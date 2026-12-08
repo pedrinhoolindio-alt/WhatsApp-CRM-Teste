@@ -26,13 +26,18 @@ import { FlowActionMissingError } from './onedrive/power-automate.js';
 import { AttachmentConflictError } from './onedrive/repositories.js';
 
 export type MirrorContact = { id: string; jid: string; phone: string; whatsappName: string; crmName: string; updatedAt: string };
-export type MirrorMessage = { id: string; fromMe: boolean; text: string; attachmentId?: string | null };
+export type MirrorMessage = { id: string; fromMe: boolean; text: string; attachmentId?: string | null; at?: string | null };
 export type MirrorConversation = {
   id: string; name: string; phone: string; lastMessage: string;
   status: ConversationStatus; assignedTo: string | null; assignedName: string | null; assignedAt: string | null;
   messages: MirrorMessage[];
 };
-export type MirrorAttachment = { id: string; kind: AttachmentKind; originalName: string; mimetype: string; filePath: string };
+export type MirrorAttachment = { id: string; kind: AttachmentKind; originalName: string; mimetype: string; filePath: string; sha256?: string };
+
+/** F1.6: arquivo local diferente do hash do índice; não é copiado para o OneDrive. */
+export class LocalAttachmentIntegrityError extends Error {
+  constructor(message: string) { super(message); this.name = 'LocalAttachmentIntegrityError'; }
+}
 export type MirrorSnapshot = { contacts: MirrorContact[]; conversations: MirrorConversation[]; attachments: MirrorAttachment[] };
 
 export type MirrorRepositories = {
@@ -94,6 +99,11 @@ export type SpreadsheetMirrorOptions = {
   readFile?: (filePath: string) => Uint8Array;
   log?: (message: string) => void;
 };
+
+/** Aceita só data ISO completa e válida (o espelho não grava texto livre como horário). */
+function isIsoInstant(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
+}
 
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 32);
 
@@ -229,6 +239,10 @@ export class SpreadsheetMirror {
             skipAttachments = true;
             continue;
           }
+          if (error instanceof LocalAttachmentIntegrityError) {
+            this.heldAttachments.set(job.id, `Anexo ${job.id}: ${error.message} Restaure o arquivo do backup; a cópia no OneDrive não foi alterada.`);
+            continue;
+          }
           if (error instanceof AttachmentConflictError) {
             this.heldAttachments.set(job.id, `Anexo ${job.id}: ${safeError(error)} Confira à mão; nada foi sobrescrito.`);
             continue;
@@ -362,6 +376,10 @@ export class SpreadsheetMirror {
   private async copyAttachment(attachment: MirrorAttachment) {
     // put() é idempotente: não duplica arquivo nem linha se uma tentativa anterior caiu no meio.
     const content = this.readFile(attachment.filePath);
+    // F1.6: um arquivo local danificado nunca substitui a cópia boa que possa existir no OneDrive.
+    if (attachment.sha256 && createHash('sha256').update(content).digest('hex') !== attachment.sha256) {
+      throw new LocalAttachmentIntegrityError('o arquivo local não confere com o hash registrado.');
+    }
     await this.options.repositories.attachments.put(
       this.ctx, { id: attachment.id, kind: attachment.kind, originalName: attachment.originalName, mimetype: attachment.mimetype }, content
     );
@@ -416,7 +434,8 @@ export class SpreadsheetMirror {
       id: message.id, conversationId, externalId: message.id,
       direction: message.fromMe ? 'outbound' : 'inbound', text: message.text,
       attachmentId: message.attachmentId ?? null, status: message.fromMe ? 'sent' : 'received',
-      createdAt: this.stamp('m:' + key, '')
+      // F1.6: horário real da mensagem quando conhecido; senão, o momento da cópia (como antes).
+      createdAt: isIsoInstant(message.at) ? message.at : this.stamp('m:' + key, '')
     });
     this.state.messages.push(key);
   }

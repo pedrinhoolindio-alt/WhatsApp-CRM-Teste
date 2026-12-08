@@ -15,6 +15,8 @@ export type PublicMediaAttachment = {
 
 export type StoredMediaAttachment = PublicMediaAttachment & {
   storageName: string;
+  /** F1.6: SHA-256 (hex) do arquivo. Ausente só em anexos gravados antes da F1.6. */
+  sha256?: string;
 };
 
 export type StoredMessage = {
@@ -22,6 +24,8 @@ export type StoredMessage = {
   fromMe: boolean;
   text: string;
   time: string;
+  /** F1.6: momento real da mensagem (ISO 8601), usado para ordenar e para o espelho. */
+  at?: string;
   attachment?: PublicMediaAttachment;
   attachmentError?: string;
 };
