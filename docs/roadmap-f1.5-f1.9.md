@@ -35,13 +35,15 @@ Cada etapa deve ser dividida em PRs pequenos, de responsabilidade única. A tabe
 ### F1.5 — Arquitetura e fontes da verdade
 
 **Atividades**
-1. Consolidar o ADR vigente: armazenamento local/repositórios do backend como caminho operacional; OneDrive/Excel via Power Automate como espelho assíncrono, conforme configuração atual.
-2. Criar matriz para usuários, sessões, contatos, conversas, mensagens, atribuições/status, anexos, sessão WhatsApp e registro do espelho: fonte da verdade, cópia, durabilidade, recuperação, retenção e conflito.
-3. Diferenciar persistência, restauração do espelho e backup. Não chamar espelho de backup sem comprovar restauração.
-4. Registrar limites do piloto: volume, 5.000 linhas, concorrência, latência, uma instância e dependência da conta/licença do fluxo.
-5. Reconciliar documentação antiga antes de reutilizá-la.
+1. Consolidar o ADR vigente: arquivos locais como fonte primária para contatos, atribuições e anexos; conversas/mensagens em memória; OneDrive/Excel como espelho assíncrono e mecanismo complementar de recuperação.
+2. Criar matriz por domínio para identidade, sessões, TOTP, contatos, conversas, mensagens, atribuições/status, anexos, sessão WhatsApp e checkpoint/trava do espelho.
+3. Diferenciar persistência local, estado em memória, restauração do espelho e backup independente.
+4. Registrar limites comprovados no código/documentação vigente: ativação opt-in, leitura integral, teto de 5.000 linhas por tabela (aviso em 4.500), latência do fluxo, dependência de licença/conta e uma instância gravadora.
+5. Reconciliar e classificar documentos/PRs antigos, sem reintroduzir arquiteturas que não estão na `main`.
 
-**Aceite:** ADR canônico referenciado no README; matriz completa; nenhuma decisão de Firebase, PostgreSQL, Graph ou SharePoint Lists reintroduzida sem nova decisão explícita. Etapa documental, sem migração nem dados reais.
+**Aceite:** ADR canônico e matriz referenciados no README; README sem afirmações contraditórias; nenhuma decisão de Firebase, PostgreSQL, Graph ou SharePoint Lists reintroduzida sem nova decisão explícita. Etapa documental, sem migração nem dados reais.
+
+**Entrega F1.5:** [ADR-001](decisoes/ADR-001-fontes-da-verdade.md) e [matriz de persistência](arquitetura/fontes-da-verdade.md). PRs #44 e #45 classificados em seção própria abaixo; permanecem abertos até decisão explícita de encerramento.
 
 ### F1.6 — Persistência, integridade e recuperação
 
@@ -103,12 +105,12 @@ Cada etapa deve ser dividida em PRs pequenos, de responsabilidade única. A tabe
 
 ## 4. Documentação conflitante a resolver em F1.5
 
-Na lista de PRs abertos há propostas antigas:
-- **PR #44:** SharePoint Lists, Graph e Entra ID como arquitetura principal.
-- **PR #45:** documentação/ADR com versões anteriores; partes ainda citam Firebase/Firestore e variáveis que não correspondem à `main`.
-- **Documento integrado** `docs/arquitetura/planilhas-onedrive.md`: descreve a decisão posterior de OneDrive/Excel via Power Automate, sem envolver a TI do Sesc.
+Na lista de PRs abertos foram identificadas duas propostas antigas:
+- **PR #44 — SharePoint Lists + Graph + Entra ID:** proposta documental baseada em uma fotografia anterior do CRM, quando havia Firebase/Firestore. A direção não corresponde à implementação atual nem ao caminho OneDrive/Excel que está no código. Classificação: **substituído; não mesclar**.
+- **PR #45 — M365-P0 / ADR-001:** contém diagnóstico de uma base antiga (b541309), declara Firebase ativo e descreve um ADR de Excel/OneDrive como armazenamento primário. Isso conflita com a `main`: Firebase já foi removido e o OneDrive/Excel está implementado como espelho assíncrono. Também há comentário posterior registrando a decisão de não envolver a TI, mas os documentos do PR não foram reconciliados com o código atual. Classificação: **obsoleto/inconsistente; não mesclar**.
+- **Documento vigente** `docs/arquitetura/planilhas-onedrive.md`: descreve o espelho opcional e seus limites; foi usado junto com o código da `main` para a matriz.
 
-Não mesclar nem usar #44/#45 como instrução de implementação sem revisão. Em F1.5, preservar o que ainda for válido e marcar o que foi substituído. Não reintroduzir Firebase, Graph, SharePoint Lists ou PostgreSQL por acidente.
+Os PRs #44 e #45 permanecem abertos por enquanto para não fechar trabalho de terceiros sem uma ação explícita; seus conteúdos não são fonte de decisão. Nenhum arquivo desses PRs foi incorporado.
 
 ## 5. Regras de execução
 
