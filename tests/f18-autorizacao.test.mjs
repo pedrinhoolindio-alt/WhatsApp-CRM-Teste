@@ -202,13 +202,17 @@ describe('F1.8 — matriz de autorização no servidor real (produção, proprie
     assert.equal((await json(await api('GET', '/api/whatsapp/status'))).connected, true);
   });
 
-  test('equipe continua desativada: listagem vazia, cadastro 410, transferência só para "ninguém"', async () => {
-    assert.deepEqual(await json(await api('GET', '/api/users')), { users: [] });
+  test('PR 4: lista de transferência = administrador geral + contas ativas (só id e nome); cadastro antigo 410', async () => {
+    const team = await json(await api('GET', '/api/users'));
+    assert.deepEqual(team.users.map(u => Object.keys(u).sort()), [['id', 'name']]);
+    assert.equal(team.users[0].id, 'owner');
     const create = await api('POST', '/api/users', { body: { name: 'Atendente', email: 'atendente@exemplo.test', password: 'senha-ficticia-123', role: 'agent' } });
     assert.equal(create.status, 410);
     const assignTo = userId => api('POST', `/api/conversations/${encodeURIComponent(PN)}/assign`, { body: { userId } });
     assert.equal((await assignTo('atendente-inexistente')).status, 400);
-    assert.equal((await assignTo('owner')).status, 400, 'nem o proprietário é "atendente" para transferência');
+    const toOwner = await assignTo('owner');
+    assert.equal(toOwner.status, 200, 'o administrador geral é destino válido');
+    assert.equal((await json(toOwner)).conversation.assignedTo, 'owner');
     const toQueue = await assignTo('');
     assert.equal(toQueue.status, 200);
     const conversation = (await json(toQueue)).conversation;
@@ -243,9 +247,9 @@ describe('F1.8 — matriz de autorização no servidor real (produção, proprie
     assert.equal((await api('GET', '/api/media/nao-e-uuid')).status, 400);
     // Envio para endereço válido que não é conversa do CRM: recusado antes de chegar ao WhatsApp.
     const send = await api('POST', '/api/messages/send', { body: { jid: OTHER_PN, text: 'teste' } });
-    assert.equal(send.status, 403);
+    assert.equal(send.status, 404);
     const media = await fetch(srv.base + '/api/messages/send-media?jid=' + encodeURIComponent(OTHER_PN), { method: 'POST', headers: { cookie, 'content-type': 'image/png', 'x-file-name': 'a.png' }, body: Buffer.from('png') });
-    assert.equal(media.status, 403);
+    assert.equal(media.status, 404);
     assert.equal((await api('POST', '/api/messages/send', { body: { jid: 'nao-e-jid', text: 'teste' } })).status, 422);
     assert.equal((await api('POST', '/api/messages/send', { body: { jid: PN, text: '   ' } })).status, 400);
     assert.equal((await fake.state()).sockets[0].sent.length, 0, 'nada foi enviado ao WhatsApp');

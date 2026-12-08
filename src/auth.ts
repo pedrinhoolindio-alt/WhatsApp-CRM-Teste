@@ -362,20 +362,34 @@ export function resetAuthStateForTests() { sessions.clear(); perOrigin.clear(); 
 export async function authenticateRequest(req: Request, res: Response, next: NextFunction) {
   const user = findSession(cookieToken(req.headers.cookie), true);
   if (!user) return res.status(401).json({ error: 'Sessão expirada. Entre novamente.' });
-  if (user.kind === 'user') {
-    // Falha fechada até o PR 4: a conta entra, troca a senha e vê o próprio perfil, mas ainda
-    // não acessa conversas, contatos, mensagens nem diagnósticos.
-    if (user.mustChangePassword) return res.status(403).json({ error: 'Troque a senha temporária para continuar.', code: 'password_change_required' });
-    return res.status(403).json({ error: 'Seu acesso aos atendimentos ainda não foi liberado.', code: 'access_pending' });
+  // Senha temporária: a sessão só serve para trocar a senha (rotas /api/auth/*).
+  if (user.kind === 'user' && user.mustChangePassword) {
+    return res.status(403).json({ error: 'Troque a senha temporária para continuar.', code: 'password_change_required' });
   }
+  // Contas de usuário seguem as caixas marcadas, conferidas em cada rota (PR 4).
   (req as Request & { crmUser: CrmUser }).crmUser = user;
   return next();
 }
 
-/** Socket.IO: até o PR 4, só a sessão do proprietário conecta (contas de usuário: null). */
+/** Socket.IO: sessão válida; conta com senha temporária ainda não conecta. */
 export async function authenticateSocket(cookieHeader?: string): Promise<CrmUser | null> {
   const user = findSession(cookieToken(cookieHeader), true);
-  return user && user.kind !== 'user' ? user : null;
+  return user && !(user.kind === 'user' && user.mustChangePassword) ? user : null;
+}
+
+/**
+ * Reconfere a sessão de um socket já conectado SEM contar como atividade (senão um socket
+ * aberto nunca deixaria a sessão expirar por inatividade). null = a sessão caiu: desconectar.
+ * Devolve o usuário atualizado (nome, permissões) quando continua valendo.
+ */
+export function socketSessionUser(cookieHeader?: string): CrmUser | null {
+  const user = findSession(cookieToken(cookieHeader), false);
+  return user && !(user.kind === 'user' && user.mustChangePassword) ? user : null;
+}
+
+/** O administrador geral configurado (para listas de transferência), ou null. */
+export function ownerUser(): CrmUser | null {
+  return ownerConfig.ok ? ownerConfig.user : null;
 }
 
 export function currentUser(req: Request): CrmUser {
@@ -595,19 +609,6 @@ export async function whoAmI(req: Request, res: Response) {
   return user ? res.json({ user }) : res.status(401).json({ user: null });
 }
 
-/** Lista de atendentes para transferência. Com acesso exclusivo do proprietário, não há atendentes. */
-export async function listUsers(req: Request, res: Response) {
-  if (currentUser(req).role === 'agent') {
-    return res.status(403).json({ error: 'Apenas supervisores e administradores podem consultar a equipe.' });
-  }
-  return res.json({ users: [] });
-}
-
 export async function createUser(_req: Request, res: Response) {
   return res.status(410).json({ error: 'Cadastro de usuários desativado: nesta fase o acesso é exclusivo do proprietário.' });
-}
-
-/** Atendente ativo com este id. Sem equipe nesta fase, só o proprietário existe. */
-export async function activeUserById(id: string): Promise<CrmUser | null> {
-  return ownerConfig.ok && id === OWNER_ID ? ownerConfig.user : null;
 }

@@ -1,7 +1,8 @@
 // F1.8 — PR 3 do plano do ADR-002: login das contas de usuário (sem TOTP), troca obrigatória
 // da senha temporária, limite de tentativas por conta, sessões de 8 h / 30 min sem atividade
-// com credentialVersion, revogação pelo administrador e auditoria. Até o PR 4 uma sessão de
-// usuário não acessa dados do CRM (403) nem o Socket.IO. Servidor real; dados fictícios.
+// com credentialVersion, revogação pelo administrador e auditoria. Com senha temporária a
+// sessão não acessa dados do CRM (403) nem o Socket.IO; depois da troca valem as caixas
+// marcadas (PR 4, tests/f18-matriz-permissoes.test.mjs). Servidor real; dados fictícios.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -158,9 +159,9 @@ describe('login das contas de usuário (servidor real)', () => {
     const me = await user.api('GET', '/api/auth/me', undefined, { cookie: newCookie });
     assert.equal(me.status, 200);
     assert.equal((await json(me)).user.mustChangePassword, false);
-    const pending = await user.api('GET', '/api/conversations', undefined, { cookie: newCookie });
-    assert.equal(pending.status, 403);
-    assert.equal((await json(pending)).code, 'access_pending', 'até o PR 4, sem dados do CRM');
+    const list = await user.api('GET', '/api/conversations', undefined, { cookie: newCookie });
+    assert.equal(list.status, 200, 'com a senha trocada, valem as caixas (PR 4)');
+    assert.equal((await user.api('GET', '/api/health/details', undefined, { cookie: newCookie })).status, 403, 'diagnóstico segue só do administrador');
 
     await client(srv).login(account.email, account.temporaryPassword, 401);
     await client(srv).login(account.email, NEW_PASSWORD, 200);

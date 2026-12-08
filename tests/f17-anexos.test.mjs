@@ -143,7 +143,7 @@ describe('F1.7 — rota de envio de arquivo', () => {
     app.use((req, _res, next) => { req.crmUser = { id: 'owner', role: 'admin', name: 'Dono' }; next(); });
     app.use(messageRoutes({
       whatsapp: { socket: () => socket, connected: () => true }, mediaDir: path.join(dir, 'media'), mediaFiles, conversations,
-      persistMediaIndex: () => {}, resolveRecipientJidFromPhone: async () => null, canViewConversation: () => true, outgoingMedia: registry
+      persistMediaIndex: () => {}, resolveRecipientJidFromPhone: async () => null, replyAccess: () => 'ok', outgoingMedia: registry
     }));
     const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     const base = `http://127.0.0.1:${server.address().port}`;

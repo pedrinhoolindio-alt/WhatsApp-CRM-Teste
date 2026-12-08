@@ -346,9 +346,11 @@ describe('o contrato cobre o código', () => {
   });
 
   test('rotas de diagnóstico e do WhatsApp são exclusivas do administrador', () => {
-    for (const route of ['GET /api/health/details', 'GET /api/storage/status', 'GET /api/whatsapp/status', 'POST /api/whatsapp/connect', 'POST /api/whatsapp/disconnect', 'GET /api/users']) {
+    for (const route of ['GET /api/health/details', 'GET /api/storage/status', 'GET /api/whatsapp/status', 'POST /api/whatsapp/connect', 'POST /api/whatsapp/disconnect']) {
       assert.equal(ROUTE_CONTRACT[route].access, 'admin', route);
     }
+    // PR 4: a lista de transferência é de quem distribui (canAssign), só com id e nome.
+    assert.equal(ROUTE_CONTRACT['GET /api/users'].access, 'scoped');
     assert.equal(SOCKET_EVENT_CONTRACT['whatsapp:qr'].audience, 'admin');
   });
 
@@ -367,10 +369,15 @@ describe('o contrato cobre o código', () => {
     }
   });
 
-  test('C1 ainda existe: a rota de status não confere a tabela de transições', () => {
-    // Quando o PR 4 aplicar decideTransition na rota, este teste falha de propósito: remova C1.
-    const source = fs.readFileSync('src/crm/routes/conversations.ts', 'utf8');
-    assert.ok(!source.includes('decideTransition'));
-    assert.ok(CURRENT_DIVERGENCES.some(d => d.id === 'C1'));
+  test('PR 4: o contrato está ligado às rotas e não restam divergências', () => {
+    assert.equal(CURRENT_DIVERGENCES.length, 0);
+    const conversationsSource = fs.readFileSync('src/crm/routes/conversations.ts', 'utf8');
+    for (const fn of ['decideTransition', 'canClaim', 'canAssign']) assert.ok(conversationsSource.includes(fn), fn);
+    const accessSource = fs.readFileSync('src/crm/access.ts', 'utf8');
+    for (const fn of ['conversationAccess', 'queuePreview', 'canReply']) assert.ok(accessSource.includes(fn), fn);
+    // Nenhuma rota decide mais pelo papel antigo 'agent'.
+    for (const file of fs.readdirSync('src/crm/routes')) {
+      assert.ok(!/role\s*[!=]==\s*'agent'/.test(fs.readFileSync(path.join('src/crm/routes', file), 'utf8')), file);
+    }
   });
 });

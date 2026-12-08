@@ -1,5 +1,6 @@
 // F1.4 parte 4: rotas de contatos e de envio extraídas do server.ts para src/crm/routes.
 // Montadas num app mínimo com um socket do WhatsApp falso. Registra o comportamento atual.
+// F1.8 (PR 4): regras do contrato de permissões (contas com caixas; fora do alcance = 404).
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,10 +10,12 @@ import express from 'express';
 import { contactRoutes } from '../src/crm/routes/contacts.ts';
 import { messageRoutes } from '../src/crm/routes/messages.ts';
 import { upsertContactIn } from '../src/crm/stores.ts';
+import { createConversationAccess } from '../src/crm/access.ts';
 
 const ADMIN = { id: 'admin', name: 'Admin', email: 'a@x.test', role: 'admin', active: true };
-const AGENT = { id: 'ag1', name: 'Ana', email: 'ag1@x.test', role: 'agent', active: true };
-const OTHER = { id: 'ag2', name: 'Bia', email: 'ag2@x.test', role: 'agent', active: true };
+const BOXES = ['queue.view', 'queue.claim', 'contacts.edit'];
+const AGENT = { id: 'ag1', name: 'Ana', email: 'ag1@x.test', role: 'agent', active: true, kind: 'user', permissions: BOXES };
+const OTHER = { id: 'ag2', name: 'Bia', email: 'ag2@x.test', role: 'agent', active: true, kind: 'user', permissions: BOXES };
 const USERS = { admin: ADMIN, ag1: AGENT, ag2: OTHER };
 const PHONE = '5585999990001';
 const JID = PHONE + '@s.whatsapp.net';
@@ -25,7 +28,8 @@ function makeEnv() {
   const sent = []; const events = [];
   let connected = true; let failSend = false;
   const socket = { sendMessage: async (jid, payload) => { if (failSend) throw new Error('falhou'); sent.push({ jid, payload }); return { key: { id: 'MSG' + sent.length } }; } };
-  const canViewConversation = (user, c) => user.role !== 'agent' || !assignments.get(c.id)?.assignedTo || assignments.get(c.id).assignedTo === user.id;
+  const access = createConversationAccess({ conversations, assignments, withAssignment: c => c });
+  const canViewConversation = (user, c) => access.canView(user, c);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-wa-routes-'));
   const deps = {
     whatsapp: { socket: () => (connected ? socket : null), connected: () => connected },
@@ -34,7 +38,8 @@ function makeEnv() {
     persistContacts: () => {}, persistMediaIndex: () => {},
     resolveRecipientJidFromPhone: async phone => (phone.startsWith('55859') ? phone + '@s.whatsapp.net' : null),
     canViewConversation,
-    visibleConversations: user => [...conversations.values()].filter(c => canViewConversation(user, c)),
+    replyAccess: access.replyAccess,
+    visibleConversations: user => access.visible(user),
     emitConversationHistory: () => events.push('history'),
     emitConversationEvent: (event, payload, chatId) => events.push(event + ':' + chatId)
   };
@@ -67,16 +72,16 @@ describe('rotas de contatos', () => {
     assert.equal(env.contacts.get('5585999990002').crmName, 'Novo');
   });
 
-  test('listar: atendente só vê contatos das conversas visíveis', async () => {
+  test('listar: atendente só vê contatos das conversas que vê por completo (fila em prévia não conta)', async () => {
     env.contacts.set(PHONE, { id: PHONE, jid: JID, phone: PHONE, whatsappName: '', crmName: 'Um', updatedAt: '' });
     const ids = async user => (await (await send(srv.base, 'GET', '/api/contacts', user)).json()).map(c => c.id).sort();
     assert.deepEqual(await ids('admin'), [PHONE, '5585999990002']);
-    assert.deepEqual(await ids('ag1'), [PHONE, '5585999990002']);
-    assert.deepEqual(await ids('ag2'), ['5585999990002']);
+    assert.deepEqual(await ids('ag1'), [PHONE]);
+    assert.deepEqual(await ids('ag2'), []);
   });
 
-  test('editar: atendente sem acesso 403; telefone inválido 400; renomeia conversa e emite evento', async () => {
-    assert.equal((await send(srv.base, 'PUT', '/api/contacts/' + PHONE, 'ag2', { crmName: 'X' })).status, 403);
+  test('editar: atendente sem acesso 404; telefone inválido 400; renomeia conversa e emite evento', async () => {
+    assert.equal((await send(srv.base, 'PUT', '/api/contacts/' + PHONE, 'ag2', { crmName: 'X' })).status, 404);
     assert.equal((await send(srv.base, 'PUT', '/api/contacts/' + PHONE, 'admin', { phone: '12' })).status, 400);
     const res = await send(srv.base, 'PUT', '/api/contacts/' + PHONE, 'ag1', { crmName: 'Cliente Um' });
     assert.equal(res.status, 200);
@@ -111,7 +116,7 @@ describe('rotas de envio', () => {
   test('texto: valida, resolve pelo telefone, checa acesso e devolve o id', async () => {
     assert.equal((await send(srv.base, 'POST', '/api/messages/send', 'admin', { jid: JID, text: '  ' })).status, 400);
     assert.equal((await send(srv.base, 'POST', '/api/messages/send', 'admin', { jid: 'grupo@g.us', text: 'oi' })).status, 422);
-    assert.equal((await send(srv.base, 'POST', '/api/messages/send', 'ag2', { jid: JID, to: PHONE, text: 'oi' })).status, 403);
+    assert.equal((await send(srv.base, 'POST', '/api/messages/send', 'ag2', { jid: JID, to: PHONE, text: 'oi' })).status, 404);
     const res = await send(srv.base, 'POST', '/api/messages/send', 'ag1', { jid: JID, to: PHONE, text: ' oi ' });
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { ok: true, id: 'MSG1', jid: JID, status: 'sent_to_whatsapp' });
