@@ -1,0 +1,102 @@
+// Dublê do @whiskeysockets/baileys para testar o ciclo de conexão do servidor real sem rede,
+// sem conta e sem número de telefone. O teste controla os sockets por um servidor HTTP local
+// (FAKE_BAILEYS_CONTROL_PORT, só em 127.0.0.1):
+//   GET  /state                     -> sockets criados e o que aconteceu com cada um
+//   POST /emit {socket, event, data} -> emite um evento no socket (socket: número ou "last")
+//   POST /end  {socket, statusCode}  -> fecha o socket como o Baileys faz (connection.update close)
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+
+// Mesmos códigos do Baileys 7 (Types/index.js), com o mapa reverso de enum do TypeScript.
+export const DisconnectReason = {};
+for (const [name, code] of [['connectionClosed', 428], ['connectionLost', 408], ['connectionReplaced', 440], ['timedOut', 408],
+  ['loggedOut', 401], ['badSession', 500], ['restartRequired', 515], ['multideviceMismatch', 411], ['forbidden', 403], ['unavailableService', 503]]) {
+  DisconnectReason[name] = code;
+  DisconnectReason[code] = name;
+}
+
+const sockets = [];
+let authStateCalls = 0;
+
+export async function useMultiFileAuthState(dir) {
+  authStateCalls++;
+  const file = path.join(dir, 'creds.json');
+  const creds = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { registered: false };
+  return {
+    state: { creds, keys: {} },
+    saveCreds: async () => {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(creds));
+    }
+  };
+}
+
+export async function fetchLatestBaileysVersion() {
+  return { version: [2, 3000, 1], isLatest: true };
+}
+
+export async function downloadMediaMessage() {
+  throw new Error('O dublê do Baileys não baixa mídia.');
+}
+
+export function makeWASocket(config) {
+  const ev = new EventEmitter();
+  const record = { id: sockets.length + 1, ended: false, endCalls: 0, loggedOut: false, closeEmitted: false, registered: Boolean(config?.auth?.creds?.registered), paired: Boolean(config?.auth?.creds?.me?.id) };
+  // Como o Baileys: end() só emite "close" na primeira vez.
+  const end = error => {
+    record.endCalls++;
+    if (record.ended) return;
+    record.ended = true;
+    record.closeEmitted = true;
+    ev.emit('connection.update', { connection: 'close', lastDisconnect: { error, date: new Date() } });
+  };
+  const socket = {
+    ev,
+    ws: new EventEmitter(),
+    user: undefined,
+    end,
+    async logout() {
+      record.loggedOut = true;
+      end(Object.assign(new Error('Intentional Logout'), { output: { statusCode: DisconnectReason.loggedOut } }));
+    },
+    async sendMessage() { return { key: { id: 'FAKE' + Date.now() } }; },
+    async onWhatsApp() { return []; },
+    async updateMediaMessage(message) { return message; }
+  };
+  sockets.push({ record, socket });
+  return socket;
+}
+
+export default makeWASocket;
+
+const port = Number(process.env.FAKE_BAILEYS_CONTROL_PORT || 0);
+if (port) {
+  const pick = which => (which === 'last' ? sockets.at(-1) : sockets.find(entry => entry.record.id === Number(which)));
+  http.createServer((req, res) => {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      const reply = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+      if (req.method === 'GET' && req.url === '/state') {
+        return reply(200, {
+          authStateCalls,
+          sockets: sockets.map(({ record, socket }) => ({ ...record, listeners: socket.ev.listenerCount('connection.update') }))
+        });
+      }
+      const input = body ? JSON.parse(body) : {};
+      const target = pick(input.socket ?? 'last');
+      if (!target) return reply(404, { error: 'socket não existe' });
+      if (req.method === 'POST' && req.url === '/emit') {
+        target.socket.ev.emit(input.event, input.data);
+        return reply(200, { ok: true });
+      }
+      if (req.method === 'POST' && req.url === '/end') {
+        target.socket.end(input.statusCode ? Object.assign(new Error(input.message || 'fechado pelo teste'), { output: { statusCode: input.statusCode } }) : undefined);
+        return reply(200, { ok: true });
+      }
+      reply(404, { error: 'rota desconhecida' });
+    });
+  }).listen(port, '127.0.0.1');
+}
