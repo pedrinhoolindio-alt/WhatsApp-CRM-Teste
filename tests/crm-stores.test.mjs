@@ -13,22 +13,17 @@ function tempDir() { return fs.mkdtempSync(path.join(os.tmpdir(), 'crm-stores-')
 const UUID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 
 describe('atribuições', () => {
-  test('grava com 0600 e lê de volta; ignora registros individuais inválidos', () => {
+  test('grava com 0600 e lê de volta', () => {
     const dir = tempDir();
     const file = path.join(dir, 'sub', 'conversation-assignments.json');
     const source = new Map([['a', { assignedTo: 'u1', assignedName: 'Ana', assignedAt: '2026-12-08T00:00:00.000Z', status: 'in_progress' }]]);
     saveAssignmentsFile(file, source);
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     assert.equal(fs.existsSync(file + '.tmp'), false);
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    raw.b = { status: 'perdido' };
-    raw.c = { status: 'queue', assignedTo: 7 };
-    fs.writeFileSync(file, JSON.stringify(raw));
     const target = new Map();
     loadAssignmentsFile(file, target);
-    assert.deepEqual([...target.keys()].sort(), ['a', 'c']);
+    assert.deepEqual([...target.keys()], ['a']);
     assert.deepEqual(target.get('a'), source.get('a'));
-    assert.deepEqual(target.get('c'), { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
   });
 
   test('arquivo ausente é permitido, mas JSON corrompido interrompe a leitura e é preservado', () => {
@@ -44,6 +39,15 @@ describe('atribuições', () => {
     assert.throws(() => loadAssignmentsFile(file, target), { name: 'LocalStoreReadError' });
     assert.equal(fs.readFileSync(file, 'utf8'), corrupt, 'o original não pode ser removido ou substituído');
     assert.equal(target.size, 0);
+  });
+
+  test('registro individual inválido interrompe a leitura e preserva o arquivo', () => {
+    const dir = tempDir();
+    const file = path.join(dir, 'registro-invalido.json');
+    const raw = JSON.stringify({ a: { status: 'perdido' } });
+    fs.writeFileSync(file, raw);
+    assert.throws(() => loadAssignmentsFile(file, new Map()), { name: 'LocalStoreReadError' });
+    assert.equal(fs.readFileSync(file, 'utf8'), raw);
   });
 
   test('raiz com formato inesperado é tratada como corrupção', () => {
@@ -73,18 +77,24 @@ describe('contatos', () => {
     assert.equal(contacts.size, 1);
   });
 
-  test('grava e lê com permissão privada; linhas sem id ou jid são ignoradas', () => {
+  test('grava e lê com permissão privada', () => {
     const dir = tempDir();
     const file = path.join(dir, 'contacts.json');
     const source = new Map([['1', { id: '1', jid: '1@s.whatsapp.net', phone: '1', whatsappName: '', crmName: '', updatedAt: 'x' }]]);
     persistContactsFile(file, source);
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-    const rows = JSON.parse(fs.readFileSync(file, 'utf8'));
-    rows.push({ id: '2' });
-    fs.writeFileSync(file, JSON.stringify(rows));
     const target = new Map();
     loadContactsFile(file, target);
     assert.deepEqual([...target.keys()], ['1']);
+  });
+
+  test('registro individual inválido em contatos interrompe a leitura e preserva o arquivo', () => {
+    const dir = tempDir();
+    const file = path.join(dir, 'contacts-invalid.json');
+    const raw = JSON.stringify([{ id: '2' }]);
+    fs.writeFileSync(file, raw);
+    assert.throws(() => loadContactsFile(file, new Map()), { name: 'LocalStoreReadError' });
+    assert.equal(fs.readFileSync(file, 'utf8'), raw);
   });
 
   test('JSON de contatos corrompido não vira lista vazia nem é sobrescrito', () => {
@@ -98,23 +108,26 @@ describe('contatos', () => {
 });
 
 describe('índice de anexos', () => {
-  test('grava e lê com permissão privada; descarta registros individuais inválidos', () => {
+  test('grava e lê com permissão privada', () => {
     const dir = tempDir();
     const file = path.join(dir, 'media-index.json');
     const mediaDir = path.join(dir, 'media');
     const good = { id: UUID, storageName: `${UUID}.jpg`, kind: 'image', size: 10, originalName: 'a.jpg', mimetype: 'image/jpeg' };
     persistMediaIndexFile(file, new Map([[UUID, good]]));
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-    const rows = JSON.parse(fs.readFileSync(file, 'utf8'));
-    rows.push({ ...good, id: 'curto' });
-    rows.push({ ...good, id: UUID.replace('0f', '1f'), storageName: '../x.jpg' });
-    rows.push({ ...good, id: UUID.replace('0f', '2f'), kind: 'zip' });
-    rows.push({ ...good, id: UUID.replace('0f', '3f'), size: -1 });
-    fs.writeFileSync(file, JSON.stringify(rows));
     const target = new Map();
     loadMediaIndexFile(file, mediaDir, target);
     assert.deepEqual([...target.keys()], [UUID]);
     assert.ok(fs.statSync(mediaDir).isDirectory());
+  });
+
+  test('registro individual inválido no índice interrompe a leitura e preserva o arquivo', () => {
+    const dir = tempDir();
+    const file = path.join(dir, 'media-index-invalid.json');
+    const raw = JSON.stringify([{ id: 'curto' }]);
+    fs.writeFileSync(file, raw);
+    assert.throws(() => loadMediaIndexFile(file, path.join(dir, 'media'), new Map()), { name: 'LocalStoreReadError' });
+    assert.equal(fs.readFileSync(file, 'utf8'), raw);
   });
 
   test('índice de anexos corrompido não é tratado como vazio nem sobrescrito', () => {
