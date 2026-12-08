@@ -25,7 +25,9 @@ function readJsonStore(file: string): unknown | null {
     throw new LocalStoreReadError(file, 'não pôde ser lido');
   }
   try {
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (parsed === null) throw new Error('Raiz JSON nula.');
+    return parsed;
   } catch {
     // O arquivo original permanece intacto no caminho original para recuperação manual.
     throw new LocalStoreReadError(file, 'corrompido');
