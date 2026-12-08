@@ -47,6 +47,7 @@ import { UsersStore } from './src/accounts/users-store.js';
 import { accountRoutes } from './src/accounts/routes.js';
 import { AuditLog } from './src/ops/audit-log.js';
 import { auditDenied, beginAudit } from './src/crm/audited.js';
+import { auditRoutes } from './src/ops/audit-routes.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canAssign } from './src/domain/access-contract.js';
 
@@ -755,7 +756,8 @@ app.get('/api/health/details', healthDetailsHandler(() => ({
   restore: restoreStatus,
   mirror: storage.mirror ? storage.mirror.status() : null,
   media: mediaAudit,
-  whatsapp: { connected: isConnected, connecting: isStarting, hasQr: Boolean(latestQr), reconnect: reconnectInfo, diagnosisError: lastConnectionDiagnosis?.error ?? null }
+  whatsapp: { connected: isConnected, connecting: isStarting, hasQr: Boolean(latestQr), reconnect: reconnectInfo, diagnosisError: lastConnectionDiagnosis?.error ?? null },
+  audit: auditLog.status()
 }), currentUser));
 
 app.get('/api/whatsapp/status', whatsappStatusHandler(() => ({
@@ -847,6 +849,7 @@ try {
 } catch (error) {
   console.error('[CRM][audit] Falha na reconciliação da partida:', error);
 }
+app.use(auditRoutes({ audit: auditLog }));
 app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth, sessions: { revoke: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }, unlock: unlockAccount } }));
 // Destino de transferência: conta ativa (cadastro lido na hora) ou o administrador geral.
 function assignableUser(id: string): { id: string; name: string } | null {
