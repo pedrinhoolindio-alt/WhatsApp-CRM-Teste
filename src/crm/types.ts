@@ -1,0 +1,41 @@
+// Tipos das conversas, mensagens e anexos que o servidor mantém em memória.
+// Extraídos do server.ts na F1.4, sem mudança.
+
+export type MediaKind = 'image' | 'video' | 'audio' | 'document' | 'sticker';
+
+export type PublicMediaAttachment = {
+  id: string;
+  kind: MediaKind;
+  originalName: string;
+  mimetype: string;
+  size: number;
+  url: string;
+  createdAt: string;
+};
+
+export type StoredMediaAttachment = PublicMediaAttachment & {
+  storageName: string;
+};
+
+export type StoredMessage = {
+  id: string;
+  fromMe: boolean;
+  text: string;
+  time: string;
+  attachment?: PublicMediaAttachment;
+  attachmentError?: string;
+};
+
+export type StoredConversation = {
+  id: string;
+  name: string;
+  phone: string;
+  lastMessage: string;
+  time: string;
+  unread: number;
+  messages: StoredMessage[];
+  assignedTo?: string | null;
+  assignedName?: string | null;
+  assignedAt?: string | null;
+  status?: 'queue' | 'in_progress' | 'waiting' | 'closed';
+};

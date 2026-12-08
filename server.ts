@@ -24,6 +24,13 @@ import { initialRestoreStatus, mergeRestoredHistory, restoreMissingAssignments, 
 import { readAllowedOrigins, isAllowedOrigin, originGuard, securityHeaders } from './src/security/http-security.js';
 import { restrictTree, whatsappStatusHandler, emitToAdmins, sanitizeExternalError } from './src/whatsapp/hardening.js';
 import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
+import type { MediaKind, PublicMediaAttachment, StoredMediaAttachment, StoredMessage, StoredConversation } from './src/crm/types.js';
+import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
+import {
+  phoneFromJid, validRecipientJid, formatTime, extractText, getIncomingMediaDescriptor,
+  sanitizeIncomingFilename, extensionForIncomingMedia,
+  toPublicMediaAttachment, isViewOnceMessage, isEphemeralMessage
+} from './src/whatsapp/messages.js';
 import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
@@ -110,45 +117,6 @@ let reconnecting = false;
 let lastConnectionDiagnosis: Record<string, any> | null = null;
 let saveCredsQueue: Promise<void> = Promise.resolve();
 
-type MediaKind = 'image' | 'video' | 'audio' | 'document' | 'sticker';
-
-type PublicMediaAttachment = {
-  id: string;
-  kind: MediaKind;
-  originalName: string;
-  mimetype: string;
-  size: number;
-  url: string;
-  createdAt: string;
-};
-
-type StoredMediaAttachment = PublicMediaAttachment & {
-  storageName: string;
-};
-
-type StoredMessage = {
-  id: string;
-  fromMe: boolean;
-  text: string;
-  time: string;
-  attachment?: PublicMediaAttachment;
-  attachmentError?: string;
-};
-
-type StoredConversation = {
-  id: string;
-  name: string;
-  phone: string;
-  lastMessage: string;
-  time: string;
-  unread: number;
-  messages: StoredMessage[];
-  assignedTo?: string | null;
-  assignedName?: string | null;
-  assignedAt?: string | null;
-  status?: 'queue' | 'in_progress' | 'waiting' | 'closed';
-};
-
 const conversations = new Map<string, StoredConversation>();
 const ASSIGNMENTS_FILE = path.join(process.env.CRM_DATA_DIR || path.join(__dirname, 'data'), 'conversation-assignments.json');
 type AssignmentRecord = { assignedTo: string | null; assignedName: string | null; assignedAt: string | null; status: 'queue' | 'in_progress' | 'waiting' | 'closed' };
@@ -190,68 +158,6 @@ function emitConversationHistory() {
 }
 function loadAssignmentsOnce() { loadAssignments(); }
 loadAssignmentsOnce();
-
-// Retry counters are kept outside the socket so they survive Baileys socket restarts.
-const retryCounterEntries = new Map<string, { value: number; expiresAt: number }>();
-const RETRY_COUNTER_TTL_MS = 60 * 60 * 1000;
-const RETRY_COUNTER_LIMIT = 2000;
-const msgRetryCounterCache = {
-  get<T>(key: string): T | undefined {
-    const entry = retryCounterEntries.get(key);
-    if (!entry) return undefined;
-    if (entry.expiresAt <= Date.now()) {
-      retryCounterEntries.delete(key);
-      return undefined;
-    }
-    return entry.value as T;
-  },
-  set<T>(key: string, value: T): boolean {
-    retryCounterEntries.delete(key);
-    retryCounterEntries.set(key, { value: Number(value) || 0, expiresAt: Date.now() + RETRY_COUNTER_TTL_MS });
-    while (retryCounterEntries.size > RETRY_COUNTER_LIMIT) {
-      const oldestKey = retryCounterEntries.keys().next().value;
-      if (!oldestKey) break;
-      retryCounterEntries.delete(oldestKey);
-    }
-    return true;
-  },
-  del(key: string): boolean { return retryCounterEntries.delete(key); },
-  flushAll(): void { retryCounterEntries.clear(); }
-};
-
-const retryMessageCache = new Map<string, any>();
-const RETRY_MESSAGE_CACHE_LIMIT = 500;
-
-function cacheMessageForRetry(message: any) {
-  const id = message?.key?.id;
-  const jid = message?.key?.remoteJid;
-  if (!id || !jid || !message?.message) return;
-  const entry = { message: message.message, timestamp: Date.now() };
-  const keys = [`${jid}:${id}`];
-  const alternateJid = message?.key?.remoteJidAlt;
-  if (typeof alternateJid === 'string' && alternateJid) keys.push(`${alternateJid}:${id}`);
-  for (const key of keys) {
-    retryMessageCache.delete(key);
-    retryMessageCache.set(key, entry);
-  }
-  while (retryMessageCache.size > RETRY_MESSAGE_CACHE_LIMIT) {
-    const oldestKey = retryMessageCache.keys().next().value;
-    if (!oldestKey) break;
-    retryMessageCache.delete(oldestKey);
-  }
-}
-
-function getCachedMessageForRetry(key: any) {
-  const id = key?.id;
-  const jid = key?.remoteJid;
-  if (!id || !jid) return undefined;
-  const cached = retryMessageCache.get(`${jid}:${id}`);
-  if (cached) return cached.message;
-  for (const [cacheKey, entry] of retryMessageCache) {
-    if (cacheKey.endsWith(`:${id}`)) return entry.message;
-  }
-  return undefined;
-}
 
 
 type StoredContact = {
@@ -407,17 +313,6 @@ function emitStatus() {
   });
 }
 
-function phoneFromJid(jid: string) {
-  return (jid.endsWith('@s.whatsapp.net') || jid.endsWith('@hosted'))
-    ? jid.split('@')[0].split(':')[0]
-    : '';
-}
-
-function validRecipientJid(jid: string) {
-  // Inclui PN, LID e domínios hosted da linha atual do WhatsApp.
-  return /^\d{5,20}(?::\d{1,3})?@(s\.whatsapp\.net|hosted|lid|hosted\.lid)$/.test(jid);
-}
-
 /**
  * WhatsApp passou a identificar muitos contatos por LID. Na linha 7 do Baileys,
  * o mapeamento PN -> LID é mantido no SignalRepository e deve ser preferido
@@ -462,137 +357,6 @@ async function resolveRecipientJidFromPhone(phone: string): Promise<string | nul
     mappingAvailable: false
   });
   return match.jid;
-}
-
-function formatTime(timestamp?: number) {
-  return new Date(timestamp || Date.now()).toLocaleTimeString('pt-BR', {
-    hour: '2-digit',
-    minute: '2-digit'
-  });
-}
-
-function unwrapMessage(message: any): any {
-  let content = message?.message;
-  for (let i = 0; i < 5 && content; i++) {
-    const wrapped = content.ephemeralMessage?.message || content.viewOnceMessage?.message || content.viewOnceMessageV2?.message || content.viewOnceMessageV2Extension?.message || content.documentWithCaptionMessage?.message;
-    if (!wrapped) break;
-    content = wrapped;
-  }
-  return content || {};
-}
-
-function extractText(message: any): string {
-  const content = unwrapMessage(message);
-  const text = content.conversation || content.extendedTextMessage?.text || content.imageMessage?.caption || content.videoMessage?.caption || content.documentMessage?.caption || content.buttonsResponseMessage?.selectedDisplayText || content.listResponseMessage?.title || content.listResponseMessage?.singleSelectReply?.selectedRowId || content.templateButtonReplyMessage?.selectedDisplayText || content.interactiveResponseMessage?.body?.text;
-  if (typeof text === 'string' && text.trim()) return text.trim();
-  if (content.imageMessage) return '[Imagem recebida]';
-  if (content.videoMessage || content.ptvMessage) return '[Vídeo recebido]';
-  if (content.audioMessage) return '[Áudio recebido]';
-  if (content.stickerMessage) return '[Figurinha recebida]';
-  if (content.documentMessage) return '[Documento recebido]';
-  if (content.locationMessage || content.liveLocationMessage) return '[Localização recebida]';
-  if (content.contactMessage || content.contactsArrayMessage) return '[Contato recebido]';
-  if (content.pollCreationMessage || content.pollCreationMessageV2 || content.pollCreationMessageV3) return '[Enquete recebida]';
-  return '[Mensagem não textual]';
-}
-
-function sanitizeIncomingFilename(value: unknown, fallback: string): string {
-  const raw = typeof value === 'string' && value.trim() ? value : fallback;
-  const leaf = raw.replace(/\\/g, '/').split('/').pop() || fallback;
-  const cleaned = leaf
-    .replace(/[\u0000-\u001f\u007f]/g, '')
-    .replace(/[<>:"|?*]/g, '_')
-    .replace(/^\.+/, '')
-    .trim()
-    .slice(0, 120);
-  return cleaned || fallback;
-}
-
-function normalizeIncomingMimeType(value: unknown, kind: MediaKind): string {
-  const mime = typeof value === 'string' ? value.split(';')[0].trim().toLowerCase() : '';
-  const allowed: Record<Exclude<MediaKind, 'document'>, string[]> = {
-    image: ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/heic', 'image/heif', 'image/avif'],
-    video: ['video/mp4', 'video/3gpp', 'video/quicktime', 'video/webm'],
-    audio: ['audio/ogg', 'audio/opus', 'audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/amr', 'audio/wav', 'audio/3gpp', 'audio/webm'],
-    sticker: ['image/webp']
-  };
-
-  if (kind === 'document') return mime === 'application/pdf' ? 'application/pdf' : 'application/octet-stream';
-  return allowed[kind].includes(mime) ? mime : 'application/octet-stream';
-}
-
-function extensionForIncomingMedia(kind: MediaKind, mimetype: string, originalName: string): string {
-  const mimeExtensions: Record<string, string> = {
-    'image/jpeg': '.jpg',
-    'image/png': '.png',
-    'image/gif': '.gif',
-    'image/webp': '.webp',
-    'image/heic': '.heic',
-    'image/heif': '.heif',
-    'image/avif': '.avif',
-    'video/mp4': '.mp4',
-    'video/3gpp': '.3gp',
-    'video/quicktime': '.mov',
-    'video/webm': '.webm',
-    'audio/ogg': '.ogg',
-    'audio/opus': '.opus',
-    'audio/mpeg': '.mp3',
-    'audio/mp4': '.m4a',
-    'audio/aac': '.aac',
-    'audio/amr': '.amr',
-    'audio/wav': '.wav',
-    'audio/3gpp': '.3gp',
-    'audio/webm': '.webm',
-    'application/pdf': '.pdf'
-  };
-
-  if (kind === 'document') {
-    if (mimetype === 'application/pdf') return '.pdf';
-    const extension = path.extname(originalName).toLowerCase();
-    return /^\.[a-z0-9]{1,10}$/.test(extension) ? extension : mimeExtensions[mimetype] || '.bin';
-  }
-  return mimeExtensions[mimetype] || '.bin';
-}
-
-function getIncomingMediaDescriptor(message: any): { kind: MediaKind; originalName: string; mimetype: string; extension: string } | null {
-  const content = unwrapMessage(message);
-  const candidates: Array<{ key: string; kind: MediaKind }> = [
-    { key: 'imageMessage', kind: 'image' },
-    { key: 'videoMessage', kind: 'video' },
-    { key: 'ptvMessage', kind: 'video' },
-    { key: 'audioMessage', kind: 'audio' },
-    { key: 'documentMessage', kind: 'document' },
-    { key: 'stickerMessage', kind: 'sticker' }
-  ];
-
-  const candidate = candidates.find(item => content?.[item.key] && typeof content[item.key] === 'object');
-  if (!candidate) return null;
-
-  const media = content[candidate.key];
-  const fallbackNames: Record<MediaKind, string> = {
-    image: 'imagem.jpg',
-    video: 'video.mp4',
-    audio: 'audio.ogg',
-    document: 'documento.bin',
-    sticker: 'figurinha.webp'
-  };
-  const mimetype = normalizeIncomingMimeType(media.mimetype, candidate.kind);
-  const fallbackName = mimetype === 'application/octet-stream'
-    ? fallbackNames[candidate.kind].replace(/\.[a-z0-9]+$/i, '.bin')
-    : fallbackNames[candidate.kind];
-  const originalName = sanitizeIncomingFilename(media.fileName, fallbackName);
-
-  return {
-    kind: candidate.kind,
-    originalName,
-    mimetype,
-    extension: extensionForIncomingMedia(candidate.kind, mimetype, originalName)
-  };
-}
-
-function toPublicMediaAttachment(media: StoredMediaAttachment): PublicMediaAttachment {
-  const { storageName: _storageName, ...publicMedia } = media;
-  return publicMedia;
 }
 
 async function downloadIncomingAttachment(message: any, currentSocket: any): Promise<PublicMediaAttachment | undefined> {
@@ -672,40 +436,6 @@ async function downloadIncomingAttachment(message: any, currentSocket: any): Pro
     await fs.promises.rm(finalPath, { force: true }).catch(() => undefined);
     throw error;
   }
-}
-
-function isViewOnceMessage(message: any): boolean {
-  let content = message?.message;
-
-  for (let depth = 0; depth < 5 && content; depth++) {
-    if (content.viewOnceMessage || content.viewOnceMessageV2 || content.viewOnceMessageV2Extension) {
-      return true;
-    }
-
-    const wrapped = content.ephemeralMessage?.message || content.documentWithCaptionMessage?.message;
-    if (!wrapped) break;
-    content = wrapped;
-  }
-
-  return false;
-}
-
-function isEphemeralMessage(message: any): boolean {
-  let content = message?.message;
-
-  for (let depth = 0; depth < 5 && content; depth++) {
-    if (content.ephemeralMessage) return true;
-
-    const wrapped =
-      content.viewOnceMessage?.message ||
-      content.viewOnceMessageV2?.message ||
-      content.viewOnceMessageV2Extension?.message ||
-      content.documentWithCaptionMessage?.message;
-    if (!wrapped) break;
-    content = wrapped;
-  }
-
-  return false;
 }
 
 async function processIncomingMessage(item: any, type: string, currentSocket: any): Promise<void> {
