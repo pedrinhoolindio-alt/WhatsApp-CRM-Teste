@@ -20,6 +20,7 @@ import { createServer as createViteServer } from 'vite';
 import { readStorageConfig, describeStorageConfig } from './src/storage/config.js';
 import { createStorageRuntime } from './src/storage/bootstrap.js';
 import { storageStatusHandler } from './src/storage/status-route.js';
+import { restrictTree, whatsappStatusHandler, emitToAdmins, sanitizeExternalError } from './src/whatsapp/hardening.js';
 import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
 import { assertOwnerAuthForStartup, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
 
@@ -79,17 +80,10 @@ const PORT = Number(process.env.PORT || 3000);
 const AUTH_DIR = process.env.WHATSAPP_AUTH_DIR || path.join(__dirname, '.baileys_auth');
 
 // S2/S8: pastas de dados e da sessão do WhatsApp fechadas (0700) já na partida, inclusive as
-// que já existiam com permissão aberta; arquivos soltos nelas passam a 0600.
-function restrictDirectory(dir: string) {
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  fs.chmodSync(dir, 0o700);
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isFile()) fs.chmodSync(path.join(dir, entry.name), 0o600);
-  }
-}
+// que já existiam com permissão aberta, inclusive subpastas; arquivos passam a 0600.
 {
   const dataDir = process.env.CRM_DATA_DIR || path.join(__dirname, 'data');
-  for (const dir of [dataDir, process.env.CRM_MEDIA_DIR || path.join(dataDir, 'media'), AUTH_DIR]) restrictDirectory(dir);
+  for (const dir of [dataDir, process.env.CRM_MEDIA_DIR || path.join(dataDir, 'media'), AUTH_DIR]) restrictTree(dir);
 }
 
 let sock: ReturnType<typeof makeWASocket> | null = null;
@@ -173,10 +167,7 @@ function emitConversationEvent(event: string, payload: any, chatId: string) {
   for (const client of io.sockets.sockets.values()) { const user = client.data.crmUser as CrmUser | undefined; if (user && canViewConversation(user, conversation)) client.emit(event, payload); }
 }
 function emitAdminEvent(event: string, payload?: any) {
-  for (const client of io.sockets.sockets.values()) {
-    const user = client.data.crmUser as CrmUser | undefined;
-    if (user?.role === 'admin') client.emit(event, payload);
-  }
+  emitToAdmins(io.sockets.sockets.values(), event, payload);
 }
 function emitConversationHistory() {
   for (const client of io.sockets.sockets.values()) { const user = client.data.crmUser as CrmUser | undefined; if (user) client.emit('whatsapp:history', visibleConversations(user)); }
@@ -993,7 +984,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       };
 
       if (errObj && statusCode !== DisconnectReason.restartRequired) {
-        diag.disconnectReason = errorMessage || null;
+        diag.disconnectReason = sanitizeExternalError(errorMessage);
         diag.lastDisconnectDate = lastDisconnect?.date ?? null;
       }
 
@@ -1066,7 +1057,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
 
         const reasonDetail = [
           statusCode !== undefined ? `statusCode=${statusCode} (${DisconnectReason[statusCode] || 'unknown'})` : null,
-          errorMessage ? `detalhe="${errorMessage}"` : null
+          errorMessage ? `detalhe="${sanitizeExternalError(errorMessage)}"` : null
         ]
           .filter(Boolean)
           .join(' | ');
@@ -1155,16 +1146,13 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/whatsapp/status', (req, res) => {
-  if (currentUser(req).role !== 'admin') return res.status(403).json({ error: 'Somente o administrador pode ver o diagnóstico do WhatsApp.' });
-  res.json({
-    connected: isConnected,
-    connecting: isStarting,
-    hasQr: Boolean(latestQr),
-    socketAvailable: typeof makeWASocket === 'function',
-    lastConnectionDiagnosis
-  });
-});
+app.get('/api/whatsapp/status', whatsappStatusHandler(() => ({
+  connected: isConnected,
+  connecting: isStarting,
+  hasQr: Boolean(latestQr),
+  socketAvailable: typeof makeWASocket === 'function',
+  lastConnectionDiagnosis
+}), currentUser));
 
 app.post('/api/whatsapp/connect', async (req, res) => {
   if (currentUser(req).role !== 'admin') return res.status(403).json({ error: 'Somente o administrador pode conectar o WhatsApp.' });
