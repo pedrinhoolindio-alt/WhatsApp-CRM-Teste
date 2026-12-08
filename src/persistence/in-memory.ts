@@ -127,6 +127,9 @@ class Messages implements MessageRepository {
     const rows = inOrg(ctx, this.rows.values()).filter(m => m.conversationId === conversationId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return paginate(rows, page);
   }
+  async listAll(ctx: ActorContext) {
+    return inOrg(ctx, this.rows.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
   async updateStatus(ctx: ActorContext, externalId: string, status: MessageRecord['status']) {
     for (const row of inOrg(ctx, this.rows.values())) if (row.externalId === externalId) row.status = status;
   }

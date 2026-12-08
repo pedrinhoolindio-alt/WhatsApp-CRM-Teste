@@ -54,6 +54,11 @@ export interface MessageRepository {
    */
   append(ctx: ActorContext, message: Omit<MessageRecord, 'organizationId'>): Promise<{ created: boolean; message: MessageRecord }>;
   listByConversation(ctx: ActorContext, conversationId: string, page?: PageRequest): Promise<Page<MessageRecord>>;
+  /**
+   * Todas as mensagens da organização, em ordem de gravação (createdAt). Usada só na
+   * partida do servidor, para remontar o histórico com UMA leitura da tabela.
+   */
+  listAll(ctx: ActorContext): Promise<MessageRecord[]>;
   updateStatus(ctx: ActorContext, externalId: string, status: MessageRecord['status']): Promise<void>;
 }
 

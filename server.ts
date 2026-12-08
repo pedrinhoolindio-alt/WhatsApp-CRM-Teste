@@ -20,6 +20,7 @@ import { createServer as createViteServer } from 'vite';
 import { readStorageConfig, describeStorageConfig } from './src/storage/config.js';
 import { createStorageRuntime } from './src/storage/bootstrap.js';
 import { storageStatusHandler } from './src/storage/status-route.js';
+import { initialRestoreStatus, mergeRestoredHistory, restoreMissingAssignments, readHistoryFromSpreadsheets, runStartupRestore, type RestoreResult } from './src/storage/spreadsheet-restore.js';
 import { readAllowedOrigins, isAllowedOrigin, originGuard, securityHeaders } from './src/security/http-security.js';
 import { restrictTree, whatsappStatusHandler, emitToAdmins, sanitizeExternalError } from './src/whatsapp/hardening.js';
 import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
@@ -365,6 +366,33 @@ function storageSnapshot(): MirrorSnapshot {
 const storageConfig = readStorageConfig();
 console.log('[CRM] ' + describeStorageConfig(storageConfig));
 const storage = createStorageRuntime(storageConfig, { dataDir: DATA_DIR, snapshot: storageSnapshot });
+
+// Leitura do histórico das planilhas na partida (P-B). Conversas e mensagens continuam em
+// memória; a planilha só devolve o que existia antes de reiniciar.
+const restoreStatus = initialRestoreStatus(Boolean(storage.repositories));
+
+function timeFromIso(iso: string) {
+  const at = Date.parse(iso);
+  return Number.isFinite(at) ? formatTime(at) : '';
+}
+
+function applyRestoredHistory(result: RestoreResult) {
+  // Atribuição/status só vêm da planilha se o arquivo local não tiver nada para a conversa
+  // (ex.: pasta de dados perdida). O arquivo local continua mandando quando existe.
+  const assignmentsChanged = restoreMissingAssignments(assignments, result.conversations) > 0;
+  if (assignmentsChanged) saveAssignments();
+  const applied = mergeRestoredHistory<StoredMessage, StoredConversation>(
+    conversations,
+    result.conversations,
+    (c, messages) => ({ id: c.id, name: c.name, phone: c.phone, lastMessage: c.lastMessage, time: timeFromIso(c.lastActivityAt), unread: 0, messages }),
+    m => {
+      const media = m.attachmentId ? mediaFiles.get(m.attachmentId) : undefined;
+      return { id: m.id, fromMe: m.fromMe, text: m.text, time: timeFromIso(m.createdAt), ...(media ? { attachment: toPublicMediaAttachment(media) } : {}) };
+    }
+  );
+  if (applied.conversationsAdded || applied.messagesAdded || assignmentsChanged) emitConversationHistory();
+  return applied;
+}
 
 function emitStatus() {
   io.emit('whatsapp:status', {
@@ -1148,7 +1176,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
   }
 }
 
-app.get('/api/storage/status', storageStatusHandler(storage, currentUser));
+app.get('/api/storage/status', storageStatusHandler(storage, currentUser, () => restoreStatus));
 
 // S1: rota pública só diz que o processo está vivo. Estado e diagnóstico do WhatsApp ficam
 // em /api/whatsapp/status, que exige sessão de administrador.
@@ -1544,7 +1572,17 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`WhatsApp CRM disponível na porta ${PORT}`);
-    storage.mirror?.start();
+    // Primeiro lê o histórico das planilhas; o espelho começa depois (com ou sem sucesso),
+    // para já enxergar as conversas devolvidas e não regravá-las como novas.
+    const repositories = storage.repositories;
+    const restored = repositories && storageConfig.backend === 'planilhas'
+      ? runStartupRestore({
+        read: () => readHistoryFromSpreadsheets(repositories, storageConfig.organizationId),
+        apply: applyRestoredHistory,
+        status: restoreStatus
+      })
+      : Promise.resolve();
+    restored.finally(() => storage.mirror?.start());
     // Libera a trava do espelho ao sair; se o processo morrer sem isso, a próxima partida
     // detecta que o dono da trava não existe mais.
     process.once('exit', () => storage.mirror?.stop());

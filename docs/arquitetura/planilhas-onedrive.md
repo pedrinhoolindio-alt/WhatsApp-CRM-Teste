@@ -96,7 +96,19 @@ O Excel não tem transação nem trava por linha. Só um processo do CRM pode co
 - **A coluna `createdAt` de Mensagens não é o horário original da mensagem.** É a hora em que o espelho viu a mensagem pela primeira vez, porque o CRM hoje guarda só a hora local, sem data. Não use essa coluna como horário histórico.
 - **Consentimento** é copiado como não concedido (`consentGranted = false`) até existir registro real de consentimento.
 
-O que ainda não faz (próximas etapas): ler da planilha ao iniciar, servir anexos a partir do OneDrive, e campanhas (motor removido na Issue #51; o acesso é exclusivo do proprietário, por variáveis de ambiente).
+### Leitura na partida (PR P-B)
+
+Com `CRM_STORAGE_BACKEND=planilhas`, ao iniciar o servidor lê as tabelas **Conversas** e **Mensagens** uma vez (duas chamadas `list` ao fluxo) e remonta a lista de conversas em memória. O espelho só começa a copiar depois dessa leitura, com ou sem sucesso, para enxergar as conversas devolvidas e não regravá-las.
+
+- **Só lê.** A leitura não grava nada na planilha.
+- **O que está em memória vence.** Se o WhatsApp conectar e chegar mensagem antes de a leitura terminar, a conversa fica como está em memória e só ganha, antes das mensagens novas, as antigas que faltavam (comparação pelo id da mensagem).
+- **Atribuição e status** vêm da planilha só quando o arquivo local `conversation-assignments.json` não tem nada para aquela conversa (por exemplo, pasta `data/` perdida).
+- **Anexos:** a mensagem volta com o anexo se o arquivo ainda estiver no índice local; servir o arquivo a partir do OneDrive é etapa futura.
+- **Horário exibido** sai de `createdAt` / `lastActivityAt`, que é a hora em que o espelho viu a mensagem (ver acima), não a hora original no WhatsApp.
+- **Falha ou demora do fluxo** não impede o CRM de funcionar: cada tentativa tem prazo de 60 s; são 3 tentativas (esperas de 5 s e 15 s) e depois o CRM segue só com as conversas novas. O motivo aparece em `GET /api/storage/status` → `restore` (só administrador, sem URL do fluxo).
+- **Limite de 5.000 linhas:** quando Conversas ou Mensagens da organização passam de 4.500 linhas, o status avisa em `restore.attention`. Acima de 5.000 parte do histórico não volta (achado S11).
+
+O que ainda não faz (próximas etapas): servir anexos a partir do OneDrive, e campanhas (motor removido na Issue #51; o acesso é exclusivo do proprietário, por variáveis de ambiente).
 
 ## Variáveis
 

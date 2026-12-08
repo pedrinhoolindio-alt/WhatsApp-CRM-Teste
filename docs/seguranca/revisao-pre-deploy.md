@@ -17,7 +17,7 @@ sem deploy nesta fase; só Pedro faz merge e deploy.
 |---|---|---|---|---|
 | S1 | **Alto** | Segurança | `/api/health` é público e devolve `lastConnectionDiagnosis`, com os 8 primeiros caracteres da `advSecretKey` e da chave de identidade do WhatsApp, além do motivo da última desconexão. | **Resolvido no PR S-A**: `/api/health` responde só `{ ok: true }`; o diagnóstico foi para `/api/whatsapp/status` (só administrador) e perdeu os prefixos de chaves. |
 | S2 | **Alto** | WhatsApp | A pasta `.baileys_auth` (credenciais do número) é criada com permissão padrão (pasta 0755, arquivos 0644): qualquer usuário da máquina lê a sessão. | **Resolvido no PR S-A**: `process.umask(0o077)` e a árvore inteira fechada na partida (pastas 0700, arquivos 0600, recursivo, sem seguir links), inclusive o que já existia. |
-| S3 | **Alto** | Persistência | Conversas e mensagens continuam só em memória (R3). Com o espelho ligado o histórico fica guardado na planilha, mas depois de reiniciar o CRM mostra a lista vazia até chegarem mensagens novas. | PR P-B (ler das planilhas na partida) |
+| S3 | **Alto** | Persistência | Conversas e mensagens continuam só em memória (R3). Com o espelho ligado o histórico fica guardado na planilha, mas depois de reiniciar o CRM mostra a lista vazia até chegarem mensagens novas. | **Resolvido no PR P-B**: na partida o servidor lê Conversas e Mensagens da planilha (uma leitura de cada tabela, com prazo e 3 tentativas) e remonta a lista; o resultado aparece em `/api/storage/status` → `restore`. |
 | S4 | **Alto** | Persistência | Tudo que o servidor grava fica em duas pastas (`CRM_DATA_DIR`, padrão `./data`, e `WHATSAPP_AUTH_DIR`, padrão `./.baileys_auth`). Em hospedagem com disco efêmero (Cloud Run sem volume) um novo deploy perde contatos, atribuições, anexos, o registro do espelho e a sessão do WhatsApp (exige novo QR). | Checklist de produção abaixo |
 | S5 | **Alto** | Segurança | R2: sem Firestore acessível, login e cookie inventado derrubavam o processo. | **Resolvido na Issue #51** (Firebase removido; teste em `tests/characterization.test.mjs`) |
 | S6 | Médio | Segurança | R7 resolvido na Issue #51 (429 após 5 erros). R9: CORS aberto no Express e no Socket.IO (`origin: true, credentials: true`). | **R9 resolvido no PR F1.3**: CORS fechado por padrão (só `CRM_ALLOWED_ORIGINS`), origem conferida no Socket.IO (`allowRequest`) e nas rotas `/api` que mudam dados. |
@@ -53,7 +53,8 @@ Onde cada coisa vive hoje:
 
 Pontos de atenção:
 - O espelho só acrescenta e atualiza; não apaga linhas da planilha quando a memória volta
-  vazia depois de reiniciar. O histórico fica a salvo na planilha (S3 é de exibição, não de perda).
+  vazia depois de reiniciar. O histórico fica a salvo na planilha e, desde o PR P-B, volta para a
+  tela na partida.
 - Perder `data/` sem perder a planilha é recuperável para o espelho (reconcilia), mas perde
   contatos editados que ainda não tinham sido copiados e os arquivos de anexo locais.
 - Perder `.baileys_auth/` só exige parear de novo pelo QR.

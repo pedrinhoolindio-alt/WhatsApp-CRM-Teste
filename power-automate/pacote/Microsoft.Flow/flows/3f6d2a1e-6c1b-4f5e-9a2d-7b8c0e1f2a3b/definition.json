@@ -82,7 +82,7 @@
                   },
                   "runtimeConfiguration": {
                     "paginationPolicy": {
-                      "minimumItemCount": 100000
+                      "minimumItemCount": 5000
                     }
                   }
                 },
