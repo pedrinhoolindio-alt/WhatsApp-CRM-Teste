@@ -63,7 +63,9 @@ describe('consulta da auditoria (servidor real)', () => {
   });
 
   test('parâmetros inválidos: 400', async () => {
-    for (const query of ['month=2026-13', 'month=../x', 'action=apagar.tudo', 'result=talvez', 'page=abc']) {
+    for (const query of ['month=2026-13', 'month=../x', 'month=2026-01-extra', 'month=2026-01/../../x', 'month=2026-01&month=2026-02', 'month[a]=2026-01',
+      'action=apagar.tudo', 'action=' + 'messages.send'.padEnd(80, 'x'), 'action=messages.send&action=auth.login', 'result=talvez', 'result=ok&result=error',
+      'page=abc', 'page=1.5', 'pageSize=-1', 'actorId=' + 'x'.repeat(200)]) {
       assert.equal((await call(owner, 'GET', '/api/admin/audit?' + query)).status, 400, query);
     }
   });
