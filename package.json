@@ -14,6 +14,8 @@
     "build:dev": "tsc -b && vite build --mode development",
     "owner:hash": "node --import tsx scripts/owner-hash.mjs",
     "owner:totp": "node --import tsx scripts/owner-totp.mjs",
+    "user:add": "node --import tsx scripts/user-admin.mjs adicionar",
+    "user:admin": "node --import tsx scripts/user-admin.mjs",
     "data:backup": "node --import tsx scripts/data-backup.mjs backup",
     "data:verify": "node --import tsx scripts/data-backup.mjs verify",
     "data:restore": "node --import tsx scripts/data-backup.mjs restore"

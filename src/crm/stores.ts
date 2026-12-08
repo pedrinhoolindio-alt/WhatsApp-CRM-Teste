@@ -16,7 +16,7 @@ export class LocalStoreReadError extends Error {
 }
 
 /** Lê JSON sem transformar falha de leitura ou corrupção em um armazenamento vazio. */
-function readJsonStore(file: string): unknown | null {
+export function readJsonStore(file: string): unknown | null {
   let raw: string;
   try {
     raw = fs.readFileSync(file, 'utf8');
@@ -34,7 +34,7 @@ function readJsonStore(file: string): unknown | null {
   }
 }
 
-function writeJsonAtomically(file: string, value: unknown) {
+export function writeJsonAtomically(file: string, value: unknown) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temp = file + '.tmp';
   let descriptor: number | undefined;
