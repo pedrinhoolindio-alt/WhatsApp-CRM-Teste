@@ -7,6 +7,9 @@
 - **Revisão 3:** detalha o que a reavaliação técnica pediu. São sete pontos: o [P4] condicionado à resposta, o envelope
   do TOTP cifrado, a lista fechada da auditoria que falha fechada, a desativação incrementando a versão, os critérios
   entre arquivo e banco, a prévia da fila minimizada e a identificação dos cartões na migração do Kanban.
+- **Respostas do Pedro (08/12, 20:05):** [P2] sim, o supervisor pode responder em conversas atribuídas a outros. Isso
+  também indica que haverá supervisor (pergunta 1, com três níveis), e essa leitura ainda precisa da confirmação dele.
+  O Pedro pediu também **alertas de tempo estourado** (TME, TMA etc.), descritos na seção 8A.
 - **Base:** `main` após o #87. O inventário está em `docs/f18/inventario-autorizacao.md`.
 - **Não autoriza:** Firebase, outro provedor de identidade, mudança de armazenamento, envio em massa nem deploy.
 
@@ -54,7 +57,7 @@ recebe** eventos do cliente pelo Socket.IO, só emite. Por isso, no tempo real, 
 | Devolver para a fila | ✔ | ✔ | só as dele |
 | Mudar status (transições da seção 4) | ✔ | ✔ | só nas dele |
 | Reabrir uma conversa encerrada | ✔ | ✔ | ✖ |
-| Enviar mensagem ou anexo | ✔ | ✔ **[P2]** | só nas atribuídas a ele |
+| Enviar mensagem ou anexo | ✔ | ✔ (inclusive nas de outros, decidido em [P2]) | só nas atribuídas a ele |
 | Contatos | todos | todos | só os das conversas que ele vê |
 | Anexos | todos | todos | só os das conversas que ele vê |
 
@@ -64,8 +67,9 @@ mensagem, porque pode conter dado pessoal ou sensível. O histórico, o contato 
 assume, e há testes que garantem que nada disso sai pela API nem pelo Socket.IO antes da atribuição. Se ele não vê a
 fila, ela é distribuída pelo supervisor ou pelo proprietário.
 
-**[P2]** A recomendação é que o supervisor não envie em conversa de outra pessoa. Ele assume ou transfere primeiro,
-para ficar claro quem respondeu.
+**[P2] Decidido pelo Pedro: sim.** O supervisor pode responder numa conversa atribuída a outra pessoa sem precisar
+assumi-la. A conversa continua com o mesmo responsável. A mensagem e a auditoria registram quem enviou de fato
+(`sentBy`). A tela do atendente responsável mostra que a mensagem foi enviada pelo supervisor.
 
 Regras gerais:
 - **Recurso fora do escopo recebe 404, e não 403,** para não revelar que existe. Vale para conversa, contato, anexo e
@@ -255,14 +259,44 @@ Mover um cartão chama a mesma rota de status, com as mesmas regras de transiç�
 - A chave local só é apagada depois que o servidor confirma a migração e a tela relê os status. Até isso acontecer, ela
   continua disponível para voltar atrás.
 
+## 8A. Alertas de tempo de atendimento (pedido do Pedro em 08/12)
+
+**Indicadores**, calculados no servidor a partir dos horários que ele já registra:
+- **TME (tempo de espera):** do momento em que a conversa entra na fila (primeira mensagem do cliente ou devolução)
+  até ser assumida.
+- **TMA (tempo de atendimento):** do momento em que a conversa é assumida até ser encerrada.
+- **TPR (tempo da primeira resposta):** da mensagem do cliente até a primeira resposta de um usuário do CRM.
+- **Cliente sem resposta:** tempo desde a última mensagem do cliente sem resposta, numa conversa em `in_progress`.
+
+**Limites** configuráveis pelo proprietário, cada indicador com um nível de atenção e um nível estourado. Os valores
+padrão serão definidos com o Pedro.
+
+**Alertas:**
+- aparecem na tela em tempo real, por meio de um evento Socket.IO `crm:sla-alert`, e destacam a conversa na lista e no
+  Kanban;
+- a entrega segue a matriz de acesso: o atendente vê os alertas das conversas dele, e o supervisor e o proprietário
+  veem todos;
+- cada alerta é disparado uma vez por conversa e nível, e é limpo quando a situação se resolve;
+- o servidor verifica os tempos a cada 30 segundos;
+- não envia nada para o cliente e não depende do WhatsApp;
+- alertas por e-mail ou som ficam para uma etapa posterior.
+
+**Relatório:** médias e percentis de TME, TMA e TPR por período e por atendente. Só proprietário e supervisor têm
+acesso.
+
+**Persistência:** os horários de cada etapa (entrada na fila, assumida, primeira resposta, encerrada) ficam na
+atribuição da conversa, com gravação durável como na F1.6, para que os tempos sobrevivam a um reinício.
+
 ## 9. Perguntas em aberto (decisões de produto do Pedro)
 
-1. Serão dois níveis (proprietário e atendente) ou três, com supervisor?
+1. Serão três níveis, com supervisor? A resposta da [P2] indica que sim, mas falta a confirmação do Pedro.
 2. **[P1]** O atendente vê a prévia da fila e assume sozinho, ou recebe só o que for atribuído a ele?
 3. Quantos atendentes, quantos ao mesmo tempo e quantas conversas por dia, mais ou menos? Isso alimenta os critérios
    da seção 5.
 4. **[P4]** O TOTP é obrigatório também para os atendentes? A recomendação é que sim.
-5. **[P2]** O supervisor pode enviar em conversas atribuídas a outros? A recomendação é que não.
+5. ~~[P2]~~ **Respondida: sim** (seção 3).
+6. **Alertas (seção 8A):** quais os limites de atenção e de estouro para TME, TMA, TPR e cliente sem resposta? Os
+   alertas valem 24 horas por dia ou só no horário de atendimento? Se for só no horário, qual é ele?
 
 ## 10. Plano em PRs pequenos (reordenado)
 
@@ -280,6 +314,8 @@ Mover um cartão chama a mesma rota de status, com as mesmas regras de transiç�
    vazamento.
 6. **Kanban e interface.** A migração controlada e as telas por papel, usando só capacidades já protegidas no
    servidor.
+7. **Tempos e alertas (seção 8A).** Horários de cada etapa persistidos, cálculo de TME, TMA e TPR, limites
+   configuráveis, alerta em tempo real filtrado pela matriz e relatório para proprietário e supervisor.
 
 Cada PR precisa de CI verde no HEAD exato e de revisão independente. Nenhum PR faz deploy.
 
