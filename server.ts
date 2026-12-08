@@ -32,6 +32,7 @@ import { createRecipientResolver } from './src/whatsapp/recipient.js';
 import { createIncomingHandlers } from './src/whatsapp/incoming.js';
 import { persistOrRevert, publicErrorMessage, StoreUnavailableError } from './src/crm/durable.js';
 import { auditMediaStore, describeMediaAudit, type MediaAuditReport } from './src/crm/media-integrity.js';
+import { acquireSessionLock, SessionLockedError, SESSION_LOCK_HEARTBEAT_MS, type SessionLock } from './src/whatsapp/session-lock.js';
 import { readReconnectDelays, decideAfterClose, type ReconnectStopReason } from './src/whatsapp/reconnect.js';
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
@@ -136,6 +137,72 @@ let isStarting = false;
 let latestQr = '';
 let reconnecting = false;
 
+// F1.7: trava da sessão do WhatsApp (src/whatsapp/session-lock.ts): um processo por sessão.
+let sessionLock: SessionLock | null = null;
+let sessionLockHeartbeat: ReturnType<typeof setInterval> | null = null;
+
+const SESSION_LOCK_RENEW_MS = (() => {
+  const value = Number(process.env.WHATSAPP_SESSION_LOCK_HEARTBEAT_MS);
+  return Number.isInteger(value) && value >= 50 && value <= SESSION_LOCK_HEARTBEAT_MS ? value : SESSION_LOCK_HEARTBEAT_MS;
+})();
+
+function holdSessionLock() {
+  // Reentrante pela própria aquisição (token), não pelo pid: socket recriado após 515 reaproveita.
+  if (sessionLock?.heartbeat()) return;
+  if (sessionLock) {
+    // Perdeu a trava (outra instância assumiu): encerra o que restou e não segue sem trava.
+    onSessionLockLost();
+    throw new SessionLockedError({});
+  }
+  sessionLock = acquireSessionLock({ lockFile: path.resolve(AUTH_DIR) + '.lock' });
+  sessionLockHeartbeat = setInterval(() => {
+    // Renovação conferida pelo token: se a trava passou para outra instância, não a renova.
+    if (sessionLock && !sessionLock.heartbeat()) onSessionLockLost();
+  }, SESSION_LOCK_RENEW_MS);
+  sessionLockHeartbeat.unref();
+}
+
+/**
+ * A trava passou para outra instância (ex.: este processo ficou suspenso mais que o prazo de
+ * renovação). Estado terminal para a conexão atual: invalida inicializações e eventos antigos,
+ * cancela reconexões, fecha o socket sem logout (credenciais ficam) e não tenta de novo sozinho.
+ * Só "Conectar" pelo administrador volta a tentar, e precisa adquirir a trava outra vez.
+ */
+function onSessionLockLost() {
+  dropSessionLock('lost');
+  manualStop = true;
+  startGeneration++;
+  cancelReconnect();
+  reconnectAttempts = 0;
+  reconnectInfo = { stopped: 'lock_lost' };
+  const current = sock;
+  sock = null;
+  isConnected = false;
+  isStarting = false;
+  latestQr = '';
+  if (current) {
+    for (const event of ['connection.update', 'creds.update', 'messages.upsert', 'contacts.upsert', 'contacts.update'] as const) {
+      try { current.ev.removeAllListeners(event); } catch { /* segue para o end */ }
+    }
+    try { current.end(undefined); } catch (error) { console.error('[Baileys][trava] Falha ao encerrar o socket antigo:', error); }
+  }
+  lastConnectionDiagnosis = { timestamp: new Date().toISOString(), connection: 'close', error: 'session_lock_lost' };
+  emitStatus();
+}
+
+function dropSessionLock(reason: 'lost' | 'released') {
+  if (sessionLockHeartbeat) clearInterval(sessionLockHeartbeat);
+  sessionLockHeartbeat = null;
+  if (reason === 'lost') console.error('[Baileys][trava] A trava da sessão passou para outra instância; a próxima conexão precisa adquiri-la de novo.');
+  sessionLock = null;
+}
+
+function releaseSessionLock() {
+  // Só libera se esta aquisição (token) ainda for a dona: nunca apaga a trava de outra instância.
+  sessionLock?.release();
+  dropSessionLock('released');
+}
+process.once('exit', releaseSessionLock);
 // F1.7: reconexão automática depois de uma queda de uma sessão já pareada (src/whatsapp/reconnect.ts).
 const RECONNECT_DELAYS_MS = readReconnectDelays(process.env.WHATSAPP_RECONNECT_DELAYS_MS);
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -150,9 +217,16 @@ class StartCancelledError extends Error {
 }
 let reconnectInfo: { attempt: number; nextAt: string } | { stopped: ReconnectStopReason } | null = null;
 
+// Recriação única do socket após o 515 (restartRequired), também cancelável.
+let restartTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Cancela qualquer nova tentativa agendada: reconexão automática e recriação após 515. */
 function cancelReconnect() {
   if (reconnectTimer) clearTimeout(reconnectTimer);
   reconnectTimer = null;
+  if (restartTimer) clearTimeout(restartTimer);
+  restartTimer = null;
+  reconnecting = false;
 }
 let lastConnectionDiagnosis: Record<string, any> | null = null;
 let saveCredsQueue: Promise<void> = Promise.resolve();
@@ -368,6 +442,8 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
   const ensureCurrent = () => { if (generation !== startGeneration) throw new StartCancelledError(); };
 
   try {
+    // F1.7: antes de tocar nas credenciais, garante que nenhum outro processo usa a sessão.
+    holdSessionLock();
     await saveCredsQueue;
     ensureCurrent();
     fs.mkdirSync(AUTH_DIR, { recursive: true });
@@ -542,8 +618,12 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
           isConnected = false;
           isStarting = false;
           reconnecting = true;
-          setTimeout(() => {
+          if (restartTimer) clearTimeout(restartTimer);
+          restartTimer = setTimeout(() => {
+            restartTimer = null;
             reconnecting = false;
+            // Desistência se, nesse meio-tempo, houve "Desconectar" ou perda da trava.
+            if (manualStop || generation !== startGeneration) return;
             startWhatsApp().catch((err) => {
               console.error('[Baileys] Falha ao reiniciar sessão Baileys após pareamento:', err);
               io.emit('whatsapp:error', err instanceof Error ? err.message : 'Falha ao reiniciar conexão.');
@@ -613,8 +693,14 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
     }
     sock = null;
     isStarting = false;
+    if (error instanceof SessionLockedError) {
+      // Diagnóstico para o administrador, sem pid nem nome do computador da outra instância.
+      lastConnectionDiagnosis = { timestamp: new Date().toISOString(), connection: null, error: 'session_locked' };
+      console.error('[Baileys][startWhatsApp]', error.message);
+    } else {
+      console.error('[Baileys][startWhatsApp] Erro fatal ao iniciar:', error);
+    }
     emitStatus();
-    console.error('[Baileys][startWhatsApp] Erro fatal ao iniciar:', error);
     throw error;
   }
 }
@@ -647,7 +733,8 @@ app.post('/api/whatsapp/connect', async (req, res) => {
     res.json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erro ao iniciar WhatsApp.';
-    res.status(500).json({ error: message });
+    // F1.7: sessão em uso por outra instância é conflito, não falha do servidor.
+    res.status(error instanceof SessionLockedError ? 409 : 500).json({ error: message });
   }
 });
 
@@ -675,6 +762,8 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
     console.error('Erro ao desconectar:', error);
   }
 
+  // F1.7: sessão encerrada pelo administrador libera a trava para outra instância.
+  releaseSessionLock();
   io.emit('whatsapp:disconnected', '');
   emitStatus();
   res.json({ ok: true });
