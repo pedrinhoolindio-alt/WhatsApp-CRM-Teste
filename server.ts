@@ -33,7 +33,7 @@ import { createRecipientResolver } from './src/whatsapp/recipient.js';
 import { createIncomingHandlers } from './src/whatsapp/incoming.js';
 import { persistOrRevert, publicErrorMessage, StoreUnavailableError } from './src/crm/durable.js';
 import { readyHandler, healthDetailsHandler } from './src/ops/health.js';
-import { auditMediaStore, describeMediaAudit, unreferencedMedia, type MediaAuditReport } from './src/crm/media-integrity.js';
+import { auditMediaStore, describeMediaAudit, unreferencedMedia, ensureMediaDirPrivate, type MediaAuditReport } from './src/crm/media-integrity.js';
 import { createOutgoingMediaRegistry } from './src/crm/outgoing-media.js';
 import { createConversationAliases } from './src/whatsapp/conversation-identity.js';
 import { acquireSessionLock, SessionLockedError, SESSION_LOCK_HEARTBEAT_MS, type SessionLock } from './src/whatsapp/session-lock.js';
@@ -298,6 +298,14 @@ function upsertContact(input: { jid: string; phone?: string; whatsappName?: stri
 loadContactsFile(CONTACTS_FILE, contacts);
 
 function persistMediaIndex() { persistMediaIndexFile(MEDIA_INDEX_FILE, mediaFiles); }
+
+// F1.7: pasta de anexos só do usuário do processo (0700). Se não der para garantir, não sobe.
+try {
+  if (ensureMediaDirPrivate(MEDIA_DIR)) console.warn('[CRM][media] Permissão da pasta de anexos restringida para 0700.');
+} catch (error) {
+  console.error('[CRM][media]', (error as Error).message);
+  process.exit(1);
+}
 
 loadMediaIndexFile(MEDIA_INDEX_FILE, MEDIA_DIR, mediaFiles);
 
