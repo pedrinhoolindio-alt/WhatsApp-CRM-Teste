@@ -9,6 +9,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { randomBytes } from 'node:crypto';
 import { startServer, json } from './helpers/server.mjs';
 
 const REGISTER = pathToFileURL(path.resolve('tests/helpers/fake-baileys/register.mjs')).href;
@@ -32,24 +33,43 @@ async function startWithFake({ paired = false, env: extraEnv = {} } = {}) {
     fs.writeFileSync(path.join(authDir, 'creds.json'), JSON.stringify({ registered: true, me: { id: '5500000000000:1@s.whatsapp.net' } }));
   }
   const controlPort = await freePort();
+  const controlToken = randomBytes(24).toString('hex');
   const srv = await startServer({
     workDir,
     env: {
       NODE_ENV: 'development', CRM_DEV_AUTH_BYPASS: 'true',
       FAKE_BAILEYS_CONTROL_PORT: String(controlPort),
+      FAKE_BAILEYS_CONTROL_TOKEN: controlToken,
       NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${REGISTER}`.trim(),
       ...extraEnv
     }
   });
   const control = `http://127.0.0.1:${controlPort}`;
+  const headers = { 'x-fake-token': controlToken };
   const fake = {
-    state: async () => json(await fetch(control + '/state')),
-    emit: (event, data, socket = 'last') => fetch(control + '/emit', { method: 'POST', body: JSON.stringify({ socket, event, data }) }).then(r => r.json()),
-    end: (statusCode, socket = 'last') => fetch(control + '/end', { method: 'POST', body: JSON.stringify({ socket, statusCode }) }).then(r => r.json())
+    state: async () => json(await fetch(control + '/state', { headers })),
+    emit: (event, data, socket = 'last') => fetch(control + '/emit', { method: 'POST', headers, body: JSON.stringify({ socket, event, data }) }).then(r => r.json()),
+    end: (statusCode, socket = 'last') => fetch(control + '/end', { method: 'POST', headers, body: JSON.stringify({ socket, statusCode }) }).then(r => r.json()),
+    /** Fecha o servidor de controle e confirma que a porta não aceita mais conexões. */
+    closed: false,
+    async shutdown() {
+      if (fake.closed || !srv.alive) return;
+      fake.closed = true;
+      const res = await fetch(control + '/shutdown', { method: 'POST', headers });
+      assert.deepEqual(await res.json(), { closed: true });
+      await assert.rejects(fetch(control + '/state', { headers }), 'servidor de controle fechado');
+    },
+    withoutToken: () => fetch(control + '/state'),
+    control
   };
   const status = async () => json(await fetch(srv.base + '/api/whatsapp/status'));
   const connect = () => fetch(srv.base + '/api/whatsapp/connect', { method: 'POST' }).then(json);
-  const stop = async () => { await srv.stop(); fs.rmSync(workDir, { recursive: true, force: true }); };
+  const stop = async () => {
+    try { await fake.shutdown(); } finally {
+      await srv.stop();
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  };
   return { srv, fake, status, connect, stop, authDir };
 }
 
@@ -79,6 +99,17 @@ describe('F1.7 — ciclo de conexão do WhatsApp (dublê do Baileys)', () => {
       // Pedir para conectar de novo devolve o QR atual, sem criar outro socket.
       assert.deepEqual(await env.connect(), { status: 'Leia o QR Code', qrGenerated: true });
       assert.equal((await env.fake.state()).sockets.length, 1);
+    } finally { await env.stop(); }
+  });
+
+  test('servidor de controle do dublê: exige o segredo e fecha ao terminar o caso', async () => {
+    const env = await startWithFake();
+    try {
+      assert.equal((await env.fake.withoutToken()).status, 403);
+      assert.equal((await fetch(env.fake.control + '/state', { headers: { 'x-fake-token': 'errado' } })).status, 403);
+      await env.fake.shutdown();
+      // O CRM continua no ar: só o controle do dublê foi fechado.
+      assert.equal((await fetch(env.srv.base + '/api/health')).status, 200);
     } finally { await env.stop(); }
   });
 

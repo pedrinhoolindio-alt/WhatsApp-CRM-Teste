@@ -1,9 +1,12 @@
 // Dublê do @whiskeysockets/baileys para testar o ciclo de conexão do servidor real sem rede,
 // sem conta e sem número de telefone. O teste controla os sockets por um servidor HTTP local
-// (FAKE_BAILEYS_CONTROL_PORT, só em 127.0.0.1):
+// (FAKE_BAILEYS_CONTROL_PORT, só em 127.0.0.1). Todo pedido precisa do cabeçalho
+// x-fake-token igual a FAKE_BAILEYS_CONTROL_TOKEN (segredo aleatório gerado pelo teste):
 //   GET  /state                     -> sockets criados e o que aconteceu com cada um
 //   POST /emit {socket, event, data} -> emite um evento no socket (socket: número ou "last")
 //   POST /end  {socket, statusCode}  -> fecha o socket como o Baileys faz (connection.update close)
+//   POST /shutdown                  -> fecha este servidor de controle (responde depois de fechado)
+// O servidor de controle não segura o processo aberto (unref).
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -72,9 +75,14 @@ export function makeWASocket(config) {
 export default makeWASocket;
 
 const port = Number(process.env.FAKE_BAILEYS_CONTROL_PORT || 0);
-if (port) {
+const token = process.env.FAKE_BAILEYS_CONTROL_TOKEN || '';
+if (port && token.length >= 32) {
   const pick = which => (which === 'last' ? sockets.at(-1) : sockets.find(entry => entry.record.id === Number(which)));
-  http.createServer((req, res) => {
+  const control = http.createServer((req, res) => {
+    if (req.headers['x-fake-token'] !== token) {
+      res.writeHead(403);
+      return res.end();
+    }
     let body = '';
     req.on('data', chunk => { body += chunk; });
     req.on('end', () => {
@@ -84,6 +92,15 @@ if (port) {
           authStateCalls,
           sockets: sockets.map(({ record, socket }) => ({ ...record, listeners: socket.ev.listenerCount('connection.update') }))
         });
+      }
+      if (req.method === 'POST' && req.url === '/shutdown') {
+        // Para de aceitar conexões antes de responder (a porta já está liberada quando o teste
+        // recebe a resposta); as conexões abertas são encerradas logo depois da resposta.
+        control.close();
+        control.closeIdleConnections();
+        res.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
+        res.end(JSON.stringify({ closed: true }), () => control.closeAllConnections());
+        return;
       }
       const input = body ? JSON.parse(body) : {};
       const target = pick(input.socket ?? 'last');
@@ -98,5 +115,7 @@ if (port) {
       }
       reply(404, { error: 'rota desconhecida' });
     });
-  }).listen(port, '127.0.0.1');
+  });
+  control.listen(port, '127.0.0.1');
+  control.unref();
 }
