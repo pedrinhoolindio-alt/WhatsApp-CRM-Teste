@@ -42,7 +42,7 @@ import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessa
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import { formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
 import { publicWhatsAppError, WHATSAPP_PUBLIC_ERRORS } from './src/whatsapp/public-error.js';
-import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, verifyOwnerReauth, type CrmUser } from './src/auth.js';
+import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, verifyOwnerReauth, changePassword, configureUserAccounts, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
 import { UsersStore } from './src/accounts/users-store.js';
 import { accountRoutes } from './src/accounts/routes.js';
 import { AuditLog } from './src/ops/audit-log.js';
@@ -120,6 +120,7 @@ const requireAuth: express.RequestHandler = AUTH_DISABLED
 app.get('/api/auth/options', authOptions);
 app.post('/api/auth/login', loginUser);
 app.post('/api/auth/logout', logoutUser);
+app.post('/api/auth/change-password', (req, res) => AUTH_DISABLED ? res.status(400).json({ error: 'Indisponível no modo de pré-visualização.' }) : changePassword(req, res));
 app.get('/api/auth/me', (req, res, next) => AUTH_DISABLED ? res.json({ user: PREVIEW_USER }) : whoAmI(req, res));
 app.get('/api/users', requireAuth, listUsers);
 app.post('/api/users', requireAuth, createUser);
@@ -805,12 +806,13 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
   res.json({ ok: true });
 });
 
-// F1.8 (ADR-002, PR 2b): contas dos atendentes, geridas só pelo administrador geral. O
+// F1.8 (ADR-002, PR 2b/3): contas dos usuários, geridas só pelo administrador geral. O
 // arquivo é lido na partida: corrompido ou fora do schema, o CRM não sobe (falha fechada).
-// As contas ainda não fazem login (PR 3).
+// As contas fazem login (PR 3), mas só acessam os dados do CRM quando o PR 4 aplicar as permissões.
 const usersStore = new UsersStore(path.join(DATA_DIR, 'users.json'), { ownerEmail: process.env.CRM_OWNER_EMAIL || '' });
 const auditLog = new AuditLog(path.join(DATA_DIR, 'audit'));
-app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth }));
+configureUserAccounts({ users: usersStore, audit: auditLog });
+app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth, sessions: { revoke: revokeUserSessions, unlock: unlockAccount } }));
 app.use(conversationRoutes({ conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations }));
 app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation }));
 

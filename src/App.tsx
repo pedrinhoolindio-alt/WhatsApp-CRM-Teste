@@ -781,7 +781,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   );
 }
 
-type AuthUser = { id: string; name: string; email: string; role: 'admin' | 'supervisor' | 'agent'; active: boolean };
+type AuthUser = { id: string; name: string; email: string; role: 'admin' | 'supervisor' | 'agent'; active: boolean; kind?: 'user'; mustChangePassword?: boolean };
 
 export default function App() {
   const previewAuthDisabled = __CRM_DEV_AUTH_BYPASS__;
@@ -862,5 +862,64 @@ export default function App() {
       </form>
     </main>
   );
+  // F1.8 (ADR-002, PR 3): conta de usuário. Primeiro troca a senha temporária; depois aguarda
+  // o PR 4 liberar os atendimentos (o servidor recusa os dados até lá).
+  if (user.kind === 'user') return <UserAccountGate user={user} onUserChange={setUser} onLogout={signOut}/>;
   return <CRMApp user={user} onLogout={signOut}/>;
+}
+
+const gateInput: React.CSSProperties = {width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:16};
+
+function UserAccountGate({ user, onUserChange, onLogout }: { user: AuthUser; onUserChange: (user: AuthUser) => void; onLogout: () => void }) {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault(); setError('');
+    if (newPassword !== confirmation) { setError('A confirmação não confere com a nova senha.'); return; }
+    setBusy(true);
+    try {
+      const response = await fetch('/api/auth/change-password', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword, newPassword })
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(data?.error || 'Não foi possível trocar a senha.');
+      setCurrentPassword(''); setNewPassword(''); setConfirmation('');
+      onUserChange(data.user as AuthUser);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível trocar a senha.'); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <main style={{minHeight:'100vh',display:'grid',placeItems:'center',background:'radial-gradient(circle at top,#1d3b67,#0b1220 65%)',padding:24,color:'#fff'}}>
+      <section style={{width:'100%',maxWidth:440,boxSizing:'border-box',background:'#111c2e',border:'1px solid #2b3b55',borderRadius:18,padding:32,boxShadow:'0 24px 80px #0006'}}>
+        <div style={{display:'flex',alignItems:'center',gap:12,marginBottom:22}}><div style={{background:'#2458e6',borderRadius:12,padding:12}}><MessageCircle size={26}/></div><div><h1 style={{fontSize:23,margin:0}}>ConversaCRM</h1><small style={{color:'#9fb0c8'}}>{user.name}</small></div></div>
+        {user.mustChangePassword ? (
+          <form onSubmit={submit}>
+            <h2 style={{fontSize:19,marginBottom:8}}>Crie a sua senha</h2>
+            <p style={{color:'#9fb0c8',fontSize:14,marginBottom:20}}>Você entrou com uma senha temporária. Escolha uma senha pessoal com pelo menos 12 caracteres, que não seja comum nem contenha seu nome ou e-mail.</p>
+            <label style={{display:'block',fontSize:13,marginBottom:7}}>Senha temporária</label>
+            <input type="password" required autoComplete="current-password" value={currentPassword} onChange={e=>setCurrentPassword(e.target.value)} style={gateInput}/>
+            <label style={{display:'block',fontSize:13,marginBottom:7}}>Nova senha</label>
+            <input type="password" required minLength={12} autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} style={gateInput}/>
+            <label style={{display:'block',fontSize:13,marginBottom:7}}>Repita a nova senha</label>
+            <input type="password" required minLength={12} autoComplete="new-password" value={confirmation} onChange={e=>setConfirmation(e.target.value)} style={gateInput}/>
+            {error && <p role="alert" style={{color:'#ff8c8c',fontSize:13}}>{error}</p>}
+            <button type="submit" disabled={busy} style={{width:'100%',padding:14,border:0,borderRadius:9,background:'#2458e6',color:'#fff',fontWeight:700,cursor:'pointer'}}>{busy ? 'Salvando...' : 'Salvar nova senha'}</button>
+          </form>
+        ) : (
+          <div>
+            <h2 style={{fontSize:19,marginBottom:8}}>Conta pronta</h2>
+            <p style={{color:'#9fb0c8',fontSize:14,marginBottom:20}}>Sua senha está definida. O acesso aos atendimentos será liberado pelo administrador na próxima etapa do sistema.</p>
+          </div>
+        )}
+        <button type="button" onClick={onLogout} style={{width:'100%',marginTop:14,padding:12,border:'1px solid #40516b',borderRadius:9,background:'transparent',color:'#fff',cursor:'pointer'}}>Sair</button>
+      </section>
+    </main>
+  );
 }

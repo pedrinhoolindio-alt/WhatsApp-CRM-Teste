@@ -8,8 +8,11 @@
 // - Cada alteração grava a intenção na auditoria ANTES de executar; sem auditoria, nada muda (503).
 // - A senha temporária volta só na resposta da criação/redefinição (Cache-Control: no-store) e
 //   nunca entra em log nem na auditoria.
-// - As contas ainda não entram no CRM: o login de atendentes é o PR 3. Por isso GET /api/users
-//   (lista para transferência) continua vazio.
+// - PR 3: desativar, redefinir a senha e mudar permissões encerram na hora as sessões da conta
+//   (além da credentialVersion, que já as invalida). O administrador também pode encerrar as
+//   sessões de uma conta e zerar a espera do limite de tentativas dela.
+// - As contas ainda não acessam os dados do CRM (PR 4). Por isso GET /api/users (lista para
+//   transferência) continua vazio.
 import express from 'express';
 import { currentUser, type ReauthResult } from '../auth.js';
 import { InvalidPermissionsError, PERMISSIONS, PERMISSION_LABELS, PERMISSION_REQUIRES, PERMISSION_TEMPLATES } from '../domain/access-contract.js';
@@ -20,6 +23,8 @@ export type AccountRoutesDeps = {
   users: UsersStore;
   audit: AuditLog;
   reauth: (req: express.Request) => ReauthResult;
+  /** Sessões de login (src/auth.ts): encerrar as de uma conta e zerar o limite de tentativas. */
+  sessions: { revoke: (userId: string) => number; unlock: (email: string) => boolean };
 };
 
 const ACCOUNT_ERROR_STATUS: Record<AccountError['code'], number> = {
@@ -31,7 +36,7 @@ const ACCOUNT_ERROR_STATUS: Record<AccountError['code'], number> = {
   busy: 503
 };
 
-export function accountRoutes({ users, audit, reauth }: AccountRoutesDeps) {
+export function accountRoutes({ users, audit, reauth, sessions }: AccountRoutesDeps) {
   const router = express.Router();
 
   function actorOf(req: express.Request): AuditActor {
@@ -124,6 +129,7 @@ export function accountRoutes({ users, audit, reauth }: AccountRoutesDeps) {
     if (!confirmed(req, res, 'accounts.permissions', req.params.id)) return;
     return audited(req, res, 'accounts.permissions', req.params.id, 200, () => {
       const { user, before } = users.setPermissions(req.params.id, req.body?.permissions);
+      sessions.revoke(user.id);
       return { body: { user }, details: { permissionsBefore: before, permissionsAfter: user.permissions, credentialVersion: user.credentialVersion } };
     });
   });
@@ -131,6 +137,7 @@ export function accountRoutes({ users, audit, reauth }: AccountRoutesDeps) {
   router.post('/api/admin/users/:id/deactivate', (req, res) => {
     return audited(req, res, 'accounts.deactivate', req.params.id, 200, () => {
       const user = users.setActive(req.params.id, false);
+      sessions.revoke(user.id);
       return { body: { user }, details: { active: false, credentialVersion: user.credentialVersion } };
     });
   });
@@ -147,7 +154,27 @@ export function accountRoutes({ users, audit, reauth }: AccountRoutesDeps) {
     if (!confirmed(req, res, 'accounts.reset_password', req.params.id)) return;
     return audited(req, res, 'accounts.reset_password', req.params.id, 200, () => {
       const { user, temporaryPassword } = users.resetPassword(req.params.id);
+      sessions.revoke(user.id);
       return { body: { user, temporaryPassword }, details: { credentialVersion: user.credentialVersion } };
+    });
+  });
+
+  // Encerrar sessões corta acesso: sem confirmação, como desativar.
+  router.post('/api/admin/users/:id/revoke-sessions', (req, res) => {
+    return audited(req, res, 'accounts.revoke_sessions', req.params.id, 200, () => {
+      const user = users.get(req.params.id);
+      if (!user) throw new AccountError('not_found', 'Conta não encontrada.');
+      return { body: { user, revoked: sessions.revoke(user.id) } };
+    });
+  });
+
+  // Zerar a espera devolve tentativas de senha: pede confirmação, como reativar.
+  router.post('/api/admin/users/:id/unlock', (req, res) => {
+    if (!confirmed(req, res, 'accounts.unlock', req.params.id)) return;
+    return audited(req, res, 'accounts.unlock', req.params.id, 200, () => {
+      const user = users.get(req.params.id);
+      if (!user) throw new AccountError('not_found', 'Conta não encontrada.');
+      return { body: { user, unlocked: sessions.unlock(user.email) } };
     });
   });
 

@@ -357,6 +357,34 @@ export class UsersStore {
       return { user: toPublicUser(user), temporaryPassword };
     });
   }
+
+  /**
+   * Troca de senha pelo próprio usuário (PR 3). Quem chama já conferiu a senha atual. A nova
+   * passa pela política (password-policy.ts), encerra a senha temporária e incrementa a
+   * credentialVersion, o que derruba as outras sessões da conta.
+   */
+  changePassword(id: string, newPassword: string): PublicUser {
+    const current = this.get(id);
+    if (!current) throw new AccountError('not_found', 'Conta não encontrada.');
+    assertStrongPassword(newPassword, { email: current.email, name: current.name });
+    const passwordHash = hashOwnerPassword(newPassword);
+    return this.mutate(users => {
+      const user = this.find(users, id);
+      user.passwordHash = passwordHash;
+      user.mustChangePassword = false;
+      user.tempPasswordExpiresAt = null;
+      this.touch(user, true);
+      return toPublicUser(user);
+    });
+  }
+
+  /** A senha informada é a atual desta conta? (mesmas regras de verifyPassword). */
+  checkCurrentPassword(id: string, password: string): boolean {
+    const user = this.fresh().find(u => u.id === id);
+    // verifyPassword roda o scrypt mesmo sem conta, então o tempo não muda.
+    const checked = this.verifyPassword(user?.email ?? '', password);
+    return !!user && checked?.id === id;
+  }
 }
 
 // Hash de uma senha que ninguém conhece, para igualar o tempo quando o e-mail não existe.
