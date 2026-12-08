@@ -99,6 +99,14 @@ export function runRepositoryContract(name, factory) {
         assert.equal((await repos.messages.append(ctxA, { ...msg, id: 'm2' })).created, false);
         assert.equal((await repos.messages.listByConversation(ctxA, 'chat-1')).items.length, 1);
       });
+      test('listAll devolve só a organização do contexto, em ordem de gravação', async () => {
+        const base = { externalId: '', direction: 'inbound', text: 'oi', attachmentId: null, status: 'received' };
+        await repos.messages.append(ctxA, { ...base, id: 'b', conversationId: 'chat-2', externalId: 'b', createdAt: '2026-01-02T00:00:00.000Z' });
+        await repos.messages.append(ctxA, { ...base, id: 'a', conversationId: 'chat-1', externalId: 'a', createdAt: '2026-01-01T00:00:00.000Z' });
+        await repos.messages.append(ctxB, { ...base, id: 'c', conversationId: 'chat-1', externalId: 'c', createdAt: '2026-01-01T00:00:00.000Z' });
+        assert.deepEqual((await repos.messages.listAll(ctxA)).map(m => m.id), ['a', 'b']);
+        assert.deepEqual((await repos.messages.listAll(ctxB)).map(m => m.id), ['c']);
+      });
       test('chave de idempotência repetida dentro do prazo é duplicata; expirada pode recomeçar', async () => {
         const t = Date.parse(now);
         assert.equal(await repos.idempotency.begin(ctxA, 'flow:new-lead:123', t, 60_000), 'started');

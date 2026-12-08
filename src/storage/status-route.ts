@@ -3,15 +3,16 @@
 // A resposta nunca inclui a URL do fluxo.
 import type { Request, Response } from 'express';
 import type { StorageRuntime } from './bootstrap.js';
+import type { RestoreStatus } from './spreadsheet-restore.js';
 
 type UserLike = { role?: string } | undefined;
 
-export function storageStatusHandler(storage: Pick<StorageRuntime, 'mirror'>, currentUser: (req: Request) => UserLike) {
+export function storageStatusHandler(storage: Pick<StorageRuntime, 'mirror'>, currentUser: (req: Request) => UserLike, restore?: () => RestoreStatus) {
   return (req: Request, res: Response) => {
     const user = currentUser(req);
     if (!user) return res.status(401).json({ error: 'Sessão expirada. Entre novamente.' });
     if (user.role !== 'admin') return res.status(403).json({ error: 'Somente o administrador pode ver o armazenamento.' });
     if (!storage.mirror) return res.json({ backend: 'legacy' });
-    return res.json(storage.mirror.status());
+    return res.json(restore ? { ...storage.mirror.status(), restore: restore() } : storage.mirror.status());
   };
 }

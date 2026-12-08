@@ -124,6 +124,10 @@ export class ExcelMessageRepository implements MessageRepository {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return paginate(rows, page);
   }
+  async listAll(ctx: ActorContext) {
+    // sort é estável: mensagens com o mesmo createdAt ficam na ordem em que foram gravadas.
+    return (await rowsOf(this.table, ctx)).map(toMessage).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
   async updateStatus(ctx: ActorContext, externalId: string, status: MessageRecord['status']) {
     await this.table.exclusive(async () => {
       for (const row of await rowsOf(this.table, ctx)) {

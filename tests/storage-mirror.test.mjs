@@ -414,6 +414,9 @@ describe('GET /api/storage/status no servidor real', () => {
       assert.equal(res.status, 200);
       const text = JSON.stringify(await json(res));
       assert.match(text, /"backend":"planilhas"/);
+      // Leitura do histórico na partida (P-B): aparece no status e não segura o CRM.
+      assert.match(text, /"restore":\{"state":"(lendo|falhou|ok)"/);
+      assert.equal((await fetch(srv.base + '/api/conversations')).status, 200);
       assert.ok(!text.includes('sig=') && !text.includes('fluxo.exemplo'));
       assert.ok(!srv.output.includes('sig=') && !srv.output.includes('assinatura-ficticia'), 'URL fora do log');
     } finally { await srv.stop(); }
