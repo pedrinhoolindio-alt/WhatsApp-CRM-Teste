@@ -16,6 +16,19 @@ export type ConversationRoutesDeps = {
 export function conversationRoutes({ conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations }: ConversationRoutesDeps) {
   const router = express.Router();
 
+  // F1.6: se a gravação falhar, a memória já voltou ao estado do disco; responde erro sem
+  // emitir histórico novo e sem expor detalhes do sistema de arquivos.
+  function saved(res: express.Response) {
+    try {
+      saveAssignments();
+      return true;
+    } catch (error) {
+      console.error('[CRM][assignments] Falha ao gravar atendimento:', error);
+      res.status(500).json({ error: 'Não foi possível salvar o atendimento. Tente novamente.' });
+      return false;
+    }
+  }
+
   router.get('/api/conversations', (req, res) => {
     res.json(visibleConversations(currentUser(req)));
   });
@@ -27,7 +40,8 @@ export function conversationRoutes({ conversations, assignments, saveAssignments
     const current = assignments.get(conversation.id);
     if (current?.assignedTo && current.assignedTo !== actor.id && actor.role === 'agent') return res.status(409).json({ error: 'Este atendimento já está com outro atendente.' });
     assignments.set(conversation.id, { assignedTo: actor.id, assignedName: actor.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
-    saveAssignments(); emitConversationHistory();
+    if (!saved(res)) return;
+    emitConversationHistory();
     return res.json({ ok: true, conversation: withAssignment(conversation) });
   });
 
@@ -43,7 +57,8 @@ export function conversationRoutes({ conversations, assignments, saveAssignments
       if (!target || target.role !== 'agent') return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
       assignments.set(conversation.id, { assignedTo: target.id, assignedName: target.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
     }
-    saveAssignments(); emitConversationHistory();
+    if (!saved(res)) return;
+    emitConversationHistory();
     return res.json({ ok: true, conversation: withAssignment(conversation) });
   });
 
@@ -56,7 +71,8 @@ export function conversationRoutes({ conversations, assignments, saveAssignments
     const status = req.body?.status;
     if (!['in_progress', 'waiting', 'closed', 'queue'].includes(status)) return res.status(400).json({ error: 'Status inválido.' });
     assignments.set(conversation.id, { assignedTo: current?.assignedTo ?? null, assignedName: current?.assignedName ?? null, assignedAt: current?.assignedAt ?? null, status });
-    saveAssignments(); emitConversationHistory();
+    if (!saved(res)) return;
+    emitConversationHistory();
     return res.json({ ok: true, conversation: withAssignment(conversation) });
   });
 

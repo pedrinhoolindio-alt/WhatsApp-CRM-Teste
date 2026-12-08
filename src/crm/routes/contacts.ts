@@ -3,6 +3,7 @@
 import express from 'express';
 import { currentUser, type CrmUser } from '../../auth.js';
 import { contactKey } from '../stores.js';
+import { publicErrorMessage } from '../durable.js';
 import { phoneFromJid, formatTime } from '../../whatsapp/messages.js';
 import type { StoredContact, StoredConversation } from '../types.js';
 
@@ -59,7 +60,7 @@ export function contactRoutes({ whatsapp, contacts, conversations, upsertContact
       res.json({ ok: true, jid, phone, name: displayName, whatsappName: saved.whatsappName });
     } catch (error) {
       console.error('[CRM][contacts/start] Falha ao iniciar conversa:', error);
-      res.status(502).json({ error: error instanceof Error ? error.message : 'Não foi possível validar o número no WhatsApp.' });
+      res.status(502).json({ error: publicErrorMessage(error, 'Não foi possível validar o número no WhatsApp.') });
     }
   });
 
@@ -144,7 +145,7 @@ export function contactRoutes({ whatsapp, contacts, conversations, upsertContact
       res.json({ ok: true, contact: updated, name: displayName, phone: updated.phone });
     } catch (error) {
       console.error('[CRM][contacts] Falha ao validar/salvar cadastro:', error);
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Não foi possível salvar o contato.' });
+      res.status(500).json({ error: publicErrorMessage(error, 'Não foi possível salvar o contato.') });
     }
   });
 

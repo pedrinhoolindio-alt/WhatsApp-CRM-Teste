@@ -7,6 +7,7 @@ import { randomUUID } from 'crypto';
 import { currentUser, type CrmUser } from '../../auth.js';
 import { validRecipientJid, sanitizeIncomingFilename, extensionForIncomingMedia, toPublicMediaAttachment } from '../../whatsapp/messages.js';
 import { cacheMessageForRetry } from '../../whatsapp/retry-cache.js';
+import { publicErrorMessage } from '../durable.js';
 import type { MediaKind, StoredConversation, StoredMediaAttachment } from '../types.js';
 import type { WhatsAppAccess } from './contacts.js';
 
@@ -70,7 +71,7 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
         throw error;
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Não foi possível enviar o arquivo.';
+      const message = publicErrorMessage(error, 'Não foi possível enviar o arquivo.');
       console.error('[WhatsApp][send-media] Falha no envio:', error);
       return res.status(502).json({ error: message });
     }
@@ -117,7 +118,7 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
       if (!sent?.key?.id) return res.status(502).json({ error: 'O WhatsApp não confirmou o envio da mensagem.' });
       res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp' });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Não foi possível enviar a mensagem.';
+      const message = publicErrorMessage(error, 'Não foi possível enviar a mensagem.');
       console.error('[WhatsApp][send] Falha ao resolver ou enviar destinatário:', error);
       res.status(502).json({ error: message });
     }

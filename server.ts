@@ -30,6 +30,7 @@ import { messageRoutes } from './src/crm/routes/messages.js';
 import { loadAssignmentsFile, saveAssignmentsFile, loadContactsFile, persistContactsFile, upsertContactIn, loadMediaIndexFile, persistMediaIndexFile } from './src/crm/stores.js';
 import { createRecipientResolver } from './src/whatsapp/recipient.js';
 import { createIncomingHandlers } from './src/whatsapp/incoming.js';
+import { persistOrRevert, publicErrorMessage } from './src/crm/durable.js';
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import { formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
@@ -123,7 +124,13 @@ const conversations = new Map<string, StoredConversation>();
 const ASSIGNMENTS_FILE = path.join(process.env.CRM_DATA_DIR || path.join(__dirname, 'data'), 'conversation-assignments.json');
 const assignments = new Map<string, AssignmentRecord>();
 function loadAssignments() { loadAssignmentsFile(ASSIGNMENTS_FILE, assignments); }
-function saveAssignments() { saveAssignmentsFile(ASSIGNMENTS_FILE, assignments); }
+function saveAssignments() {
+  persistOrRevert(
+    () => saveAssignmentsFile(ASSIGNMENTS_FILE, assignments),
+    () => { assignments.clear(); loadAssignments(); },
+    'assignments'
+  );
+}
 function withAssignment(conversation: StoredConversation): StoredConversation {
   const a = assignments.get(conversation.id);
   return { ...conversation, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue' };
@@ -157,7 +164,13 @@ const contacts = new Map<string, StoredContact>();
 const mediaFiles = new Map<string, StoredMediaAttachment>();
 const processingIncomingMessageIds = new Set<string>();
 
-function persistContacts() { persistContactsFile(CONTACTS_FILE, contacts); }
+function persistContacts() {
+  persistOrRevert(
+    () => persistContactsFile(CONTACTS_FILE, contacts),
+    () => { contacts.clear(); loadContactsFile(CONTACTS_FILE, contacts); },
+    'contacts'
+  );
+}
 
 function upsertContact(input: { jid: string; phone?: string; whatsappName?: string }) {
   const contact = upsertContactIn(contacts, input);
@@ -323,9 +336,21 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       });
     }
 
-    const syncWhatsAppContacts = (items: any[]) => syncContacts(items, { contacts, conversations, persistContacts, emitConversationEvent });
+    // F1.6: falha ao gravar contatos não pode derrubar o tratamento de eventos do Baileys;
+    // a memória já volta ao estado do disco em persistContacts.
+    const syncWhatsAppContacts = (items: any[]) => {
+      try {
+        syncContacts(items, { contacts, conversations, persistContacts, emitConversationEvent });
+      } catch (error) {
+        console.error('[CRM][contacts] Falha ao gravar contatos sincronizados do WhatsApp:', publicErrorMessage(error, 'erro de gravação'));
+      }
+    };
 
-    clearOwnWhatsAppName(state.creds.me, { contacts, conversations, persistContacts, emitConversationEvent });
+    try {
+      clearOwnWhatsAppName(state.creds.me, { contacts, conversations, persistContacts, emitConversationEvent });
+    } catch (error) {
+      console.error('[CRM][contacts] Falha ao gravar limpeza do nome da própria conta:', publicErrorMessage(error, 'erro de gravação'));
+    }
 
     currentSocket.ev.on('contacts.upsert', (items: any[]) => syncWhatsAppContacts(items));
     currentSocket.ev.on('contacts.update', (items: any[]) => syncWhatsAppContacts(items));
