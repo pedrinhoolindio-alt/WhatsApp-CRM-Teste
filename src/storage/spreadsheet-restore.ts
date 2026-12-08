@@ -85,6 +85,7 @@ export async function readHistoryFromSpreadsheets(
     seen.add(key);
     list.push({ id: row.externalId, fromMe: row.direction === 'outbound', text: row.text, createdAt: row.createdAt, attachmentId: row.attachmentId });
   }
+  for (const [id, list] of grouped) grouped.set(id, sortByTime(list, m => m.createdAt));
 
   return {
     conversations: conversationRows.map(row => ({
@@ -101,9 +102,29 @@ export async function readHistoryFromSpreadsheets(
 type ConversationLike<M extends { id: string }> = { id: string; messages: M[] };
 
 /**
+ * F1.6: ordena pelo horário, de forma estável e determinística (empate mantém a ordem recebida).
+ * Item sem horário válido (histórico antigo) não impede a ordenação dos demais: ele herda o
+ * horário do item com horário que o precede na lista recebida e continua logo depois dele;
+ * sem nenhum antes, fica no início. Assim nada ganha uma posição inventada e as mensagens
+ * com horário são encaixadas pelo horário mesmo com legado no meio.
+ */
+export function sortByTime<T>(items: T[], timeOf: (item: T) => string | undefined | null): T[] {
+  let anchor = Number.NEGATIVE_INFINITY;
+  const keyed = items.map((item, index) => {
+    const value = timeOf(item);
+    const time = typeof value === 'string' ? Date.parse(value) : NaN;
+    if (Number.isFinite(time)) anchor = time;
+    return { item, index, t: anchor };
+  });
+  return keyed.sort((a, b) => (a.t === b.t ? a.index - b.index : a.t < b.t ? -1 : 1)).map(entry => entry.item);
+}
+
+/**
  * Junta o histórico lido com o que já está em memória.
- * - Conversa que já existe: mantém tudo que está em memória e coloca ANTES as mensagens da
- *   planilha que ainda não estão lá (pelo id), na ordem da planilha.
+ * - Conversa que já existe: mantém tudo que está em memória (a versão em memória vence) e
+ *   acrescenta as mensagens da planilha que ainda não estão lá (pelo id). As da planilha
+ *   entram antes e, com `timeOf`, a lista final é ordenada por `sortByTime` (F1.6): quem tem
+ *   horário vai para a posição do horário; quem não tem fica logo depois da anterior.
  * - Conversa nova: entra antes das que já existem, da mais antiga para a mais recente,
  *   para que as conversas que chegaram depois da partida continuem no fim da lista.
  * Altera `current` no lugar (o servidor guarda as conversas num Map constante).
@@ -112,7 +133,8 @@ export function mergeRestoredHistory<M extends { id: string }, C extends Convers
   current: Map<string, C>,
   restored: RestoredConversation[],
   toConversation: (conversation: RestoredConversation, messages: M[]) => C,
-  toMessage: (message: RestoredMessage) => M
+  toMessage: (message: RestoredMessage) => M,
+  timeOf?: (message: M) => string | undefined | null
 ): { conversationsAdded: number; messagesAdded: number } {
   let conversationsAdded = 0;
   let messagesAdded = 0;
@@ -123,7 +145,9 @@ export function mergeRestoredHistory<M extends { id: string }, C extends Convers
       const known = new Set(existing.messages.map(m => m.id));
       const missing = conversation.messages.filter(m => !known.has(m.id)).map(toMessage);
       if (missing.length) {
-        existing.messages = [...missing, ...existing.messages];
+        const merged = [...missing, ...existing.messages];
+        // F1.6: mensagens que chegaram durante a restauração ficam na posição do seu horário.
+        existing.messages = timeOf ? sortByTime(merged, timeOf) : merged;
         messagesAdded += missing.length;
       }
       continue;

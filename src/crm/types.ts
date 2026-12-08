@@ -24,6 +24,8 @@ export type StoredMessage = {
   fromMe: boolean;
   text: string;
   time: string;
+  /** F1.6: momento real da mensagem (ISO 8601), usado para ordenar e para o espelho. */
+  at?: string;
   attachment?: PublicMediaAttachment;
   attachmentError?: string;
 };

@@ -26,7 +26,7 @@ import { FlowActionMissingError } from './onedrive/power-automate.js';
 import { AttachmentConflictError } from './onedrive/repositories.js';
 
 export type MirrorContact = { id: string; jid: string; phone: string; whatsappName: string; crmName: string; updatedAt: string };
-export type MirrorMessage = { id: string; fromMe: boolean; text: string; attachmentId?: string | null };
+export type MirrorMessage = { id: string; fromMe: boolean; text: string; attachmentId?: string | null; at?: string | null };
 export type MirrorConversation = {
   id: string; name: string; phone: string; lastMessage: string;
   status: ConversationStatus; assignedTo: string | null; assignedName: string | null; assignedAt: string | null;
@@ -99,6 +99,11 @@ export type SpreadsheetMirrorOptions = {
   readFile?: (filePath: string) => Uint8Array;
   log?: (message: string) => void;
 };
+
+/** Aceita só data ISO completa e válida (o espelho não grava texto livre como horário). */
+function isIsoInstant(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
+}
 
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 32);
 
@@ -429,7 +434,8 @@ export class SpreadsheetMirror {
       id: message.id, conversationId, externalId: message.id,
       direction: message.fromMe ? 'outbound' : 'inbound', text: message.text,
       attachmentId: message.attachmentId ?? null, status: message.fromMe ? 'sent' : 'received',
-      createdAt: this.stamp('m:' + key, '')
+      // F1.6: horário real da mensagem quando conhecido; senão, o momento da cópia (como antes).
+      createdAt: isIsoInstant(message.at) ? message.at : this.stamp('m:' + key, '')
     });
     this.state.messages.push(key);
   }
