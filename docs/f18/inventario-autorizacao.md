@@ -63,7 +63,7 @@ O servidor **não recebe** eventos do cliente: só emite.
 | whatsapp:status | todos os sockets autenticados | `{connected, connecting}` |
 | whatsapp:connected | todos | sem dados |
 | whatsapp:disconnected | todos | motivo (texto) |
-| whatsapp:error | todos | `err.message` (pode expor detalhe técnico; ver divergência D5) |
+| whatsapp:error | todos (QR: só admin) | texto fixo, sem detalhe técnico (D5 corrigida) |
 | whatsapp:qr | só admin | QR de pareamento (sensível) |
 | whatsapp:history | cada socket, filtrado por usuário | conversas visíveis; na conexão e a cada mudança |
 | whatsapp:message | sockets que podem ver a conversa | mensagem |
@@ -117,8 +117,10 @@ O servidor **não recebe** eventos do cliente: só emite.
   (`tests/f18-envio-destino.test.mjs`).
 - **D4** Ramos de código para `agent`/`supervisor` continuam ativos no código (inalcançáveis hoje).
   Ficam até a decisão sobre multioperador; não foram removidos para não misturar escopo.
-- **D5** `whatsapp:error` vai para todos os sockets com `err.message` cru.
-  Hoje só existe o proprietário, então não há vazamento entre usuários.
+- **D5** `whatsapp:error` ia para todos os sockets com `err.message` cru. **Corrigida** em PR próprio:
+  o evento (e a resposta 500 de `POST /api/whatsapp/connect`) leva texto fixo de
+  `src/whatsapp/public-error.ts`; o detalhe fica só no log. Exceção: o aviso da trava da sessão,
+  que já é escrito para o usuário (`tests/f18-erros-whatsapp.test.mjs`).
 - **D6** O cliente escuta `whatsapp:connecting`, que o servidor não emite (o estado vem em `whatsapp:status`).
 - **D7** `GET` com origem não permitida não é barrado pelo `originGuard` (só mutações). O CORS impede
   o navegador de ler a resposta, e o cookie é `SameSite`; registrado para conhecimento.
@@ -127,4 +129,4 @@ O servidor **não recebe** eventos do cliente: só emite.
 
 - Testes rodam com o dublê do Baileys e dados fictícios (`5585999990001`); nenhuma conta real.
 - Não cobre o frontend além do Kanban, nem as planilhas/Power Automate.
-- O inventário em si não muda comportamento; D2 e D3 foram corrigidas em PRs próprios, e D5 fica para PR próprio, com justificativa.
+- O inventário em si não muda comportamento; D2, D3 e D5 foram corrigidas em PRs próprios, cada um com teste de regressão.
