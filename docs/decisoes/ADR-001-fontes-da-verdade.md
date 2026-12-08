@@ -25,6 +25,12 @@ O armazenamento é híbrido e não equivale a um banco transacional:
 5. **Banco transacional futuro:** não está escolhido neste ADR. PostgreSQL, Dataverse, Azure SQL ou outra opção exigem comparação e decisão explícita própria antes de implementação.
 6. **Sessão Baileys:** continua local no host, separada dos dados do CRM; não deve ser copiada para Excel/OneDrive nem incluída em backup comum sem procedimento específico de segredo.
 
+## Controles F1.6 já aplicados
+
+Os três arquivos JSON locais (`contacts.json`, `conversation-assignments.json` e `media-index.json`) são carregados de forma fail-closed: ausência é permitida, mas falha de leitura, JSON inválido, raiz com tipo incorreto ou registro fora do contrato interrompe a inicialização. O arquivo problemático permanece intacto no caminho original; o CRM não inicia com coleção vazia que possa sobrescrevê-lo.
+
+As gravações desses arquivos usam temporário no mesmo diretório, modo `0600`, `fsync` do conteúdo e `rename` atômico; quando suportado, também sincronizam o diretório. Isso reduz risco de arquivo parcial, mas não substitui backup nem protege contra falha física do disco.
+
 ## Consequências e limites
 
 - Se o diretório de dados local for perdido, contatos, atribuições e índice de anexos dependem dos arquivos locais; a disponibilidade do espelho pode ajudar apenas nos domínios que ele copia.
