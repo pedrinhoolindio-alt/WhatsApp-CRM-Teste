@@ -21,11 +21,16 @@ describe('modo desenvolvimento com bypass explicitamente habilitado', () => {
   before(async () => { srv = await startServer({ env: { NODE_ENV: 'development', CRM_DEV_AUTH_BYPASS: 'true' } }); });
   after(async () => { await srv?.stop(); });
 
-  test('GET /api/health é público e informa WhatsApp desconectado', async () => {
+  test('GET /api/health é público e só informa que o processo está vivo (S1)', async () => {
     const res = await fetch(srv.base + '/api/health');
     assert.equal(res.status, 200);
+    assert.deepEqual(await json(res), { ok: true });
+  });
+
+  test('GET /api/whatsapp/status (admin) informa WhatsApp desconectado', async () => {
+    const res = await fetch(srv.base + '/api/whatsapp/status');
+    assert.equal(res.status, 200);
     const body = await json(res);
-    assert.equal(body.ok, true);
     assert.equal(body.connected, false);
     assert.equal(body.connecting, false);
     assert.equal(body.hasQr, false);

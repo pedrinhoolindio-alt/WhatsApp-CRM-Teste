@@ -23,6 +23,10 @@ import { storageStatusHandler } from './src/storage/status-route.js';
 import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
 import { authenticateRequest, authenticateSocket, initAuthStore, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
 
+// S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
+// usuário do serviço: arquivos 0600 e pastas 0700.
+process.umask(0o077);
+
 const makeWASocket: typeof baileysMakeWASocket =
   typeof baileysMakeWASocket === 'function'
     ? baileysMakeWASocket
@@ -64,6 +68,20 @@ app.use('/api', (req, res, next) => {
 
 const PORT = Number(process.env.PORT || 3000);
 const AUTH_DIR = process.env.WHATSAPP_AUTH_DIR || path.join(__dirname, '.baileys_auth');
+
+// S2/S8: pastas de dados e da sessão do WhatsApp fechadas (0700) já na partida, inclusive as
+// que já existiam com permissão aberta; arquivos soltos nelas passam a 0600.
+function restrictDirectory(dir: string) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isFile()) fs.chmodSync(path.join(dir, entry.name), 0o600);
+  }
+}
+{
+  const dataDir = process.env.CRM_DATA_DIR || path.join(__dirname, 'data');
+  for (const dir of [dataDir, process.env.CRM_MEDIA_DIR || path.join(dataDir, 'media'), AUTH_DIR]) restrictDirectory(dir);
+}
 
 let sock: ReturnType<typeof makeWASocket> | null = null;
 let isConnected = false;
@@ -827,8 +845,6 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       await saveCredsQueue;
     }
 
-    const advFp = String(state.creds.advSecretKey || '').slice(0, 8);
-    const identFp = Buffer.from(state.creds.signedIdentityKey.public).toString('base64').slice(0, 8);
     const version = await getBaileysVersion();
 
     if (typeof makeWASocket !== 'function') {
@@ -842,9 +858,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       authDir: AUTH_DIR,
       hadCredsFile,
       registered: Boolean(state.creds.registered),
-      meId: state.creds.me?.id || null,
-      advSecretKeyFp: advFp,
-      identityKeyFp: identFp
+      paired: Boolean(state.creds.me?.id)
     });
 
     const currentSocket = makeWASocket({
@@ -947,10 +961,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       saveCredsQueue = saveCredsQueue
         .then(async () => {
           await saveCreds();
-          console.log('[Baileys][creds.update] Credenciais salvas em', AUTH_DIR, {
-            meId: state.creds.me?.id || null,
-            advSecretKeyFp: String(state.creds.advSecretKey || '').slice(0, 8)
-          });
+          console.log('[Baileys][creds.update] Credenciais salvas.');
         })
         .catch((credErr) => {
           console.error('[Baileys][creds.update] Erro ao salvar credenciais:', credErr);
@@ -963,19 +974,11 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       const statusCode = errObj?.output?.statusCode ?? errObj?.data?.statusCode ?? errObj?.statusCode;
       const errorMessage = errObj?.message || errObj?.output?.payload?.message || '';
 
-      const qrParts = qr ? qr.split(',') : [];
-      const qrIdentityFp = qrParts[2] ? qrParts[2].slice(0, 8) : null;
-      const qrAdvFp = qrParts[3] ? qrParts[3].slice(0, 8) : null;
-
       const diag: Record<string, any> = {
         timestamp: new Date().toISOString(),
         connection: connection ?? null,
         qrGenerated: Boolean(qr),
-        qrLength: qr ? qr.length : 0,
-        qrAdvSecretFp: qrAdvFp,
-        qrIdentityFp,
-        stateAdvSecretFp: String(state.creds.advSecretKey || '').slice(0, 8),
-        stateIdentityFp: Buffer.from(state.creds.signedIdentityKey.public).toString('base64').slice(0, 8),
+        // S7: sem prefixos de chaves nem número do WhatsApp no diagnóstico e nos logs.
         statusCode: statusCode ?? null,
         disconnectReasonName: statusCode !== undefined ? DisconnectReason[statusCode] || 'UNKNOWN' : null
       };
@@ -993,7 +996,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
           latestQr = await QRCode.toDataURL(qr);
           isStarting = false;
           console.log('[Baileys][QR] QR Code gerado com sucesso (DataURL length:', latestQr.length, ')');
-          io.emit('whatsapp:qr', latestQr);
+          emitAdminEvent('whatsapp:qr', latestQr); // o QR permite parear o número: só administradores
           emitStatus();
         } catch (qrErr) {
           console.error('[Baileys][QR] Erro ao converter QR Code para DataURL:', qrErr);
@@ -1137,9 +1140,15 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
 
 app.get('/api/storage/status', storageStatusHandler(storage, currentUser));
 
+// S1: rota pública só diz que o processo está vivo. Estado e diagnóstico do WhatsApp ficam
+// em /api/whatsapp/status, que exige sessão de administrador.
 app.get('/api/health', (_req, res) => {
+  res.json({ ok: true });
+});
+
+app.get('/api/whatsapp/status', (req, res) => {
+  if (currentUser(req).role !== 'admin') return res.status(403).json({ error: 'Somente o administrador pode ver o diagnóstico do WhatsApp.' });
   res.json({
-    ok: true,
     connected: isConnected,
     connecting: isStarting,
     hasQr: Boolean(latestQr),
