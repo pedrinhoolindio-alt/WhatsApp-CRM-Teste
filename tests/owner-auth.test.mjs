@@ -204,6 +204,9 @@ describe('mapa de origens', () => {
     for (let attempt = 0; attempt < 5; attempt++) recordFailureForTests('198.18.0.1', now);
     assert.ok(retryAfterForTests('198.18.0.1', now) > 0, 'origem nova bloqueada');
     assert.equal(trackedOriginsForTests(), MAX_TRACKED_ORIGINS);
+    // Comportamento definido para o bloqueio descartado: a origem mais antiga sai do mapa e
+    // volta a ter 5 tentativas (sem 429 imediato); nenhuma outra origem é afetada.
+    assert.equal(retryAfterForTests('172.16.0.0', now), 0, 'a origem mais antiga teve o bloqueio descartado');
     // As mais recentes continuam bloqueadas; só as mais antigas foram descartadas.
     const last = total - 1;
     assert.ok(retryAfterForTests(`172.${16 + ((last >> 16) & 15)}.${(last >> 8) & 255}.${last & 255}`, now) > 0);
