@@ -10,7 +10,9 @@ import { createFakeFlow, FAKE_FLOW_URL } from './helpers/fake-flow.mjs';
 import { PowerAutomateClient, FlowTableTransport, FlowFileTransport } from '../src/storage/onedrive/power-automate.ts';
 import { createOneDriveRepositories } from '../src/storage/onedrive/repositories.ts';
 import { SpreadsheetMirror } from '../src/storage/spreadsheet-mirror.ts';
-import { readHistoryFromSpreadsheets, mergeRestoredHistory, sortByTimeWhenComplete } from '../src/storage/spreadsheet-restore.ts';
+import { readHistoryFromSpreadsheets, mergeRestoredHistory, sortByTime } from '../src/storage/spreadsheet-restore.ts';
+import { messageTimestampMs } from '../src/whatsapp/messages.ts';
+import Long from 'long';
 import { createIncomingHandlers } from '../src/whatsapp/incoming.ts';
 import { upsertContactIn } from '../src/crm/stores.ts';
 
@@ -35,11 +37,59 @@ const toMessage = m => ({ id: m.id, fromMe: m.fromMe, text: m.text, time: '', ..
 const toConversation = (c, messages) => ({ id: c.id, name: c.name, phone: c.phone, lastMessage: c.lastMessage, time: '', unread: 0, messages });
 
 describe('ordem por horário', () => {
-  test('ordena de forma estável; com algum horário inválido, mantém a ordem recebida', () => {
+  test('ordena de forma estável pelo horário', () => {
     const items = [{ id: 'b', at: T(2) }, { id: 'a', at: T(1) }, { id: 'c', at: T(2) }];
-    assert.deepEqual(sortByTimeWhenComplete(items, i => i.at).map(i => i.id), ['a', 'b', 'c']);
-    const partial = [{ id: 'b', at: T(2) }, { id: 'x', at: 'ontem' }, { id: 'a', at: T(1) }];
-    assert.deepEqual(sortByTimeWhenComplete(partial, i => i.at).map(i => i.id), ['b', 'x', 'a']);
+    assert.deepEqual(sortByTime(items, i => i.at).map(i => i.id), ['a', 'b', 'c']);
+  });
+
+  test('sem horário não trava a ordem: fica logo depois da anterior; sem anterior, no início', () => {
+    const items = [{ id: 'x0' }, { id: 'b', at: T(2) }, { id: 'x', at: 'ontem' }, { id: 'a', at: T(1) }, { id: 'c', at: T(3) }];
+    assert.deepEqual(sortByTime(items, i => i.at).map(i => i.id), ['x0', 'a', 'b', 'x', 'c']);
+    // Determinístico: ordenar de novo não muda nada.
+    const once = sortByTime(items, i => i.at);
+    assert.deepEqual(sortByTime(once, i => i.at).map(i => i.id), once.map(i => i.id));
+  });
+});
+
+describe('horário do WhatsApp (messageTimestamp)', () => {
+  test('número, Long do protobuf, texto e bigint; zero é válido; ausente ou inválido dá null', () => {
+    const seconds = 1_765_200_000;
+    assert.equal(messageTimestampMs(seconds), seconds * 1000);
+    assert.equal(messageTimestampMs(Long.fromNumber(seconds, true)), seconds * 1000);
+    assert.equal(messageTimestampMs(Long.fromNumber(seconds)), seconds * 1000);
+    assert.equal(messageTimestampMs(String(seconds)), seconds * 1000);
+    assert.equal(messageTimestampMs(BigInt(seconds)), seconds * 1000);
+    assert.equal(messageTimestampMs(0), 0);
+    assert.equal(messageTimestampMs(Long.UZERO), 0);
+    for (const bad of [undefined, null, '', 'ontem', -1, 1.5, NaN, Infinity, Long.fromNumber(-5), {}, 9e15]) {
+      assert.equal(messageTimestampMs(bad), null, String(bad));
+    }
+  });
+
+  test('recebimento: Long vira o horário certo; zero vira 1970; ausente usa a chegada', async () => {
+    const conversations = new Map();
+    const { processIncomingMessage } = createIncomingHandlers({
+      mediaDir: fs.mkdtempSync(path.join(os.tmpdir(), 'crm-f16-ts-')), maxIncomingMediaBytes: 1024, mediaFiles: new Map(),
+      persistMediaIndex: () => {}, conversations, processingIncomingMessageIds: new Set(),
+      upsertContact: input => upsertContactIn(new Map(), input), emitConversationEvent: () => {},
+      downloadMediaMessage: async () => Readable.from([]), baileysLogger: {}
+    });
+    const sentAt = Math.floor(Date.now() / 1000) - 30;
+    const item = (id, messageTimestamp) => ({ key: { remoteJid: JID, id, fromMe: false }, messageTimestamp, message: { conversation: id } });
+    await processIncomingMessage(item('LONG', Long.fromNumber(sentAt, true)), 'notify', {});
+    await processIncomingMessage(item('ZERO', 0), 'notify', {});
+    const before = Date.now();
+    await processIncomingMessage(item('SEM', undefined), 'notify', {});
+    const byId = Object.fromEntries(conversations.get(JID).messages.map(m => [m.id, m]));
+    assert.equal(byId.LONG.at, new Date(sentAt * 1000).toISOString());
+    assert.equal(byId.ZERO.at, '1970-01-01T00:00:00.000Z');
+    assert.ok(Date.parse(byId.SEM.at) >= before);
+    // 'append' antigo (inclusive zero) continua ignorado, como antes.
+    await processIncomingMessage(item('APPEND0', 0), 'append', {});
+    await processIncomingMessage(item('APPENDLONG', Long.fromNumber(Math.floor(Date.now() / 1000), true)), 'append', {});
+    const ids = conversations.get(JID).messages.map(m => m.id);
+    assert.equal(ids.includes('APPEND0'), false);
+    assert.equal(ids.includes('APPENDLONG'), true);
   });
 });
 
@@ -80,6 +130,27 @@ describe('restauração com mensagens chegando ao mesmo tempo', () => {
       messages: [{ id: 'm1', fromMe: false, text: '', createdAt: T(1), attachmentId: null }] }];
     mergeRestoredHistory(current, restored, toConversation, toMessage, m => m.at);
     assert.deepEqual(current.get(JID).messages.map(m => m.id), ['m1', 'm9']);
+  });
+});
+
+describe('restauração com histórico antigo misturado', () => {
+  test('legado sem horário + recuperada da planilha + chegada durante a leitura: todas no lugar, sem duplicar', () => {
+    const current = new Map([[JID, { id: JID, name: 'C', phone: '', lastMessage: '', time: '', unread: 0, messages: [
+      { id: 'L', fromMe: false, text: 'antiga sem horário', time: '' },
+      { id: 'n5', fromMe: false, text: 'chegou durante a leitura', time: '', at: T(5) }
+    ] }]]);
+    const restored = [{ id: JID, name: 'C', phone: '', lastMessage: '', lastActivityAt: T(6), status: 'queue', assignedTo: null, assignedName: null, assignedAt: null,
+      messages: [
+        { id: 'r1', fromMe: false, text: '', createdAt: T(1), attachmentId: null },
+        { id: 'r6', fromMe: false, text: '', createdAt: T(6), attachmentId: null },
+        { id: 'n5', fromMe: false, text: 'versão da planilha', createdAt: T(5), attachmentId: null }
+      ] }];
+    assert.deepEqual(mergeRestoredHistory(current, restored, toConversation, toMessage, m => m.at), { conversationsAdded: 0, messagesAdded: 2 });
+    // r1 e r6 entram pelo horário; n5 fica entre eles; L (sem horário) segue a anterior a ela (r6, vinda da planilha antes).
+    const ids = current.get(JID).messages.map(m => m.id);
+    assert.deepEqual(ids, ['r1', 'n5', 'r6', 'L']);
+    assert.equal(current.get(JID).messages[1].text, 'chegou durante a leitura');
+    assert.deepEqual(mergeRestoredHistory(current, restored, toConversation, toMessage, m => m.at), { conversationsAdded: 0, messagesAdded: 0 });
   });
 });
 

@@ -85,7 +85,7 @@ export async function readHistoryFromSpreadsheets(
     seen.add(key);
     list.push({ id: row.externalId, fromMe: row.direction === 'outbound', text: row.text, createdAt: row.createdAt, attachmentId: row.attachmentId });
   }
-  for (const [id, list] of grouped) grouped.set(id, sortByTimeWhenComplete(list, m => m.createdAt));
+  for (const [id, list] of grouped) grouped.set(id, sortByTime(list, m => m.createdAt));
 
   return {
     conversations: conversationRows.map(row => ({
@@ -102,24 +102,29 @@ export async function readHistoryFromSpreadsheets(
 type ConversationLike<M extends { id: string }> = { id: string; messages: M[] };
 
 /**
- * F1.6: ordena pelo horário só quando TODAS as mensagens têm horário válido (ordenação
- * estável: empate mantém a ordem anterior). Se faltar horário em alguma, mantém a ordem
- * recebida, para não inventar posição para quem não tem horário.
+ * F1.6: ordena pelo horário, de forma estável e determinística (empate mantém a ordem recebida).
+ * Item sem horário válido (histórico antigo) não impede a ordenação dos demais: ele herda o
+ * horário do item com horário que o precede na lista recebida e continua logo depois dele;
+ * sem nenhum antes, fica no início. Assim nada ganha uma posição inventada e as mensagens
+ * com horário são encaixadas pelo horário mesmo com legado no meio.
  */
-export function sortByTimeWhenComplete<T>(items: T[], timeOf: (item: T) => string | undefined | null): T[] {
-  const times = items.map(item => { const value = timeOf(item); return typeof value === 'string' ? Date.parse(value) : NaN; });
-  if (times.some(t => !Number.isFinite(t))) return items;
-  return items.map((item, index) => ({ item, index, t: times[index] }))
-    .sort((a, b) => a.t - b.t || a.index - b.index)
-    .map(entry => entry.item);
+export function sortByTime<T>(items: T[], timeOf: (item: T) => string | undefined | null): T[] {
+  let anchor = Number.NEGATIVE_INFINITY;
+  const keyed = items.map((item, index) => {
+    const value = timeOf(item);
+    const time = typeof value === 'string' ? Date.parse(value) : NaN;
+    if (Number.isFinite(time)) anchor = time;
+    return { item, index, t: anchor };
+  });
+  return keyed.sort((a, b) => (a.t === b.t ? a.index - b.index : a.t < b.t ? -1 : 1)).map(entry => entry.item);
 }
 
 /**
  * Junta o histórico lido com o que já está em memória.
  * - Conversa que já existe: mantém tudo que está em memória (a versão em memória vence) e
- *   acrescenta as mensagens da planilha que ainda não estão lá (pelo id). Com `timeOf` e
- *   horário válido em todas, a lista final fica na ordem do horário (F1.6); senão, as da
- *   planilha entram ANTES, como antes.
+ *   acrescenta as mensagens da planilha que ainda não estão lá (pelo id). As da planilha
+ *   entram antes e, com `timeOf`, a lista final é ordenada por `sortByTime` (F1.6): quem tem
+ *   horário vai para a posição do horário; quem não tem fica logo depois da anterior.
  * - Conversa nova: entra antes das que já existem, da mais antiga para a mais recente,
  *   para que as conversas que chegaram depois da partida continuem no fim da lista.
  * Altera `current` no lugar (o servidor guarda as conversas num Map constante).
@@ -142,7 +147,7 @@ export function mergeRestoredHistory<M extends { id: string }, C extends Convers
       if (missing.length) {
         const merged = [...missing, ...existing.messages];
         // F1.6: mensagens que chegaram durante a restauração ficam na posição do seu horário.
-        existing.messages = timeOf ? sortByTimeWhenComplete(merged, timeOf) : merged;
+        existing.messages = timeOf ? sortByTime(merged, timeOf) : merged;
         messagesAdded += missing.length;
       }
       continue;
