@@ -103,8 +103,18 @@ describe('produção', () => {
       assert.equal(res.headers.get('content-security-policy'), CONTENT_SECURITY_POLICY);
       assert.match(CONTENT_SECURITY_POLICY, /script-src 'self'(;|$)/);
       assert.match(CONTENT_SECURITY_POLICY, /frame-ancestors 'none'/);
+      // Fontes locais (sem Google Fonts): a política não libera nenhum servidor de terceiros.
+      assert.doesNotMatch(CONTENT_SECURITY_POLICY, /https?:\/\//);
       assert.match(res.headers.get('strict-transport-security'), /max-age=\d+/);
       assert.equal(res.headers.get('x-frame-options'), 'DENY');
     } finally { await srv.stop(); }
   });
+});
+
+test('o frontend não carrega nada de servidores de terceiros (fontes locais)', async () => {
+  const { readFileSync } = await import('node:fs');
+  for (const file of ['src/index.css', 'src/main.tsx', 'index.html']) {
+    const text = readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+    assert.doesNotMatch(text, /fonts\.(googleapis|gstatic)\.com/, file);
+  }
 });
