@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { io } from 'socket.io-client';
 import { startServer, json } from './helpers/server.mjs';
-import { OWNER_ENV, TEST_OWNER } from './helpers/owner.mjs';
+import { OWNER_ENV, TEST_OWNER, ownerLoginBody } from './helpers/owner.mjs';
+import { loginCodeField, loginRequestBody } from '../src/ui/login-form.ts';
 import {
   recordAccountFailureForTests, accountRetryAfterForTests, unlockAccount, resetAuthStateForTests,
   USER_SESSION_MAX_MS, USER_SESSION_IDLE_MS, ACCOUNT_FREE_ATTEMPTS
@@ -309,5 +310,60 @@ describe('sessão de usuário: inatividade e tempo máximo (valores encurtados s
       const res = await client(longer).login(acc.email, acc.temporaryPassword);
       assert.ok(res.headers.get('set-cookie').includes('Max-Age=28800'));
     } finally { await longer.stop(); }
+  });
+});
+
+describe('tela de login: código do autenticador nunca obrigatório na tela (revisão do #93)', () => {
+  test('com TOTP do administrador ligado, o campo aparece como opcional', () => {
+    for (const mode of ['on', 'unknown']) {
+      const field = loginCodeField(mode);
+      assert.equal(field.show, true, mode);
+      assert.equal(field.required, false, mode);
+      assert.ok(new RegExp(`^(?:${field.pattern})$`).test(''), 'vazio é aceito pelo pattern');
+      assert.ok(new RegExp(`^(?:${field.pattern})$`).test('123456'));
+    }
+    assert.equal(loginCodeField('off').show, false);
+  });
+
+  test('o corpo do login só leva o código quando preenchido', () => {
+    assert.deepEqual(loginRequestBody({ email: 'a@b.test', password: 'x', code: '' }), { email: 'a@b.test', password: 'x' });
+    assert.deepEqual(loginRequestBody({ email: 'a@b.test', password: 'x', code: '123456' }), { email: 'a@b.test', password: 'x', code: '123456' });
+  });
+
+  test('App.tsx usa essas regras e não marca o código como obrigatório', () => {
+    const source = fs.readFileSync('src/App.tsx', 'utf8');
+    assert.match(source, /loginCodeField\(codeMode\)/);
+    assert.match(source, /loginRequestBody\(\{ email, password, code \}\)/);
+    assert.match(source, /required=\{codeField\.required\}/);
+    assert.doesNotMatch(source, /required=\{codeMode/);
+  });
+});
+
+describe('produção com TOTP do administrador: administrador exige código, usuário entra sem', () => {
+  let srv, owner;
+  before(async () => {
+    srv = await startServer({ env: { NODE_ENV: 'production', CRM_TRUST_PROXY: '1', ...OWNER_ENV } });
+    owner = client(srv);
+  });
+  after(async () => { await srv?.stop(); });
+
+  test('mesmo corpo da tela (loginRequestBody) nos dois fluxos', async () => {
+    const noCode = await owner.api('POST', '/api/auth/login', loginRequestBody({ email: TEST_OWNER.email, password: TEST_OWNER.password, code: '' }));
+    assert.equal(noCode.status, 401, 'administrador sem código é recusado pelo servidor');
+    const body = await ownerLoginBody(srv.base);
+    const ok = await owner.api('POST', '/api/auth/login', loginRequestBody(body));
+    assert.equal(ok.status, 200);
+    owner.cookie = ok.headers.get('set-cookie').split(';')[0];
+
+    const reauth = { confirmPassword: TEST_OWNER.password, confirmCode: (await ownerLoginBody(srv.base)).code };
+    const created = await owner.api('POST', '/api/admin/users', { email: 'ines@exemplo.test', name: 'Ines Teste', permissions: ['queue.view'], ...reauth });
+    assert.equal(created.status, 201);
+    const { temporaryPassword } = await json(created);
+
+    const user = client(srv);
+    const res = await user.api('POST', '/api/auth/login', loginRequestBody({ email: 'ines@exemplo.test', password: temporaryPassword, code: '' }));
+    assert.equal(res.status, 200, 'usuário entra sem código');
+    assert.ok(res.headers.get('set-cookie').includes('Secure'));
+    assert.equal((await json(res)).mustChangePassword, true);
   });
 });

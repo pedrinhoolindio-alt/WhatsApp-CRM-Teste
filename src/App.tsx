@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createSendKeys, fileSendSignature, textSendSignature } from './crm/send-keys';
 import { io, Socket } from 'socket.io-client';
+import { loginCodeField, loginRequestBody, type CodeMode } from './ui/login-form';
 import {
   MessageCircle, Search, Send, Paperclip, MoreVertical, Phone, Video,
   Check, CheckCheck, Wifi, WifiOff, Smartphone, RefreshCw, LogOut, Plus,
@@ -792,8 +793,8 @@ export default function App() {
   const [code, setCode] = useState('');
   // O servidor diz se o login pede o código do app autenticador (CRM_OWNER_TOTP_SECRET).
   // 'unknown': a consulta falhou; o campo aparece como opcional em vez de sumir.
-  const [codeMode, setCodeMode] = useState<'on' | 'off' | 'unknown'>('off');
-  const needsCode = codeMode !== 'off';
+  const [codeMode, setCodeMode] = useState<CodeMode>('off');
+  const codeField = loginCodeField(codeMode);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -823,7 +824,7 @@ export default function App() {
       const response = await fetch('/api/auth/login', {
         method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(needsCode ? { email, password, code } : { email, password })
+        body: JSON.stringify(loginRequestBody({ email, password, code }))
       });
       const data = await response.json();
       if (!response.ok) { setCode(''); throw new Error(data.error || 'Não foi possível entrar.'); }
@@ -853,9 +854,9 @@ export default function App() {
         <input type="email" required autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:16}}/>
         <label style={{display:'block',fontSize:13,marginBottom:7}}>Senha</label>
         <input type="password" required autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:18}}/>
-        {needsCode && <>
-          <label htmlFor="crm-totp" style={{display:'block',fontSize:13,marginBottom:7}}>{codeMode === 'on' ? 'Código do app autenticador' : 'Código do app autenticador (se estiver ativado)'}</label>
-          <input id="crm-totp" type="text" required={codeMode === 'on'} inputMode="numeric" autoComplete="one-time-code" pattern={codeMode === 'on' ? '[0-9]{6}' : '([0-9]{6})?'} maxLength={6} placeholder="000000" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:18,letterSpacing:4}}/>
+        {codeField.show && <>
+          <label htmlFor="crm-totp" style={{display:'block',fontSize:13,marginBottom:7}}>{codeField.label}</label>
+          <input id="crm-totp" type="text" required={codeField.required} inputMode="numeric" autoComplete="one-time-code" pattern={codeField.pattern} maxLength={6} placeholder="000000" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:18,letterSpacing:4}}/>
         </>}
         {error && <p role="alert" style={{color:'#ff8c8c',fontSize:13}}>{error}</p>}
         <button type="submit" disabled={busy} style={{width:'100%',padding:14,border:0,borderRadius:9,background:'#2458e6',color:'#fff',fontWeight:700,cursor:'pointer'}}>{busy?'Entrando...':'Entrar'}</button>
