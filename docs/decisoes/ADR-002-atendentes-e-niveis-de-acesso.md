@@ -7,12 +7,18 @@
 - **Revisão 3:** detalha o que a reavaliação técnica pediu. São sete pontos: o [P4] condicionado à resposta, o envelope
   do TOTP cifrado, a lista fechada da auditoria que falha fechada, a desativação incrementando a versão, os critérios
   entre arquivo e banco, a prévia da fila minimizada e a identificação dos cartões na migração do Kanban.
+- **Revisão 4:** registra as respostas do Pedro de 08/12, 20:10 (volume, TOTP dos atendentes, horário e limites dos
+  alertas). Só a pergunta 1b segue aberta.
 - **Respostas do Pedro (08/12):**
   - 20:05: responder em conversas de outros é permitido. Hoje isso é a caixa `conversations.reply_any`.
   - 20:05: o Pedro pediu alertas de tempo estourado (TME, TMA etc.), descritos na seção 8A.
   - 20:07: **dois tipos de acesso.** O administrador geral acessa tudo. Os demais usuários têm as permissões que o
     administrador marcar em caixas no cadastro. Essa decisão substitui os papéis fixos `agent` e `supervisor` (seções
     2 e 3).
+  - 20:10 (revisão 4): (a) assumir sozinho da fila ou só receber conversas atribuídas fica a critério do
+    administrador, definido por atendente no cadastro, o que já são as caixas `queue.view` e `queue.claim`; (b) o volume
+    de atendimento ainda não é conhecido; (c) **os atendentes não usam TOTP**, login e senha bastam; (d) o horário de
+    atendimento dos alertas é **configurado dentro do CRM**.
 - **Base:** `main` após o #87. O inventário está em `docs/f18/inventario-autorizacao.md`.
 - **Não autoriza:** Firebase, outro provedor de identidade, mudança de armazenamento, envio em massa nem deploy.
 
@@ -41,9 +47,9 @@ Há **dois tipos de acesso**:
    - Não há autocadastro nem provedor externo.
 
 **Gestão de contas (só o administrador geral):**
-- Ele cria contas, edita o nome, marca ou desmarca permissões, desativa, reativa e redefine a senha ou o TOTP.
-- Para alterar permissões, redefinir a senha ou o TOTP e reativar uma conta, ele precisa confirmar de novo a própria
-  senha e o TOTP.
+- Ele cria contas, edita o nome, marca ou desmarca permissões, desativa, reativa e redefine a senha.
+- Para alterar permissões, redefinir a senha e reativar uma conta, ele precisa confirmar de novo a própria senha e o
+  TOTP dele.
 - Cada uma dessas operações incrementa a `credentialVersion` da conta. Isso derruba na hora as sessões e os sockets
   abertos. Assim, uma permissão retirada deixa de valer imediatamente, e não só no próximo login.
 - **Desativar** também incrementa a `credentialVersion`, marca a conta como inativa, invalida as sessões e desconecta
@@ -140,7 +146,10 @@ implementação:
 | Retenção da auditoria | até 12 meses em arquivos mensais |
 | Backup e restauração de `data/` | até 5 minutos, conferidos no ensaio da F1.9 |
 
-As respostas à pergunta 3 servem de entrada para essa conferência, que fica registrada no PR de contas.
+O Pedro ainda não sabe o volume (resposta de 08/12, 20:10). Por isso o arquivo local é adotado **com vigilância**: o
+CRM recusa a 21ª conta, mede no `/api/health/details` (só administrador) o número de contas, de sessões simultâneas,
+as gravações por segundo em pico e os eventos de auditoria do mês, e mostra um aviso ao administrador quando qualquer
+medida passar de 80% do limite. Passar do limite não migra nada sozinho: abre a necessidade de um ADR de banco.
 
 **Regras do arquivo, como na F1.6:**
 - falha fechada: o CRM não sobe se o arquivo estiver corrompido ou fora do schema;
@@ -152,41 +161,24 @@ As respostas à pergunta 3 servem de entrada para essa conferência, que fica re
 senha tem sal próprio e a comparação é em tempo constante. Se os parâmetros mudarem, o hash é refeito no próximo
 login.
 
-**Segredo TOTP.** Fica cifrado em repouso com AES-256-GCM. O envelope gravado por conta é
-`{ v: 1, kid, iv, ct, tag }`:
-- `kid` identifica a chave;
-- `iv` tem 12 bytes aleatórios, novos a cada cifragem;
-- `ct` é o texto cifrado e `tag` é a etiqueta de autenticação, ambos em base64;
-- o id da conta entra como dado autenticado (AAD), para que um envelope não sirva em outra conta.
+**Sem TOTP para atendentes (decisão do Pedro, 08/12 20:10).** As contas de atendente não guardam segredo TOTP, então
+não existe `CRM_USERS_TOTP_KEY` nem rotação de chave nesta etapa. O TOTP continua obrigatório para o administrador
+geral, que é configurado pelo ambiente. Se um dia o TOTP de atendentes voltar, ele entra por um ADR próprio, com o
+segredo cifrado em repouso (AES-256-GCM, chave fora do JSON e do backup), como proposto na revisão 3 deste documento.
 
-A chave fica no ambiente, em `CRM_USERS_TOTP_KEY` (32 bytes em base64, com `kid`), e nunca no JSON nem no backup. O
-sistema falha fechado nestes casos: chave ausente, `kid` desconhecido, envelope fora do formato ou etiqueta GCM
-inválida. A conta não entra e não existe nenhum caminho que aceite o segredo sem cifra.
-
-**Rotação da chave.** Durante a rotação, a chave nova (`CRM_USERS_TOTP_KEY`) e a anterior
-(`CRM_USERS_TOTP_KEY_PREVIOUS`) ficam no ambiente. Um comando (`npm run users:rekey`) recifra todos os envelopes com
-a chave nova, por gravação atômica, e depois a chave anterior é removida. Se a chave anterior se perder, o proprietário
-redefine o TOTP das contas afetadas.
-
-**Backup.** O `users.json` entra no backup de `data/` com os hashes e os segredos TOTP cifrados. A chave não entra.
-Se uma restauração acontecer sem a chave, o proprietário redefine o TOTP das contas. O procedimento vai para
+**Backup.** O `users.json` entra no backup de `data/` com os hashes de senha. O procedimento vai para
 `docs/operacao/backup-restauracao.md`.
 
-## 6. Login, sessões e TOTP dos atendentes
+## 6. Login e sessões dos atendentes
 
-- **Primeiro acesso.** O proprietário cria a conta com uma senha temporária. No primeiro login, o atendente troca a
-  senha e cadastra o TOTP, que é mostrado uma única vez. Até concluir isso, ele só vê a tela de configuração.
-- **[P4], condicionado à resposta do Pedro:**
-  - **Se for sim** (recomendado): em produção, nenhuma conta com TOTP pendente usa o CRM além da tela de configuração.
-  - **Se for não:** o primeiro acesso exige só a troca da senha temporária, que vale por 24 horas e uma vez só. Passam
-    a ser obrigatórios estes controles:
-    - senha de no mínimo 12 caracteres, conferida contra uma lista local de senhas comuns;
-    - limite de tentativas mais rígido por conta;
-    - sessão de até 8 horas;
-    - aviso de novo login na auditoria;
-    - o TOTP pode ser ativado pelo atendente a qualquer momento.
-- **TOTP (quando ativo).** O servidor aceita um passo a mais ou a menos de diferença. Cada código vale uma vez só, porque o último
-  passo aceito fica gravado por conta. Só o proprietário redefine o TOTP de uma conta.
+- **Primeiro acesso.** O proprietário cria a conta com uma senha temporária, que vale por 24 horas e uma vez só. No
+  primeiro login, o atendente troca a senha. Até concluir isso, ele só vê a tela de troca de senha.
+- **Sem TOTP, com estes controles obrigatórios** (o antigo [P4], respondido "não" pelo Pedro):
+  - senha de no mínimo 12 caracteres, conferida contra uma lista local de senhas comuns;
+  - limite de tentativas mais rígido por conta;
+  - sessão de até 8 horas, encerrada também após inatividade;
+  - aviso de novo login na auditoria, visível para o administrador;
+  - o administrador pode encerrar as sessões de qualquer conta a qualquer momento.
 - **Tentativas de login.** O limite vale por conta e por origem, com espera crescente. Não existe bloqueio definitivo
   que um terceiro consiga causar sabendo só o e-mail. O proprietário pode desbloquear uma conta.
 - **Sessões.** Ficam no servidor e guardam a `credentialVersion`. Sessão com versão antiga é recusada. Desativar uma
@@ -196,7 +188,7 @@ Se uma restauração acontecer sem a chave, o proprietário redefine o TOTP das 
 
 **O que é registrado:**
 - login, logout e falhas de login e de TOTP;
-- criação de conta, mudança de permissões (com a lista antes e depois), desativação, reativação, redefinição de senha ou TOTP e revogação de sessão;
+- criação de conta, mudança de permissões (com a lista antes e depois), desativação, reativação, redefinição de senha e revogação de sessão;
 - assumir, transferir, devolver, mudar status e reabrir;
 - envio de mensagem e de anexo;
 - recusas de autorização relevantes, como tentativa de acessar recurso fora do escopo ou de virar admin;
@@ -227,7 +219,7 @@ servido pelas rotas de mídia nem de armazenamento. Só o proprietário consulta
 **Gravação antes da ação.** A linha de intenção é acrescentada e sincronizada com `fsync` **antes** de executar a
 ação. Para cada operação da lista abaixo, se a gravação falhar (disco cheio, permissão, erro de E/S), a ação **não é
 executada** e a resposta é 503:
-- gestão de contas e de credenciais: criar, editar, alterar permissões, desativar, reativar, redefinir senha ou TOTP e
+- gestão de contas e de credenciais: criar, editar, alterar permissões, desativar, reativar, redefinir senha e
   revogar sessão;
 - assumir, atribuir, transferir e devolver para a fila;
 - mudar status e reabrir;
@@ -289,8 +281,22 @@ Mover um cartão chama a mesma rota de status, com as mesmas regras de transiç�
 - **TPR (tempo da primeira resposta):** da mensagem do cliente até a primeira resposta de um usuário do CRM.
 - **Cliente sem resposta:** tempo desde a última mensagem do cliente sem resposta, numa conversa em `in_progress`.
 
-**Limites** configuráveis pelo proprietário, cada indicador com um nível de atenção e um nível estourado. Os valores
-padrão serão definidos com o Pedro.
+**Limites e horário configurados dentro do CRM** (decisão do Pedro, 08/12 20:10). Só o administrador geral altera,
+numa tela de configurações, e cada alteração entra na auditoria. Os valores ficam em `data/settings.json`, com as
+mesmas regras de arquivo da seção 5. Cada indicador tem um nível de atenção e um nível estourado. Os valores iniciais
+abaixo são só um ponto de partida, para o Pedro ajustar no próprio CRM:
+
+| Indicador | Atenção | Estourado |
+|---|---|---|
+| TME | 5 min | 15 min |
+| TPR | 2 min | 5 min |
+| TMA | 30 min | 60 min |
+| Cliente sem resposta | 5 min | 15 min |
+
+**Horário de atendimento:** dias da semana com início e fim (por exemplo, segunda a sexta, 8h às 18h), mais uma
+lista de datas sem expediente, no fuso `America/Fortaleza`. Os tempos só correm dentro do horário: uma mensagem que
+chega às 22h começa a contar na abertura do dia seguinte. Fora do horário nenhum alerta é disparado. Enquanto o
+horário não for configurado, o padrão é 24 horas por dia.
 
 **Alertas:**
 - aparecem na tela em tempo real, por meio de um evento Socket.IO `crm:sla-alert`, e destacam a conversa na lista e no
@@ -313,12 +319,11 @@ atribuição da conversa, com gravação durável como na F1.6, para que os temp
 1. ~~Níveis~~ **Respondida (20:07):** dois tipos de acesso, com permissões marcadas em caixas (seções 2 e 3).
    - **1b.** Só você é o administrador geral, ou outra pessoa também pode ser? A recomendação é que seja só você.
 2. ~~[P1]~~ Virou as caixas `queue.view` e `queue.claim`, marcadas por pessoa, e não precisa mais de resposta.
-3. Quantos atendentes, quantos ao mesmo tempo e quantas conversas por dia, mais ou menos? Isso alimenta os critérios
-   da seção 5.
-4. **[P4]** O TOTP é obrigatório também para os atendentes? A recomendação é que sim.
+3. ~~Volume~~ **Respondida (20:10):** ainda não se sabe. Arquivo local com vigilância dos limites (seção 5).
+4. ~~[P4]~~ **Respondida (20:10): não.** Atendentes entram com e-mail e senha, com os controles da seção 6.
 5. ~~[P2]~~ **Respondida: sim** (seção 3).
-6. **Alertas (seção 8A):** quais os limites de atenção e de estouro para TME, TMA, TPR e cliente sem resposta? Os
-   alertas valem 24 horas por dia ou só no horário de atendimento? Se for só no horário, qual é ele?
+6. ~~Alertas~~ **Respondida (20:10):** horário de atendimento e limites configuráveis no CRM pelo administrador,
+   com valores iniciais na seção 8A.
 
 ## 10. Plano em PRs pequenos (reordenado)
 
@@ -326,8 +331,8 @@ atribuição da conversa, com gravação durável como na F1.6, para que os temp
    cada rota e evento. Testes de contrato, positivos e negativos, marcam onde o código atual diverge. As contas ainda
    não são ativadas.
 2. **Contas.** O `data/users.json` com schema, gravação atômica, backup e restauração, a CLI `npm run user:add` e a
-   gestão só pelo proprietário (cadastro com caixas de permissão e modelos), com confirmação de senha e TOTP. As operações de conta já entram na auditoria.
-3. **Login por conta.** TOTP cifrado, limite de tentativas, sessões com `credentialVersion`, revogação e desconexão dos
+   gestão só pelo proprietário (cadastro com caixas de permissão e modelos), com confirmação da senha e do TOTP do proprietário. As operações de conta já entram na auditoria.
+3. **Login por conta.** Senha com política mínima, troca obrigatória da senha temporária, limite de tentativas, sessões com `credentialVersion`, revogação e desconexão dos
    sockets.
 4. **Permissões aplicadas.** Em todas as rotas e entregas do Socket.IO, incluindo anexos, contatos, buscas, contagens e
    caminhos indiretos. Recurso fora do escopo recebe 404. Entram também a concorrência ao assumir e transferir e a
@@ -336,14 +341,14 @@ atribuição da conversa, com gravação durável como na F1.6, para que os temp
    vazamento.
 6. **Kanban e interface.** A migração controlada, a tela de cadastro com caixas e as telas conforme as permissões, usando só capacidades já protegidas no
    servidor.
-7. **Tempos e alertas (seção 8A).** Horários de cada etapa persistidos, cálculo de TME, TMA e TPR, limites
-   configuráveis, alerta em tempo real filtrado pelas permissões e relatório para quem tem `reports.view`.
+7. **Tempos e alertas (seção 8A).** Horários de cada etapa persistidos, cálculo de TME, TMA e TPR, tela de
+   configurações com horário de atendimento e limites, alerta em tempo real filtrado pelas permissões e relatório para quem tem `reports.view`.
 
 Cada PR precisa de CI verde no HEAD exato e de revisão independente. Nenhum PR faz deploy.
 
 ## 11. Consequências
 
 - O modo proprietário da Issue #51 deixa de ser exclusivo, mas o proprietário continua sendo o único administrador.
-- Com mais contas, a superfície de ataque aumenta. Por isso o TOTP, o limite de tentativas, a revogação, a auditoria e
+- Com mais contas, a superfície de ataque aumenta. Sem TOTP nos atendentes, a política de senha, o limite de tentativas, as sessões curtas, a revogação, a auditoria e
   os testes negativos fazem parte do aceite de cada PR.
 - Nenhum PR de implementação começa antes das respostas da seção 9 e do merge deste ADR.
