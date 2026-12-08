@@ -133,15 +133,18 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
     const expected = req.body?.expectedVersion;
     if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0)) return res.status(400).json({ error: 'Versão inválida.' });
     const decision = decideTransition(actorOf(user), current, status);
+    // Kanban e tela mandam a versão que viram: se outra pessoa mudou depois, 409 stale_version sem
+    // gravar, auditar nem devolver a conversa. A permissão vem antes: só recebe o conflito quem
+    // poderia fazer a mudança (decisão ok) ou quem vê a conversa por completo e esbarrou numa
+    // transição que a mudança concorrente tornou inválida. Recusa por permissão segue 403.
+    const stale = expected !== undefined && expected !== (current?.statusVersion ?? 0);
+    if (stale && (decision.ok || (decision.reason === 'invalid_transition' && access.access(user, conversation) === 'full'))) {
+      return res.status(409).json({ error: 'Este atendimento mudou enquanto você olhava. Confira a situação atual e tente de novo.', code: 'stale_version' });
+    }
     if (!decision.ok) {
       if (decision.reason === 'invalid_transition') return res.status(409).json({ error: 'Essa mudança de status não é permitida a partir do status atual.' });
       refuse(req, 'conversations.status', conversation);
       return res.status(403).json({ error: 'Sua conta não pode fazer essa mudança neste atendimento.' });
-    }
-    // Kanban e tela mandam a versão que viram: se outra pessoa mudou depois, 409 sem gravar.
-    // Conferido depois da permissão; a resposta não traz a conversa (a tela relê a lista).
-    if (expected !== undefined && expected !== (current?.statusVersion ?? 0)) {
-      return res.status(409).json({ error: 'Este atendimento mudou enquanto você olhava. Confira a situação atual e tente de novo.', code: 'stale_version' });
     }
     const step = beginAudit(audit, res, user, { action: 'conversations.status', target: auditTarget(conversation), conversationId: conversation.id, details: { kind: decision.kind } });
     if (!step) return;

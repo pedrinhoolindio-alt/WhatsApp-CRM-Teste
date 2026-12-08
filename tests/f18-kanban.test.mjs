@@ -138,6 +138,38 @@ describe('versão do status no servidor (servidor real)', () => {
     assert.equal(auditAfter, auditBefore);
   });
 
+  test('versão velha + destino que a mudança concorrente tornou inválido: ainda stale_version', async () => {
+    // A tela viu B em andamento (versão 1); outra pessoa devolveu B para a fila (versão 2); a tela
+    // antiga tenta "aguardando", que a partir da fila nem é transição válida.
+    assert.equal((await call(owner, 'POST', `/api/conversations/${encodeURIComponent(PN(PHONE_B))}/claim`)).status, 200);
+    const seen = (await conv(owner, PN(PHONE_B))).statusVersion;
+    assert.equal((await call(owner, 'POST', `/api/conversations/${encodeURIComponent(PN(PHONE_B))}/assign`, { userId: '' })).status, 200);
+    const auditDir = path.join(srv.dataDir, 'audit');
+    const auditBefore = fs.readdirSync(auditDir).map(f => fs.readFileSync(path.join(auditDir, f), 'utf8')).join('');
+    const res = await status(owner, PN(PHONE_B), { status: 'waiting', expectedVersion: seen });
+    assert.equal(res.status, 409);
+    const body = await json(res);
+    assert.equal(body.code, 'stale_version');
+    assert.equal(body.conversation, undefined);
+    const now = await conv(owner, PN(PHONE_B));
+    assert.deepEqual([now.status, now.statusVersion], ['queue', seen + 1]);
+    assert.equal(fs.readdirSync(auditDir).map(f => fs.readFileSync(path.join(auditDir, f), 'utf8')).join(''), auditBefore, 'nada na auditoria');
+    // Sem versão, a mesma transição inválida segue com o 409 de transição (sem code).
+    const plain = await status(owner, PN(PHONE_B), { status: 'waiting' });
+    assert.equal(plain.status, 409);
+    assert.equal((await json(plain)).code, undefined);
+    // Quem só vê a prévia da fila não fica sabendo do conflito de versão.
+    const created = await call(owner, 'POST', '/api/admin/users', { email: 'ana@exemplo.test', name: 'Ana', permissions: ['queue.view', 'queue.claim'], confirmPassword: TEST_OWNER.password });
+    const { temporaryPassword } = await json(created);
+    const temp = await login('ana@exemplo.test', temporaryPassword);
+    const changed = await call(temp, 'POST', '/api/auth/change-password', { currentPassword: temporaryPassword, newPassword: 'Ipe-Amarelo-Floresce-2027' });
+    const ana = changed.headers.get('set-cookie').split(';')[0];
+    const preview = (await json(await call(ana, 'GET', '/api/conversations'))).find(c => c.id.startsWith('q_'));
+    const hidden = await call(ana, 'POST', `/api/conversations/${preview.id}/status`, { status: 'waiting', expectedVersion: 0 });
+    assert.equal(hidden.status, 409);
+    assert.equal((await json(hidden)).code, undefined, 'prévia: só o 409 de transição');
+  });
+
   test('versão inválida: 400; sem versão segue funcionando (compatível)', async () => {
     for (const expectedVersion of [-1, 1.5, '2', null]) assert.equal((await status(owner, PN(PHONE_A), { status: 'closed', expectedVersion })).status, 400, JSON.stringify(expectedVersion));
     assert.equal((await status(owner, PN(PHONE_A), { status: 'closed' })).status, 200);
@@ -145,10 +177,11 @@ describe('versão do status no servidor (servidor real)', () => {
   });
 
   test('assumir e transferir também sobem a versão', async () => {
+    const start = (await conv(owner, PN(PHONE_B))).statusVersion;
     assert.equal((await call(owner, 'POST', `/api/conversations/${encodeURIComponent(PN(PHONE_B))}/claim`)).status, 200);
-    assert.equal((await conv(owner, PN(PHONE_B))).statusVersion, 1);
+    assert.equal((await conv(owner, PN(PHONE_B))).statusVersion, start + 1);
     assert.equal((await call(owner, 'POST', `/api/conversations/${encodeURIComponent(PN(PHONE_B))}/assign`, { userId: '' })).status, 200);
-    assert.equal((await conv(owner, PN(PHONE_B))).statusVersion, 2);
+    assert.equal((await conv(owner, PN(PHONE_B))).statusVersion, start + 2);
   });
 
   test('versão sobrevive ao reinício (arquivo de atendimentos)', async () => {
@@ -164,6 +197,6 @@ describe('versão do status no servidor (servidor real)', () => {
     await incoming(PHONE_A, 'IN-A2', 'de novo');
     await incoming(PHONE_B, 'IN-B2', 'de novo');
     await until(async () => (await conv(owner, PN(PHONE_B))) !== undefined && (await conv(owner, PN(PHONE_A))) !== undefined);
-    assert.deepEqual([(await conv(owner, PN(PHONE_A))).statusVersion, (await conv(owner, PN(PHONE_B))).statusVersion], [3, 2]);
+    assert.deepEqual([(await conv(owner, PN(PHONE_A))).statusVersion, (await conv(owner, PN(PHONE_B))).statusVersion], [3, 4]);
   });
 });
