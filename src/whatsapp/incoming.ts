@@ -5,7 +5,7 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import { once } from 'events';
 import type { PublicMediaAttachment, StoredConversation, StoredContact, StoredMediaAttachment } from '../crm/types.js';
-import { phoneFromJid, formatTime, extractText, getIncomingMediaDescriptor, toPublicMediaAttachment, isViewOnceMessage, isEphemeralMessage } from './messages.js';
+import { phoneFromJid, formatTime, messageTimestampMs, extractText, getIncomingMediaDescriptor, toPublicMediaAttachment, isViewOnceMessage, isEphemeralMessage } from './messages.js';
 
 export type IncomingDeps = {
   mediaDir: string;
@@ -102,8 +102,11 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
   }
 
   async function processIncomingMessage(item: any, type: string, currentSocket: any): Promise<void> {
-    const messageTimestamp = Number(item?.messageTimestamp || 0) * 1000;
-    if (type === 'append' && (!messageTimestamp || Date.now() - messageTimestamp > 2 * 60 * 1000)) return;
+    // F1.6: null só quando o horário falta ou é inválido; 0 é um horário válido.
+    const timestampMs = messageTimestampMs(item?.messageTimestamp);
+    const arrivedAt = Date.now();
+    if (type === 'append' && (timestampMs === null || arrivedAt - timestampMs > 2 * 60 * 1000)) return;
+    const messageTimestamp = timestampMs ?? arrivedAt;
 
     const jid = item?.key?.remoteJid;
     if (!item?.message || !jid) return;
@@ -162,7 +165,9 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
           id: messageId,
           fromMe: Boolean(item.key.fromMe),
           text,
-          time
+          time,
+          // F1.6: horário do WhatsApp (ou da chegada, se ausente), para ordem e restauração.
+          at: new Date(messageTimestamp).toISOString()
         };
 
         const mediaLabel = mediaDescriptor

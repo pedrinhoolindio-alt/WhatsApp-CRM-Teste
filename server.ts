@@ -211,7 +211,7 @@ function storageSnapshot(): MirrorSnapshot {
     conversations: [...conversations.values()].map(withAssignment).map(c => ({
       id: c.id, name: c.name, phone: c.phone, lastMessage: c.lastMessage, status: c.status ?? 'queue',
       assignedTo: c.assignedTo ?? null, assignedName: c.assignedName ?? null, assignedAt: c.assignedAt ?? null,
-      messages: c.messages.map(m => ({ id: m.id, fromMe: m.fromMe, text: m.text, attachmentId: m.attachment?.id ?? null }))
+      messages: c.messages.map(m => ({ id: m.id, fromMe: m.fromMe, text: m.text, attachmentId: m.attachment?.id ?? null, at: m.at ?? null }))
     })),
     attachments: [...mediaFiles.values()].map(m => ({ id: m.id, kind: m.kind, originalName: m.originalName, mimetype: m.mimetype, filePath: path.join(MEDIA_DIR, m.storageName) }))
   };
@@ -240,8 +240,10 @@ function applyRestoredHistory(result: RestoreResult) {
     (c, messages) => ({ id: c.id, name: c.name, phone: c.phone, lastMessage: c.lastMessage, time: timeFromIso(c.lastActivityAt), unread: 0, messages }),
     m => {
       const media = m.attachmentId ? mediaFiles.get(m.attachmentId) : undefined;
-      return { id: m.id, fromMe: m.fromMe, text: m.text, time: timeFromIso(m.createdAt), ...(media ? { attachment: toPublicMediaAttachment(media) } : {}) };
-    }
+      const at = Number.isFinite(Date.parse(m.createdAt)) ? new Date(m.createdAt).toISOString() : undefined;
+      return { id: m.id, fromMe: m.fromMe, text: m.text, time: timeFromIso(m.createdAt), ...(at ? { at } : {}), ...(media ? { attachment: toPublicMediaAttachment(media) } : {}) };
+    },
+    m => m.at
   );
   if (applied.conversationsAdded || applied.messagesAdded || assignmentsChanged) emitConversationHistory();
   return applied;
