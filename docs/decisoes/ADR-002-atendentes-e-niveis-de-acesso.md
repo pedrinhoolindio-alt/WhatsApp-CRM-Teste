@@ -178,13 +178,28 @@ Se uma restauração acontecer sem a chave, o proprietário redefine o TOTP das 
 - conectar e desconectar o WhatsApp.
 
 **Formato.** Uma linha JSON por evento, com os campos `id` (UUID), `at` (horário UTC), `actor` (id e papel),
-`action`, `target` (tipo e id), `result` (ok, negado ou erro), `requestId` e `conversationId`, quando houver. **Nunca**
+`action`, `target` (tipo e id), `phase`, `result`, `requestId` e `conversationId`, quando houver.
+
+**Intenção e resultado.** Cada operação da lista de falha fechada gera duas linhas com o mesmo `requestId`:
+1. `phase: "intent"` (`result: "pending"`), gravada com fsync **antes** de executar a ação;
+2. `phase: "outcome"`, gravada depois, com `result` igual a `ok`, `denied` ou `error`.
+
+Recusas de autorização geram uma única linha `outcome` com `result: "denied"`.
+
+Para envio de mensagem e de anexo, o resultado é:
+- `ok`, com o id da mensagem, quando o WhatsApp confirma;
+- `error`, quando a falha é conhecida;
+- `unknown`, quando a resposta não chega.
+
+Uma `intent` sem `outcome` (por exemplo, queda do processo) é lida como resultado **incerto**, nunca como sucesso. A
+consulta mostra esses casos marcados, e a partida do servidor registra um `outcome` `unknown` para cada `intent`
+pendente. **Nunca**
 entram senha, segredo TOTP, token, cookie, QR, texto de mensagem ou conteúdo de anexo.
 
 **Arquivo.** `data/audit/audit-AAAA-MM.log`, com permissão 0600 em diretório 0700 e rotação mensal. Ele não é
 servido pelas rotas de mídia nem de armazenamento. Só o proprietário consulta, e a consulta é paginada.
 
-**Gravação antes da resposta.** A linha de auditoria é acrescentada e sincronizada com `fsync` **antes** de confirmar a
+**Gravação antes da ação.** A linha de intenção é acrescentada e sincronizada com `fsync` **antes** de executar a
 ação. Para cada operação da lista abaixo, se a gravação falhar (disco cheio, permissão, erro de E/S), a ação **não é
 executada** e a resposta é 503:
 - gestão de contas e de credenciais: criar, editar, trocar papel, desativar, reativar, redefinir senha ou TOTP e
@@ -226,6 +241,12 @@ Mover um cartão chama a mesma rota de status, com as mesmas regras de transiç�
   - cartão sem telefone;
   - telefone que casa com mais de uma conversa;
   - telefone que não casa com nenhuma (por exemplo, número trocado depois do cartão).
+- **Versão por cartão.** A partir do PR do Kanban, cada mudança local de etapa guarda `movedAt` (UTC). O servidor já
+  tem `assignedAt` e passa a manter `statusVersion` (inteiro que sobe a cada mudança) e `statusChangedAt`. Na
+  migração, o cliente envia para cada cartão `movedAt` e o `statusVersion` que viu na última leitura. Se a versão do
+  servidor for maior que a vista, ou se `statusChangedAt` for posterior a `movedAt`, o status do servidor prevalece e o
+  cartão vira divergência para decisão. Cartões antigos sem `movedAt` não sobrescrevem nada e só aparecem como
+  sugestão.
 - A migração é idempotente:
   - grava no servidor um registro da migração com hash do conteúdo local, data e quem confirmou;
   - repetir a migração com o mesmo conteúdo não muda nada;
