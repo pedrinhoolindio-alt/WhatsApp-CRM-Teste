@@ -5,7 +5,9 @@ import path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import { once } from 'events';
 import type { PublicMediaAttachment, StoredConversation, StoredContact, StoredMediaAttachment } from '../crm/types.js';
-import { trackPartialFile } from '../crm/media-integrity.js';
+import { trackPartialFile, MEDIA_DIR_MODE, MEDIA_FILE_MODE } from '../crm/media-integrity.js';
+import type { OutgoingMediaRegistry } from '../crm/outgoing-media.js';
+import { createConversationAliases, resolveConversationId, type ConversationAliases } from './conversation-identity.js';
 import { phoneFromJid, formatTime, messageTimestampMs, extractText, getIncomingMediaDescriptor, toPublicMediaAttachment, isViewOnceMessage, isEphemeralMessage } from './messages.js';
 
 export type IncomingDeps = {
@@ -20,9 +22,13 @@ export type IncomingDeps = {
   /** downloadMediaMessage do Baileys. */
   downloadMediaMessage: (message: any, type: 'stream', options: object, ctx: any) => Promise<any>;
   baileysLogger: any;
+  /** F1.7: anexos enviados pelo CRM, para o eco da própria mensagem não baixar de novo. */
+  outgoingMedia?: OutgoingMediaRegistry;
+  /** F1.7: outros endereços (PN/LID) de cada conversa (src/whatsapp/conversation-identity.ts). */
+  conversationAliases?: ConversationAliases;
 };
 
-export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations, processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger }: IncomingDeps) {
+export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations, processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases = createConversationAliases() }: IncomingDeps) {
   async function downloadIncomingAttachment(message: any, currentSocket: any): Promise<PublicMediaAttachment | undefined> {
     const descriptor = getIncomingMediaDescriptor(message);
     if (!descriptor) return undefined;
@@ -32,7 +38,7 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
     const tempPath = path.join(MEDIA_DIR, id + '.part');
     const finalPath = path.join(MEDIA_DIR, storageName);
 
-    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    fs.mkdirSync(MEDIA_DIR, { recursive: true, mode: MEDIA_DIR_MODE });
     // F1.6: a auditoria de anexos não apaga este .part enquanto o download estiver ativo.
     const releasePartial = trackPartialFile(path.basename(tempPath));
     try {
@@ -52,7 +58,7 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
         }
       );
 
-      const output = fs.createWriteStream(tempPath, { flags: 'wx' });
+      const output = fs.createWriteStream(tempPath, { flags: 'wx', mode: MEDIA_FILE_MODE });
       let totalBytes = 0;
       const hash = createHash('sha256');
 
@@ -135,15 +141,20 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
       const ephemeral = isEphemeralMessage(item);
       const detectedMedia = viewOnce ? null : getIncomingMediaDescriptor(item);
       const mediaDescriptor = ephemeral ? null : detectedMedia;
-      const existingConversation = conversations.get(jid);
+      // F1.7: o mesmo contato pode chegar pelo número ou pelo LID; a mensagem vai para a
+      // conversa já existente desse contato (src/whatsapp/conversation-identity.ts).
+      const alternateJid = typeof item.key?.remoteJidAlt === 'string' ? item.key.remoteJidAlt : undefined;
+      const phone = phoneFromJid(jid) || (alternateJid ? phoneFromJid(alternateJid) : '');
+      const chatId = resolveConversationId({ jid, alternateJid, phone }, conversations, conversationAliases);
+      if (chatId !== jid) conversationAliases.link(jid, chatId);
+      if (alternateJid && alternateJid !== chatId) conversationAliases.link(alternateJid, chatId);
+      const existingConversation = conversations.get(chatId);
       const existingMessage = existingConversation?.messages.find(saved => saved.id === messageId);
 
       // Eventos notify/append podem repetir uma mensagem já processada. Não baixe novamente
       // um arquivo que já foi salvo; permita nova tentativa apenas quando a mídia não foi salva.
       if (existingMessage && (existingMessage.attachment || viewOnce || !mediaDescriptor)) return;
 
-      const alternateJid = item.key?.remoteJidAlt;
-      const phone = phoneFromJid(jid) || (typeof alternateJid === 'string' ? phoneFromJid(alternateJid) : '');
       console.log('[WhatsApp][incoming-chat]', {
         jidDomain: jid.split('@')[1] || 'unknown',
         hasPhoneJid: Boolean(phoneFromJid(jid)),
@@ -162,7 +173,7 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
       const time = formatTime(messageTimestamp);
 
       const conversation: StoredConversation = existingConversation || {
-        id: jid,
+        id: chatId,
         name: displayName || phone || 'Contato do WhatsApp',
         phone,
         lastMessage: text,
@@ -196,23 +207,36 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
         conversation.time = time;
         if (!message.fromMe) conversation.unread += 1;
         conversation.messages.push(message);
-        conversations.set(jid, conversation);
+        conversations.set(chatId, conversation);
 
         // Registra a mensagem imediatamente para preservar a ordem da conversa,
         // mesmo quando o download do anexo demorar.
         emitConversationEvent('whatsapp:message', {
-          chatId: jid,
+          chatId,
           phone: conversation.phone,
           name: conversation.name,
           contact,
           ...message
-        }, jid);
+        }, chatId);
       } else {
         // Mensagem previamente recebida sem anexo: pode ser reprocessada para recuperar a mídia.
-        conversations.set(jid, conversation);
+        conversations.set(chatId, conversation);
       }
 
       if (!mediaDescriptor) return;
+
+      // F1.7: eco de um arquivo que o próprio CRM enviou. O arquivo já está salvo e no índice;
+      // liga a mensagem a ele em vez de baixar uma segunda cópia.
+      const sentMedia = item.key.fromMe ? outgoingMedia?.take(messageId) : undefined;
+      if (sentMedia && mediaFiles.get(sentMedia.id) === sentMedia) {
+        const savedMessage = conversation.messages.find(saved => saved.id === messageId);
+        if (!savedMessage) return;
+        const attachment = toPublicMediaAttachment(sentMedia);
+        savedMessage.attachment = attachment;
+        delete savedMessage.attachmentError;
+        emitConversationEvent('whatsapp:message-updated', { chatId, id: messageId, attachment }, chatId);
+        return;
+      }
 
       try {
         const attachment = await downloadIncomingAttachment(item, currentSocket);
@@ -225,10 +249,10 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
         delete savedMessage.attachmentError;
 
         emitConversationEvent('whatsapp:message-updated', {
-          chatId: jid,
+          chatId,
           id: messageId,
           attachment
-        }, jid);
+        }, chatId);
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         console.error('[CRM][media] Falha ao baixar anexo da mensagem:', { messageId, detail });
@@ -238,10 +262,10 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
 
         savedMessage.attachmentError = 'Não foi possível baixar este anexo. Peça ao contato para reenviar.';
         emitConversationEvent('whatsapp:message-updated', {
-          chatId: jid,
+          chatId,
           id: messageId,
           attachmentError: savedMessage.attachmentError
-        }, jid);
+        }, chatId);
       }
     } finally {
       processingIncomingMessageIds.delete(processingKey);

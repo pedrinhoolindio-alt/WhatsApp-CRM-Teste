@@ -13,6 +13,8 @@ export type WhatsAppAccess = {
   connected: () => boolean;
 };
 
+import { createConversationAliases, conversationByPhone, type ConversationAliases } from '../../whatsapp/conversation-identity.js';
+
 export type ContactRoutesDeps = {
   whatsapp: WhatsAppAccess;
   contacts: Map<string, StoredContact>;
@@ -24,9 +26,11 @@ export type ContactRoutesDeps = {
   visibleConversations: (user: CrmUser) => StoredConversation[];
   emitConversationHistory: () => void;
   emitConversationEvent: (event: string, payload: any, chatId: string) => void;
+  /** F1.7: outros endereços (PN/LID) de cada conversa. */
+  conversationAliases?: ConversationAliases;
 };
 
-export function contactRoutes({ whatsapp, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent }: ContactRoutesDeps) {
+export function contactRoutes({ whatsapp, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases = createConversationAliases() }: ContactRoutesDeps) {
   const router = express.Router();
 
   router.post('/api/contacts/start', async (req, res) => {
@@ -47,17 +51,21 @@ export function contactRoutes({ whatsapp, contacts, conversations, upsertContact
       }
       const saved = contacts.get(contact.id) || contact;
       const displayName = saved.whatsappName || saved.crmName || phone;
-      const existing = conversations.get(jid);
+      // F1.7: se o contato já tem conversa (pelo número ou pelo LID), usa a mesma.
+      const existing = conversations.get(jid) ?? conversations.get(conversationAliases.get(jid) ?? '') ?? conversationByPhone(conversations, phone);
+      let chatId = jid;
       if (!existing) {
         const conversation: StoredConversation = { id: jid, name: displayName, phone, lastMessage: 'Conversa iniciada pelo CRM', time: formatTime(), unread: 0, messages: [] };
         conversations.set(jid, conversation);
       } else {
+        chatId = existing.id;
+        conversationAliases.link(jid, chatId);
         existing.phone = phone;
         existing.name = displayName;
-        conversations.set(jid, existing);
+        conversations.set(chatId, existing);
       }
       emitConversationHistory();
-      res.json({ ok: true, jid, phone, name: displayName, whatsappName: saved.whatsappName });
+      res.json({ ok: true, jid: chatId, phone, name: displayName, whatsappName: saved.whatsappName });
     } catch (error) {
       console.error('[CRM][contacts/start] Falha ao iniciar conversa:', error);
       res.status(502).json({ error: publicErrorMessage(error, 'Não foi possível validar o número no WhatsApp.') });

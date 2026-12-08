@@ -1,0 +1,127 @@
+# F1.8 — Inventário de rotas, eventos e matriz de autorização
+
+Issue: #83. Escopo: documentação e testes de caracterização, sem mudança funcional.
+Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autorizacao.test.mjs`.
+
+## 1. Modelo de acesso vigente
+
+- Um único usuário: o **proprietário**, configurado só por variáveis de ambiente
+  (`CRM_OWNER_EMAIL`, `CRM_OWNER_NAME`, `CRM_OWNER_PASSWORD_HASH`, `CRM_OWNER_TOTP_SECRET`).
+  O papel dele no código é `admin`.
+- Sessão em memória, cookie HttpOnly; novo login invalida a sessão anterior; logout invalida a sessão.
+- Multioperador desativado: `GET /api/users` devolve `[]`, `POST /api/users` devolve 410.
+  Os ramos de código para `agent`/`supervisor` continuam no código, mas nenhum usuário com esses papéis pode existir.
+- Bypass de desenvolvimento (`CRM_DEV_AUTH_BYPASS=true`) só vale com `NODE_ENV=development`; em produção é ignorado.
+
+### Ordem das camadas (server.ts)
+
+1. `securityHeaders` → CORS (`CRM_ALLOWED_ORIGINS`) → `originGuard` em `/api`
+   (POST/PUT/PATCH/DELETE com `Origin` não permitida = 403, mesmo com sessão).
+2. `express.json` → checagem `storesUnavailable` (503 se os stores locais não carregaram).
+3. Rotas públicas de autenticação.
+4. `/api/users` com `requireAuth`.
+5. Guarda global em `/api`: tudo exige sessão, exceto `/health`, `/health/ready` e `/auth/*`.
+   Rota inexistente sob `/api` também responde 401 sem sessão.
+6. Socket.IO: `allowRequest` confere a origem; `io.use(authenticateSocket)` exige o cookie de sessão.
+
+## 2. Rotas Express
+
+| Método | Rota | Acesso | Onde é verificado |
+|---|---|---|---|
+| GET | /api/auth/options | público | — |
+| POST | /api/auth/login | público (limite de tentativas, TOTP em produção) | src/auth |
+| POST | /api/auth/logout | público (sem sessão: nada a encerrar) | src/auth |
+| GET | /api/auth/me | sessão (401 sem sessão) | whoAmI |
+| GET | /api/health | público, resposta mínima | server.ts |
+| GET | /api/health/ready | público, só prontidão | src/ops/health.ts |
+| GET | /api/health/details | sessão + admin | src/ops/health.ts |
+| GET | /api/storage/status | sessão + admin | src/storage/status-route.ts |
+| GET | /api/whatsapp/status | sessão + admin | src/whatsapp/hardening.ts |
+| POST | /api/whatsapp/connect | sessão + admin | server.ts |
+| POST | /api/whatsapp/disconnect | sessão + admin | server.ts |
+| GET | /api/users | sessão (403 para agent); devolve `[]` | requireAuth + listUsers |
+| POST | /api/users | sessão; sempre 410 | createUser |
+| GET | /api/conversations | sessão; filtra por `canViewConversation` | routes/conversations.ts |
+| POST | /api/conversations/:id/claim | sessão | routes/conversations.ts |
+| POST | /api/conversations/:id/assign | sessão; agent 403; destino precisa ser agent ativo ou `''` | routes/conversations.ts |
+| POST | /api/conversations/:id/status | sessão; status em lista fechada | routes/conversations.ts |
+| GET | /api/media/:id | sessão; id precisa ser UUID (400) e conhecido (404) | routes/media.ts |
+| GET | /api/contacts | sessão | routes/contacts.ts |
+| POST | /api/contacts/start | sessão | routes/contacts.ts |
+| PUT | /api/contacts/:id | sessão | routes/contacts.ts |
+| POST | /api/messages/send | sessão; jid precisa ser válido (422) e do CRM (403); `to` de outra conversa 409 | routes/messages.ts |
+| POST | /api/messages/send-media | sessão; mesmas regras de destino | routes/messages.ts |
+
+O teste "inventário" lê `server.ts` e `src/crm/routes/*.ts` e falha se aparecer rota `/api` que não esteja nesta tabela.
+
+## 3. Eventos Socket.IO
+
+O servidor **não recebe** eventos do cliente: só emite.
+
+| Evento | Público | Conteúdo / sensibilidade |
+|---|---|---|
+| whatsapp:status | todos os sockets autenticados | `{connected, connecting}` |
+| whatsapp:connected | todos | sem dados |
+| whatsapp:disconnected | todos | motivo (texto) |
+| whatsapp:error | todos | `err.message` (pode expor detalhe técnico; ver divergência D5) |
+| whatsapp:qr | só admin | QR de pareamento (sensível) |
+| whatsapp:history | cada socket, filtrado por usuário | conversas visíveis; na conexão e a cada mudança |
+| whatsapp:message | sockets que podem ver a conversa | mensagem |
+| whatsapp:message-updated | idem | atualização de mensagem |
+| whatsapp:contact-updated | idem | dados do contato |
+| whatsapp:message-status | idem | status de entrega |
+| whatsapp:connecting | — | o cliente escuta, o servidor nunca emite (D6) |
+
+## 4. Matriz de autorização (estado atual)
+
+| Ação | Sem sessão | Proprietário | Origem não permitida | Cookie forjado/antigo |
+|---|---|---|---|---|
+| Ler dados (`GET /api/*` não público) | 401 | 200 | 200 em GET (só mutações são barradas) | 401 |
+| Alterar dados (POST/PUT) | 401 | 200 / 4xx de validação | 403 | 401 |
+| Diagnósticos (health/details, storage, whatsapp/status) | 401 | 200 | — | 401 |
+| Conectar/desconectar WhatsApp | 401 | 200 | 403 | 401 |
+| Cadastrar atendente | 401 | 410 | 403 | 401 |
+| Transferir para outro usuário | 401 | 400 (não há atendentes) | 403 | 401 |
+| Socket.IO | recusado | conecta e recebe `whatsapp:history` | recusado | recusado |
+
+## 5. Status de atendimento
+
+- Valores: `queue`, `in_progress`, `waiting`, `closed`. Qualquer transição é aceita; valor fora da lista = 400.
+- `claim` grava `in_progress` com `assignedTo` = usuário atual.
+- `assign` com `userId: ''` devolve para a fila; outro `userId` precisa ser atendente ativo, então
+  `'owner'` (papel admin) e ids desconhecidos dão 400.
+- Persistência: `data/conversation-assignments.json` (gravação durável, F1.6).
+
+## 6. Kanban e localStorage
+
+- O Kanban (`src/App.tsx`) tem etapas próprias: `novo`, `andamento`, `aguardando`, `finalizado`.
+- A etapa fica só no navegador: `localStorage['conversacrm-kanban-v1']`, objeto `{telefone: etapa}`
+  (chave = dígitos do telefone, 10–15 dígitos).
+- Não tem relação com o `status` do servidor: mover um cartão não chama a API, e mudar o status no servidor não move o cartão.
+- Consequências: outro navegador, aba anônima ou limpeza de dados perde o Kanban; não entra no backup
+  de `data/` nem no espelho das planilhas; não há controle de acesso nem auditoria sobre ele;
+  os indicadores "Em andamento"/"Aguardando cliente" do painel vêm do localStorage, não do servidor.
+- Migrar o Kanban para o backend está fora do escopo da #83.
+
+## 7. Divergências encontradas (registradas, não corrigidas aqui)
+
+- **D1** A issue cita `assignments.json`; o arquivo real é `data/conversation-assignments.json`.
+- **D2** `PUT /api/contacts/:id` com id desconhecido cria o contato (upsert), em vez de 404.
+- **D3** Em `POST /api/messages/send`, se `jid` aponta para a conversa A e `to` para o telefone de B,
+  a conversa vinculada é A, mas o envio vai para o jid resolvido de B. Problema de integridade
+  (mensagem registrada na conversa errada). **Corrigida** em PR separado: quando `jid` indica uma
+  conversa e `to` traz outro telefone, `send` e `send-media` respondem 409 sem enviar nem gravar nada
+  (`tests/f18-envio-destino.test.mjs`).
+- **D4** Ramos de código para `agent`/`supervisor` continuam ativos no código (inalcançáveis hoje).
+  Ficam até a decisão sobre multioperador; não foram removidos para não misturar escopo.
+- **D5** `whatsapp:error` vai para todos os sockets com `err.message` cru.
+  Hoje só existe o proprietário, então não há vazamento entre usuários.
+- **D6** O cliente escuta `whatsapp:connecting`, que o servidor não emite (o estado vem em `whatsapp:status`).
+- **D7** `GET` com origem não permitida não é barrado pelo `originGuard` (só mutações). O CORS impede
+  o navegador de ler a resposta, e o cookie é `SameSite`; registrado para conhecimento.
+
+## 8. Limites deste inventário
+
+- Testes rodam com o dublê do Baileys e dados fictícios (`5585999990001`); nenhuma conta real.
+- Não cobre o frontend além do Kanban, nem as planilhas/Power Automate.
+- O inventário em si não muda comportamento; D3 foi corrigida em PR próprio, e D2 e D5 ficam para PRs próprios, com justificativa.

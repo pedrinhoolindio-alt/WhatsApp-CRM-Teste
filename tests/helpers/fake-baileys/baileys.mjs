@@ -6,6 +6,8 @@
 //   POST /emit {socket, event, data} -> emite um evento no socket (socket: número ou "last")
 //   POST /end  {socket, statusCode}  -> fecha o socket como o Baileys faz (connection.update close)
 //   POST /shutdown                  -> fecha este servidor de controle (responde depois de fechado)
+//   POST /config {lidForPn}           -> onWhatsApp confirma qualquer número e o mapeamento
+//                                      PN -> LID do SignalRepository devolve lidForPn[pnJid]
 //   POST /auth {hold, fail}         -> hold: true segura o próximo useMultiFileAuthState até
 //                                      /auth {hold: false}; fail: n faz as próximas n chamadas falharem
 // O servidor de controle não segura o processo aberto (unref).
@@ -13,6 +15,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 
 // Mesmos códigos do Baileys 7 (Types/index.js), com o mapa reverso de enum do TypeScript.
 export const DisconnectReason = {};
@@ -27,6 +30,7 @@ let authStateCalls = 0;
 let authHold = null; // { promise, release } enquanto o teste segura a leitura das credenciais
 let authHeld = 0;
 let authFailures = 0;
+let lidForPn = null; // { [pnJid]: lidJid } quando o teste liga a resolução de números
 
 export async function useMultiFileAuthState(dir) {
   authStateCalls++;
@@ -54,13 +58,27 @@ export async function fetchLatestBaileysVersion() {
   return { version: [2, 3000, 1], isLatest: true };
 }
 
+// Download de mídia sintético: devolve bytes fixos e conta as chamadas (em /state).
+let mediaDownloads = 0;
 export async function downloadMediaMessage() {
-  throw new Error('O dublê do Baileys não baixa mídia.');
+  mediaDownloads++;
+  return Readable.from([Buffer.from('midia-sintetica-do-duble')]);
+}
+
+/** Conteúdo da mensagem como o WhatsApp devolve no eco de um envio próprio. */
+function ownMessage(content) {
+  if (typeof content.text === 'string') return { conversation: content.text };
+  const caption = content.caption ? { caption: content.caption } : {};
+  if (content.image) return { imageMessage: { mimetype: content.mimetype, ...caption } };
+  if (content.video) return { videoMessage: { mimetype: content.mimetype, ...caption } };
+  if (content.audio) return { audioMessage: { mimetype: content.mimetype } };
+  if (content.document) return { documentMessage: { mimetype: content.mimetype, fileName: content.fileName, ...caption } };
+  return null;
 }
 
 export function makeWASocket(config) {
   const ev = new EventEmitter();
-  const record = { id: sockets.length + 1, ended: false, endCalls: 0, loggedOut: false, closeEmitted: false, registered: Boolean(config?.auth?.creds?.registered), paired: Boolean(config?.auth?.creds?.me?.id) };
+  const record = { id: sockets.length + 1, sent: [], ended: false, endCalls: 0, loggedOut: false, closeEmitted: false, registered: Boolean(config?.auth?.creds?.registered), paired: Boolean(config?.auth?.creds?.me?.id) };
   // Como o Baileys: end() só emite "close" na primeira vez.
   const end = error => {
     record.endCalls++;
@@ -78,8 +96,28 @@ export function makeWASocket(config) {
       record.loggedOut = true;
       end(Object.assign(new Error('Intentional Logout'), { output: { statusCode: DisconnectReason.loggedOut } }));
     },
-    async sendMessage() { return { key: { id: 'FAKE' + Date.now() } }; },
-    async onWhatsApp() { return []; },
+    // Como o Baileys (emitOwnEvents, padrão ligado): usa o id pedido em options.messageId e,
+    // depois do envio, repete a própria mensagem como messages.upsert 'append'.
+    async sendMessage(jid, content = {}, options = {}) {
+      // Teste de logs: um texto com "[falhar]" faz o envio falhar com o destinatário na mensagem,
+      // como erros reais do Baileys.
+      if (typeof content?.text === 'string' && content.text.includes('[falhar]')) throw new Error(`falha ao enviar para ${jid}`);
+      const id = options?.messageId || 'FAKE' + Date.now();
+      const message = ownMessage(content);
+      record.sent.push({ jid, id, kind: message ? Object.keys(message)[0] : 'unknown' });
+      if (message) process.nextTick(() => ev.emit('messages.upsert', {
+        type: 'append',
+        messages: [{ key: { remoteJid: jid, fromMe: true, id }, messageTimestamp: Math.floor(Date.now() / 1000), message }]
+      }));
+      return { key: { remoteJid: jid, fromMe: true, id }, message };
+    },
+    async onWhatsApp(...jids) {
+      if (!lidForPn) return [];
+      return jids.map(jid => ({ jid, exists: true }));
+    },
+    signalRepository: {
+      lidMapping: { async getLIDForPN(pnJid) { return lidForPn?.[pnJid] ?? null; } }
+    },
     async updateMediaMessage(message) { return message; }
   };
   sockets.push({ record, socket });
@@ -104,6 +142,7 @@ if (port && token.length >= 32) {
       if (req.method === 'GET' && req.url === '/state') {
         return reply(200, {
           authStateCalls,
+          mediaDownloads,
           authHeld,
           sockets: sockets.map(({ record, socket }) => ({ ...record, listeners: socket.ev.listenerCount('connection.update') }))
         });
@@ -118,6 +157,10 @@ if (port && token.length >= 32) {
         return;
       }
       const input = body ? JSON.parse(body) : {};
+      if (req.method === 'POST' && req.url === '/config') {
+        if ('lidForPn' in input) lidForPn = input.lidForPn;
+        return reply(200, { ok: true });
+      }
       if (req.method === 'POST' && req.url === '/auth') {
         if (input.hold === true && !authHold) {
           let release;
