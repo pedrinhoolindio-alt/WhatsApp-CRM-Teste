@@ -113,6 +113,13 @@ O servidor **não recebe** eventos do cliente: só emite.
   de `data/` nem no espelho das planilhas; não há controle de acesso nem auditoria sobre ele;
   os indicadores "Em andamento"/"Aguardando cliente" do painel vêm do localStorage, não do servidor.
 - Migrar o Kanban para o backend está fora do escopo da #83.
+- **Atualização (ADR-002, seção 8):** o Kanban passou a ser uma visão do status do servidor
+  (`src/ui/kanban.ts`: novo = `queue`, andamento = `in_progress`, aguardando = `waiting`,
+  finalizado = `closed`). Mover um cartão chama `POST /api/conversations/:id/status` com
+  `expectedVersion`; o servidor mantém `statusVersion` e `statusChangedAt` em
+  `data/conversation-assignments.json` e responde 409 (`stale_version`, sem gravar) se outra pessoa
+  mudou o atendimento depois. A tela não lê nem grava mais `conversacrm-kanban-v1`; a chave fica
+  intacta para a migração assistida (PR seguinte).
 
 ## 6A. Auditoria das operações (ADR-002, PR 5)
 
