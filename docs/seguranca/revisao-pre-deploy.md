@@ -27,7 +27,7 @@ sem deploy nesta fase; só Pedro faz merge e deploy.
 | S10 | Médio | Persistência | Só uma instância pode rodar: duas instâncias abririam a mesma sessão do WhatsApp e brigariam pela conexão. A trava do espelho (`planilhas-espelho.lock`) usa o PID e só protege processos na mesma máquina. | Checklist: máximo 1 instância |
 | S11 | Médio | Persistência | Se o registro do espelho (`planilhas-espelho.json`) se perder, a reconciliação relê a planilha. O fluxo lista no máximo 5000 linhas por tabela; acima disso a conferência fica incompleta. Hoje está longe do limite, mas Mensagens chega lá primeiro. | Acompanhar; tratar antes de 5000 mensagens |
 | S12 | Baixo | Segredos | `firebase-applet-config.json` apontava para o projeto `relatorio-ouvidoria`, compartilhado com outro app. | **Resolvido na Issue #51** (arquivo removido; o CRM não usa Firebase) |
-| S13 | Baixo | Segurança | `npm audit --omit=dev`: 3 vulnerabilidades altas em `ws` via `socket.io-client` (R12, inalterado). | Atualização de dependências em PR próprio |
+| S13 | Baixo | Segurança | `npm audit --omit=dev`: 3 vulnerabilidades altas em `ws` via `socket.io-client` (R12, inalterado). | **Resolvido no PR S13**: `overrides` no `package.json` força `ws ^8.23.1` em todo o projeto (o `engine.io-client` mais recente ainda fixa `~8.21`); `npm audit` zerado; teste impede o lockfile de voltar a ter cópia vulnerável. |
 | S14 | Baixo | Segredos | Não existia `.env.example`, e o `.gitignore` (`.env.*`) ignoraria um. | **Tratado neste PR** |
 
 O que já está bom e foi conferido: o bypass de login exige opt-in e é recusado em produção
