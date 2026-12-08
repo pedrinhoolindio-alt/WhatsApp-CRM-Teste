@@ -5,8 +5,8 @@
 // corrompidos e arquivos sem índice, e calcula o hash dos anexos antigos que ainda não o têm.
 // Nada é apagado, exceto restos de download interrompido (.part) que não estão em andamento
 // e pararam há mais de uma hora. O download entrega exatamente os bytes conferidos.
-// F1.7: a pasta de anexos fica só para o dono do processo (0700, arquivos 0600; a auditoria
-// corrige permissões antigas) e a auditoria conta entradas do índice que nenhuma mensagem
+// F1.7: a pasta de anexos fica só para o dono do processo (0700, conferida antes de o servidor
+// atender; sem isso o CRM não sobe), arquivos 0600 (a auditoria corrige os antigos) e a auditoria conta entradas do índice que nenhuma mensagem
 // usa, sem apagar nada: a política de retenção ainda não foi decidida.
 import { createHash } from 'crypto';
 import fs from 'fs';
@@ -33,8 +33,10 @@ export type MediaAuditReport = {
   orphanFiles: number;
   /** Restos de download interrompido (.part) removidos. */
   partialFilesRemoved: number;
-  /** F1.7: pasta ou arquivos que estavam legíveis por outros usuários e foram restritos. */
+  /** F1.7: arquivos que estavam legíveis por outros usuários e foram restritos (0600). */
   permissionsFixed: number;
+  /** F1.7: arquivos cuja permissão não pôde ser conferida ou restrita (erro de acesso ou de E/S). */
+  permissionErrors: number;
   /** F1.7: entradas do índice sem mensagem que as use (ver unreferencedMedia). */
   unreferenced?: UnreferencedMediaReport;
 };
@@ -138,8 +140,7 @@ export function isPartialFileActive(name: string) {
  * antigos que estão íntegros em tamanho, para o servidor gravar (ou descartar se falhar).
  */
 export async function auditMediaStore(mediaDir: string, mediaFiles: Map<string, StoredMediaAttachment>, now = Date.now()) {
-  const report: MediaAuditReport = { checkedAt: new Date(now).toISOString(), total: mediaFiles.size, ok: 0, hashed: 0, missing: [], corrupt: [], orphanFiles: 0, partialFilesRemoved: 0, permissionsFixed: 0 };
-  report.permissionsFixed += await restrictMode(mediaDir, MEDIA_DIR_MODE, true);
+  const report: MediaAuditReport = { checkedAt: new Date(now).toISOString(), total: mediaFiles.size, ok: 0, hashed: 0, missing: [], corrupt: [], orphanFiles: 0, partialFilesRemoved: 0, permissionsFixed: 0, permissionErrors: 0 };
   const hashes = new Map<string, string>();
   for (const media of mediaFiles.values()) {
     const check = await verifyMediaFile(mediaDir, media);
@@ -158,7 +159,11 @@ export async function auditMediaStore(mediaDir: string, mediaFiles: Map<string, 
   }
   for (const entry of entries) {
     const fullPath = path.join(mediaDir, entry.name);
-    if (entry.isFile()) report.permissionsFixed += await restrictMode(fullPath, MEDIA_FILE_MODE, false);
+    if (entry.isFile()) {
+      const result = await restrictFileMode(fullPath);
+      if (result === 'fixed') report.permissionsFixed++;
+      else if (result === 'error') report.permissionErrors++;
+    }
     if (referenced.has(entry.name)) continue;
     if (entry.isFile() && entry.name.endsWith('.part')) {
       // Download em andamento neste processo nunca é apagado, por mais antigo que seja.
@@ -177,25 +182,79 @@ export async function auditMediaStore(mediaDir: string, mediaFiles: Map<string, 
   return { report, hashes };
 }
 
+export class MediaDirUnsafeError extends Error {
+  constructor(message: string) { super(message); this.name = 'MediaDirUnsafeError'; }
+}
+
+type DirFs = Pick<typeof fs, 'mkdirSync' | 'openSync' | 'fstatSync' | 'fchmodSync' | 'closeSync' | 'lstatSync'>;
+
 /**
- * F1.7: tira de grupo e de outros as permissões da pasta (0700) ou de um arquivo (0600).
- * Abre sem seguir link simbólico e altera pelo descritor; devolve 1 se mudou algo.
+ * F1.7: garante, antes de o servidor atender, que a pasta de anexos existe e é só do usuário
+ * do processo (0700). Cria a pasta se faltar. Abre sem seguir link simbólico e confere e
+ * altera pelo mesmo descritor. Qualquer outra situação (link simbólico no lugar da pasta,
+ * arquivo com o mesmo nome, falta de acesso, erro ao alterar a permissão ou permissão que
+ * continua aberta depois da alteração) lança MediaDirUnsafeError: o CRM não sobe, em vez de
+ * seguir guardando anexos numa pasta que outros usuários podem ler.
+ * Devolve true quando precisou restringir a permissão.
  */
-async function restrictMode(target: string, mode: number, directory: boolean) {
+export function ensureMediaDirPrivate(mediaDir: string, fsImpl: DirFs = fs): boolean {
+  const fail = (detail: string) => new MediaDirUnsafeError(`Pasta de anexos (CRM_MEDIA_DIR) insegura: ${detail}. Corrija a pasta e reinicie o CRM.`);
+  try {
+    fsImpl.mkdirSync(mediaDir, { recursive: true, mode: MEDIA_DIR_MODE });
+  } catch (error) {
+    throw fail(`não foi possível criar (${(error as NodeJS.ErrnoException)?.code ?? 'erro'})`);
+  }
+  let fd: number;
+  try {
+    fd = fsImpl.openSync(mediaDir, fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY ?? 0) | (fs.constants.O_NOFOLLOW ?? 0));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === 'ELOOP' || code === 'ENOTDIR') {
+      // No Linux, O_DIRECTORY + O_NOFOLLOW sobre um link dá ENOTDIR; lstat diz o que há ali.
+      let isLink = code === 'ELOOP';
+      try { isLink = isLink || fsImpl.lstatSync(mediaDir).isSymbolicLink(); } catch { /* mantém */ }
+      throw fail(isLink ? 'é um link simbólico; use uma pasta real' : 'existe um arquivo com esse nome');
+    }
+    throw fail(`não foi possível abrir (${code ?? 'erro'})`);
+  }
+  try {
+    const before = fsImpl.fstatSync(fd);
+    if (!before.isDirectory()) throw fail('não é uma pasta');
+    if ((before.mode & 0o077) === 0) return false;
+    try {
+      fsImpl.fchmodSync(fd, MEDIA_DIR_MODE);
+    } catch (error) {
+      throw fail(`não foi possível restringir a permissão para 0700 (${(error as NodeJS.ErrnoException)?.code ?? 'erro'})`);
+    }
+    const after = fsImpl.fstatSync(fd);
+    if ((after.mode & 0o077) !== 0) throw fail('a permissão continua aberta para outros usuários depois da alteração');
+    return true;
+  } finally {
+    fsImpl.closeSync(fd);
+  }
+}
+
+/**
+ * F1.7: restringe um arquivo de anexo a 0600. Abre sem seguir link simbólico e altera pelo
+ * descritor. 'skipped' = sumiu, é link ou não é arquivo comum; 'error' = falha de acesso ou de
+ * E/S (contada no relatório; a pasta 0700 continua protegendo o arquivo).
+ */
+async function restrictFileMode(target: string): Promise<'ok' | 'fixed' | 'skipped' | 'error'> {
   let handle: fs.promises.FileHandle;
   try {
-    handle = await fs.promises.open(target, (directory ? fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY ?? 0) : fs.constants.O_RDONLY) | (fs.constants.O_NOFOLLOW ?? 0));
-  } catch {
-    return 0; // ausente, link ou sem acesso: a auditoria segue
+    handle = await fs.promises.open(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    return code === 'ENOENT' || code === 'ELOOP' ? 'skipped' : 'error';
   }
   try {
     const stat = await handle.stat();
-    if (directory ? !stat.isDirectory() : !stat.isFile()) return 0;
-    if ((stat.mode & 0o077) === 0) return 0;
-    await handle.chmod(mode);
-    return 1;
+    if (!stat.isFile()) return 'skipped';
+    if ((stat.mode & 0o077) === 0) return 'ok';
+    await handle.chmod(MEDIA_FILE_MODE);
+    return ((await handle.stat()).mode & 0o077) === 0 ? 'fixed' : 'error';
   } catch {
-    return 0;
+    return 'error';
   } finally {
     await handle.close();
   }
@@ -241,6 +300,7 @@ export function describeMediaAudit(report: MediaAuditReport) {
     orphanFiles: report.orphanFiles,
     partialFilesRemoved: report.partialFilesRemoved,
     permissionsFixed: report.permissionsFixed,
+    permissionErrors: report.permissionErrors,
     ...(report.unreferenced ? { unreferenced: report.unreferenced.known ? report.unreferenced.count : 'desconhecido' } : {})
   };
 }

@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { randomBytes, createHash } from 'node:crypto';
 import express from 'express';
 import { createOutgoingMediaRegistry, newOutgoingMessageId } from '../src/crm/outgoing-media.ts';
-import { auditMediaStore, unreferencedMedia, MEDIA_FILE_MODE } from '../src/crm/media-integrity.ts';
+import { auditMediaStore, unreferencedMedia, ensureMediaDirPrivate, MediaDirUnsafeError, MEDIA_FILE_MODE } from '../src/crm/media-integrity.ts';
 import { createIncomingHandlers } from '../src/whatsapp/incoming.ts';
 import { messageRoutes } from '../src/crm/routes/messages.ts';
 import { upsertContactIn } from '../src/crm/stores.ts';
@@ -180,24 +180,23 @@ describe('F1.7 — rota de envio de arquivo', () => {
 });
 
 describe('F1.7 — auditoria: permissões e anexos sem mensagem', () => {
-  test('restringe pasta e arquivos antigos; link simbólico não é seguido', async () => {
+  test('auditoria restringe arquivos antigos a 0600; link simbólico não é seguido', async () => {
     const dir = tmp();
     const outside = tmp();
     try {
       const media = path.join(dir, 'media');
-      fs.mkdirSync(media, { mode: 0o755 });
-      fs.chmodSync(media, 0o755);
-      fs.writeFileSync(path.join(media, ID_A + '.jpg'), 'abc', { mode: 0o644 });
+      fs.mkdirSync(media, { mode: 0o700 });
+      fs.writeFileSync(path.join(media, ID_A + '.jpg'), 'abc');
       fs.chmodSync(path.join(media, ID_A + '.jpg'), 0o644);
-      fs.writeFileSync(path.join(media, 'sobra.bin'), 'x', { mode: 0o666 });
+      fs.writeFileSync(path.join(media, 'sobra.bin'), 'x');
       fs.chmodSync(path.join(media, 'sobra.bin'), 0o666);
-      fs.writeFileSync(path.join(outside, 'alvo.txt'), 'fora', { mode: 0o644 });
+      fs.writeFileSync(path.join(outside, 'alvo.txt'), 'fora');
       fs.chmodSync(path.join(outside, 'alvo.txt'), 0o644);
       fs.symlinkSync(path.join(outside, 'alvo.txt'), path.join(media, 'link.jpg'));
 
       const { report } = await auditMediaStore(media, new Map([[ID_A, entry(ID_A, 'abc')]]));
-      assert.equal(report.permissionsFixed, 3, 'pasta + anexo + arquivo sem índice');
-      assert.equal(modeOf(media), 0o700);
+      assert.equal(report.permissionsFixed, 2, 'anexo + arquivo sem índice');
+      assert.equal(report.permissionErrors, 0);
       assert.equal(modeOf(path.join(media, ID_A + '.jpg')), 0o600);
       assert.equal(modeOf(path.join(media, 'sobra.bin')), 0o600);
       assert.equal(modeOf(path.join(outside, 'alvo.txt')), 0o644, 'o alvo do link não muda');
@@ -236,6 +235,66 @@ describe('F1.7 — auditoria: permissões e anexos sem mensagem', () => {
     const report = unreferencedMedia(mediaFiles, [], { historyComplete: true, now: Date.parse('2026-12-08T00:00:00Z') });
     assert.equal(report.count, 150);
     assert.equal(report.ids.length, 100);
+  });
+});
+
+describe('F1.7 — pasta de anexos só do usuário do processo (0700), sem sucesso silencioso', () => {
+  test('cria a pasta que falta e restringe pasta aberta; já restrita não muda', () => {
+    const dir = tmp();
+    try {
+      const media = path.join(dir, 'media');
+      assert.equal(ensureMediaDirPrivate(media), false, 'criada já com 0700');
+      assert.equal(modeOf(media), 0o700);
+      fs.chmodSync(media, 0o755);
+      assert.equal(ensureMediaDirPrivate(media), true);
+      assert.equal(modeOf(media), 0o700);
+      assert.equal(ensureMediaDirPrivate(media), false);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('link simbólico ou arquivo no lugar da pasta: recusa e não mexe no alvo', () => {
+    const dir = tmp();
+    const outside = tmp();
+    try {
+      fs.chmodSync(outside, 0o755);
+      fs.symlinkSync(outside, path.join(dir, 'link'));
+      assert.throws(() => ensureMediaDirPrivate(path.join(dir, 'link')), error => error instanceof MediaDirUnsafeError && /link simbólico/.test(error.message));
+      assert.equal(modeOf(outside), 0o755, 'o alvo do link não muda');
+      fs.writeFileSync(path.join(dir, 'arquivo'), 'x');
+      assert.throws(() => ensureMediaDirPrivate(path.join(dir, 'arquivo')), error => error instanceof MediaDirUnsafeError);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
+  });
+
+  test('falha de acesso, de E/S ou de alteração da permissão não passa como sucesso', () => {
+    const dir = tmp();
+    try {
+      const media = path.join(dir, 'media');
+      fs.mkdirSync(media);
+      fs.chmodSync(media, 0o755);
+      const errno = code => Object.assign(new Error(code), { code });
+      const failing = overrides => ({ mkdirSync: fs.mkdirSync, openSync: fs.openSync, fstatSync: fs.fstatSync, fchmodSync: fs.fchmodSync, closeSync: fs.closeSync, lstatSync: fs.lstatSync, ...overrides });
+
+      assert.throws(() => ensureMediaDirPrivate(media, failing({ fchmodSync: () => { throw errno('EPERM'); } })), error => error instanceof MediaDirUnsafeError && /0700 \(EPERM\)/.test(error.message));
+      assert.throws(() => ensureMediaDirPrivate(media, failing({ fchmodSync: () => {} })), /continua aberta/);
+      assert.throws(() => ensureMediaDirPrivate(media, failing({ openSync: () => { throw errno('EACCES'); } })), /abrir \(EACCES\)/);
+      assert.throws(() => ensureMediaDirPrivate(media, failing({ fstatSync: () => { throw errno('EIO'); } })), /EIO/);
+      assert.throws(() => ensureMediaDirPrivate(media, failing({ mkdirSync: () => { throw errno('EROFS'); } })), /criar \(EROFS\)/);
+      assert.equal(modeOf(media), 0o755, 'nada mudou com as falhas simuladas');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('servidor real: CRM_MEDIA_DIR apontando para link simbólico impede a partida', async () => {
+    const workDir = tmp();
+    const outside = tmp();
+    try {
+      fs.chmodSync(outside, 0o755);
+      fs.symlinkSync(outside, path.join(workDir, 'media-link'));
+      await assert.rejects(
+        startServer({ workDir, env: { NODE_ENV: 'development', CRM_DEV_AUTH_BYPASS: 'true', CRM_MEDIA_DIR: path.join(workDir, 'media-link') } }),
+        error => /Pasta de anexos \(CRM_MEDIA_DIR\) insegura: é um link simbólico/.test(error.message)
+      );
+      assert.equal(modeOf(outside), 0o755);
+    } finally { fs.rmSync(workDir, { recursive: true, force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
   });
 });
 
