@@ -1,11 +1,11 @@
 // Tipos de domínio usados pelas interfaces de repositório.
 //
-// Regras gerais (valem para todo adaptador: Firestore/arquivos atuais, SharePoint/Graph
+// Regras gerais (valem para todo adaptador: arquivos atuais, planilhas, SharePoint/Graph
 // futuro ou outro aprovado):
 // 1. Todo registro operacional pertence a uma organização (organizationId).
 // 2. O organizationId vem do contexto autenticado no servidor (ActorContext), nunca do
 //    frontend. Um adaptador que receber id de outra organização responde "não encontrado".
-// 3. Registros mutáveis têm `version` (ETag no SharePoint, updateTime no Firestore).
+// 3. Registros mutáveis têm `version` (ETag no SharePoint, versão da linha nas planilhas).
 //    Atualizações concorrentes informam `expectedVersion` e recebem VersionConflictError
 //    em vez de sobrescrever em silêncio.
 // 4. Nenhum tipo guarda senha, token em claro ou segredo de integração.

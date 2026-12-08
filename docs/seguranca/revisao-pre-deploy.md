@@ -1,5 +1,7 @@
 # Revisão antes do deploy: ambiente, persistência, WhatsApp, segredos e segurança
 
+> Atualizado na Issue #51: o CRM não usa mais Firebase; acesso exclusivo do proprietário.
+
 Base: `main` em `fb1eefb` (PRs #42, #46, #47 e #48 integrados). Data: 07/12/2026.
 Escopo: só diagnóstico. Nenhum comportamento do CRM foi alterado neste PR; ele acrescenta
 este documento, o inventário de variáveis (`.env.example`) e um teste que mantém esse
@@ -17,20 +19,20 @@ sem deploy nesta fase; só Pedro faz merge e deploy.
 | S2 | **Alto** | WhatsApp | A pasta `.baileys_auth` (credenciais do número) é criada com permissão padrão (pasta 0755, arquivos 0644): qualquer usuário da máquina lê a sessão. | **Resolvido no PR S-A**: `process.umask(0o077)` e pastas fechadas (0700) na partida, inclusive as que já existiam; arquivos soltos nelas passam a 0600. |
 | S3 | **Alto** | Persistência | Conversas e mensagens continuam só em memória (R3). Com o espelho ligado o histórico fica guardado na planilha, mas depois de reiniciar o CRM mostra a lista vazia até chegarem mensagens novas. | PR P-B (ler das planilhas na partida) |
 | S4 | **Alto** | Persistência | Tudo que o servidor grava fica em duas pastas (`CRM_DATA_DIR`, padrão `./data`, e `WHATSAPP_AUTH_DIR`, padrão `./.baileys_auth`). Em hospedagem com disco efêmero (Cloud Run sem volume) um novo deploy perde contatos, atribuições, anexos, o registro do espelho e a sessão do WhatsApp (exige novo QR). | Checklist de produção abaixo |
-| S5 | **Alto** | Segurança | R2 continua aberto: sem Firestore acessível, login e cookie inventado derrubam o processo (`test.todo` em `tests/characterization.test.mjs:199`). | F1.2 |
-| S6 | Médio | Segurança | R7 e R9 continuam abertos: login sem limite de tentativas; CORS aberto no Express e no Socket.IO (`origin: true, credentials: true`). | F1.3 |
+| S5 | **Alto** | Segurança | R2: sem Firestore acessível, login e cookie inventado derrubavam o processo. | **Resolvido na Issue #51** (Firebase removido; teste em `tests/characterization.test.mjs`) |
+| S6 | Médio | Segurança | R7 resolvido na Issue #51 (429 após 5 erros). R9 continua aberto: CORS aberto no Express e no Socket.IO (`origin: true, credentials: true`). | F1.3 |
 | S7 | Médio | Segredos | O log de partida do Baileys imprime `meId` (número do WhatsApp conectado) e prefixos de chaves; o mesmo diagnóstico de S1 vai para o log a cada mudança de conexão. Logs de hospedagem costumam ficar retidos e visíveis a mais gente. | **Resolvido no PR S-A**: logs sem `meId` e sem prefixos de chaves; o QR Code só vai para administradores (antes ia para todos os sockets). |
 | S8 | Médio | Persistência | `contacts.json` e `media-index.json` são gravados com permissão padrão (0644); só `conversation-assignments.json` e o registro do espelho usam 0600. A pasta `media/` também é criada aberta. | **Resolvido no PR S-A** (mesma correção de S2). |
-| S9 | Médio | Segurança | Sem cabeçalhos de segurança (CSP, `X-Frame-Options`/`frame-ancestors`, `X-Content-Type-Options`, `Referrer-Policy`) e sem `trust proxy`, que será necessário para o limite de tentativas por IP atrás de um proxy. | F1.3 |
+| S9 | Médio | Segurança | Sem cabeçalhos de segurança (CSP, `X-Frame-Options`/`frame-ancestors`, `X-Content-Type-Options`, `Referrer-Policy`). `trust proxy` agora é configurável por `CRM_TRUST_PROXY` (Issue #51). | F1.3 |
 | S10 | Médio | Persistência | Só uma instância pode rodar: duas instâncias abririam a mesma sessão do WhatsApp e brigariam pela conexão. A trava do espelho (`planilhas-espelho.lock`) usa o PID e só protege processos na mesma máquina. | Checklist: máximo 1 instância |
 | S11 | Médio | Persistência | Se o registro do espelho (`planilhas-espelho.json`) se perder, a reconciliação relê a planilha. O fluxo lista no máximo 5000 linhas por tabela; acima disso a conferência fica incompleta. Hoje está longe do limite, mas Mensagens chega lá primeiro. | Acompanhar; tratar antes de 5000 mensagens |
-| S12 | Baixo | Segredos | `firebase-applet-config.json` está no repositório. É configuração web do Firebase (a `apiKey` não é segredo), mas aponta para o projeto `relatorio-ouvidoria`, compartilhado com outro app. | Decisão já listada na Fase 0 (seção 7) |
+| S12 | Baixo | Segredos | `firebase-applet-config.json` apontava para o projeto `relatorio-ouvidoria`, compartilhado com outro app. | **Resolvido na Issue #51** (arquivo removido; o CRM não usa Firebase) |
 | S13 | Baixo | Segurança | `npm audit --omit=dev`: 3 vulnerabilidades altas em `ws` via `socket.io-client` (R12, inalterado). | Atualização de dependências em PR próprio |
 | S14 | Baixo | Segredos | Não existia `.env.example`, e o `.gitignore` (`.env.*`) ignoraria um. | **Tratado neste PR** |
 
 O que já está bom e foi conferido: o bypass de login exige opt-in e é recusado em produção
-(F1.1); o cookie de sessão é `HttpOnly`, `SameSite=Lax` e `Secure` em produção; senhas com
-`scrypt` e sal; token de sessão guardado só como hash; a URL do fluxo nunca é impressa
+(F1.1); o cookie de sessão é `HttpOnly`, `SameSite=Strict` e `Secure` em produção; senha do
+proprietário só como hash `scrypt` com sal; token de sessão guardado só como hash; a URL do fluxo nunca é impressa
 (`describeStorageConfig`) e erros do espelho não carregam dados pessoais; `.baileys_auth/`,
 `data/` e `.env` estão no `.gitignore`; o `loggedOut` apaga a sessão local.
 
@@ -40,7 +42,7 @@ Onde cada coisa vive hoje:
 
 | Dado | Onde | Sobrevive a reinício? | Vai para a planilha? |
 |---|---|---|---|
-| Usuários e sessões de login | Firestore (`relatorio-ouvidoria`) | Sim | Não |
+| Login do proprietário | variáveis de ambiente (hash da senha); sessão em memória | Credencial sim; sessão não (novo login) | Não |
 | Contatos | `data/contacts.json` | Sim, se o disco persistir | Sim |
 | Atribuição e status da conversa | `data/conversation-assignments.json` | Sim, se o disco persistir | Sim (na linha da conversa) |
 | Conversas e mensagens | memória do processo | **Não** | Sim |
@@ -73,8 +75,8 @@ Inventário completo em [`.env.example`](../../.env.example); o teste
 `tests/env-example.test.mjs` falha se o código passar a ler uma variável que não esteja lá,
 ou se alguém colar um valor de segredo no arquivo.
 
-Segredos de fato: `CRM_POWER_AUTOMATE_URL`, `FIREBASE_SERVICE_ACCOUNT_JSON`,
-`CRM_ADMIN_PASSWORD` (só para criar o primeiro admin; remover depois) e a pasta
+Segredos de fato: `CRM_POWER_AUTOMATE_URL`, `CRM_OWNER_PASSWORD_HASH` (hash da senha
+do proprietário; a senha em si não fica em lugar nenhum) e a pasta
 `WHATSAPP_AUTH_DIR`. Onde guardar: segredos do Codespaces no ambiente de desenvolvimento e
 o gerenciador de segredos da hospedagem em produção. Nunca em issue, PR, chat ou print.
 Se a URL do fluxo vazar: no Power Automate, salvar o gatilho de novo gera outra URL
@@ -87,8 +89,10 @@ Se a URL do fluxo vazar: no Power Automate, salvar o gatilho de novo gera outra 
 - [ ] `CRM_DATA_DIR` e `WHATSAPP_AUTH_DIR` em volume persistente, só leitura do usuário do serviço.
 - [ ] Exatamente **uma** instância (sem autoescala horizontal).
 - [ ] Segredos no gerenciador da hospedagem, nunca em arquivo do repositório.
-- [ ] HTTPS na frente; domínio definido para fechar CORS e cookies (F1.3).
-- [ ] S1, S2, S5, S6 e S7 resolvidos antes de expor a URL.
+- [ ] HTTPS na frente; domínio definido para fechar CORS (F1.3).
+- [ ] `CRM_TRUST_PROXY` igual ao número real de proxies na frente do servidor (0 se não houver).
+- [ ] S1, S2, S6 (CORS) e S7 resolvidos antes de expor a URL.
+- [ ] `CRM_OWNER_EMAIL` e `CRM_OWNER_PASSWORD_HASH` configurados (sem eles o servidor não sobe).
 - [ ] Backup da pasta `data/` (sem `.baileys_auth`) além da planilha.
 - [ ] Número de WhatsApp de produção diferente do de desenvolvimento.
 
@@ -116,8 +120,8 @@ cadastrar `CRM_POWER_AUTOMATE_URL` nos segredos do Codespaces. Nenhuma conta é 
 |---|---|---|
 | **S-A** | Endurecer o que vaza: `/api/health` público responde só `ok` (diagnóstico vai para rota de admin); sessão do WhatsApp e `data/` com permissão 0700/0600; logs sem número e sem prefixo de chave. | Testes: health anônimo sem campos de diagnóstico; admin vê diagnóstico; arquivos criados com 0600. |
 | **ENV** | `.devcontainer/` para Codespaces, conforme seção 5. | Codespace abre, `npm ci`, `npm test` e `npm run dev` funcionam; nenhum segredo no repositório. |
-| **F1.2** | Falha do Firestore sem derrubar o processo (S5). | O `todo` de R2 vira teste. |
-| **F1.3** | Limite de tentativas no login, CORS por lista de origens, cabeçalhos de segurança e `trust proxy` (S6, S9). | 429 após N tentativas; origem fora da lista recusada no HTTP e no Socket.IO. |
+| ~~F1.2~~ | Substituído pela Issue #51 (remoção do Firebase). | — |
+| **F1.3** | CORS por lista de origens e cabeçalhos de segurança (S6, S9). Limite de tentativas e `trust proxy` (`CRM_TRUST_PROXY`) já entraram na Issue #51. | Origem fora da lista recusada no HTTP e no Socket.IO; cabeçalhos presentes nas respostas. |
 | **P-B** | Ler conversas e mensagens da planilha na partida (S3). | Reiniciar o servidor mantém o histórico visível. |
 
 Perguntas registradas para Pedro e para o ChatGPT estão na descrição do PR.

@@ -96,7 +96,7 @@ O Excel não tem transação nem trava por linha. Só um processo do CRM pode co
 - **A coluna `createdAt` de Mensagens não é o horário original da mensagem.** É a hora em que o espelho viu a mensagem pela primeira vez, porque o CRM hoje guarda só a hora local, sem data. Não use essa coluna como horário histórico.
 - **Consentimento** é copiado como não concedido (`consentGranted = false`) até existir registro real de consentimento.
 
-O que ainda não faz (próximas etapas): ler da planilha ao iniciar, servir anexos a partir do OneDrive, e copiar usuários e campanhas, que continuam no Firestore.
+O que ainda não faz (próximas etapas): ler da planilha ao iniciar, servir anexos a partir do OneDrive, e campanhas (motor removido na Issue #51; o acesso é exclusivo do proprietário, por variáveis de ambiente).
 
 ## Variáveis
 

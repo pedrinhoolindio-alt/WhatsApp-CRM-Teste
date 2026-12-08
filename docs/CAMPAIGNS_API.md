@@ -1,3 +1,8 @@
+> **DESATIVADO (Issue #51).** O motor de campanhas (`src/campaigns/engine.ts`) usava Firestore,
+> nunca esteve ligado ao servidor e foi removido. Este documento fica só como referência do
+> desenho anterior; o motor será refeito sobre o armazenamento aprovado. As regras de envio
+> reaproveitáveis estão em `src/domain/send-policy.ts`.
+
 # Campanhas WhatsApp — API interna
 
 Este módulo adiciona processamento de campanhas em segundo plano ao servidor existente. Ele reutiliza a conexão Baileys já inicializada pelo ConversaCRM e **não altera a interface React nem cria uma segunda conexão**.
