@@ -1,5 +1,4 @@
-// F1.4 parte 2: arquivos locais (atribuições, contatos e índice de anexos) extraídos do
-// server.ts para src/crm/stores.ts. Registra o comportamento que já existia.
+// F1.6: contratos dos arquivos locais, incluindo falha fechada em corrupção.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,7 +13,7 @@ function tempDir() { return fs.mkdtempSync(path.join(os.tmpdir(), 'crm-stores-')
 const UUID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 
 describe('atribuições', () => {
-  test('grava com 0600 e lê de volta; ignora status inválido e campos fora do tipo', () => {
+  test('grava com 0600 e lê de volta; ignora registros individuais inválidos', () => {
     const dir = tempDir();
     const file = path.join(dir, 'sub', 'conversation-assignments.json');
     const source = new Map([['a', { assignedTo: 'u1', assignedName: 'Ana', assignedAt: '2026-12-08T00:00:00.000Z', status: 'in_progress' }]]);
@@ -32,13 +31,26 @@ describe('atribuições', () => {
     assert.deepEqual(target.get('c'), { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
   });
 
-  test('arquivo ausente ou inválido não derruba a leitura', () => {
+  test('arquivo ausente é permitido, mas JSON corrompido interrompe a leitura e é preservado', () => {
     const dir = tempDir();
     const target = new Map();
-    loadAssignmentsFile(path.join(dir, 'nada.json'), target);
-    fs.writeFileSync(path.join(dir, 'ruim.json'), '{');
-    loadAssignmentsFile(path.join(dir, 'ruim.json'), target);
+    const missing = path.join(dir, 'nada.json');
+    loadAssignmentsFile(missing, target);
     assert.equal(target.size, 0);
+
+    const file = path.join(dir, 'ruim.json');
+    const corrupt = '{"a":';
+    fs.writeFileSync(file, corrupt);
+    assert.throws(() => loadAssignmentsFile(file, target), { name: 'LocalStoreReadError' });
+    assert.equal(fs.readFileSync(file, 'utf8'), corrupt, 'o original não pode ser removido ou substituído');
+    assert.equal(target.size, 0);
+  });
+
+  test('raiz com formato inesperado é tratada como corrupção', () => {
+    const dir = tempDir();
+    const file = path.join(dir, 'objeto-invalido.json');
+    fs.writeFileSync(file, '[]');
+    assert.throws(() => loadAssignmentsFile(file, new Map()), { name: 'LocalStoreReadError' });
   });
 });
 
@@ -61,11 +73,12 @@ describe('contatos', () => {
     assert.equal(contacts.size, 1);
   });
 
-  test('grava e lê; linhas sem id ou jid são ignoradas', () => {
+  test('grava e lê com permissão privada; linhas sem id ou jid são ignoradas', () => {
     const dir = tempDir();
     const file = path.join(dir, 'contacts.json');
     const source = new Map([['1', { id: '1', jid: '1@s.whatsapp.net', phone: '1', whatsappName: '', crmName: '', updatedAt: 'x' }]]);
     persistContactsFile(file, source);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     const rows = JSON.parse(fs.readFileSync(file, 'utf8'));
     rows.push({ id: '2' });
     fs.writeFileSync(file, JSON.stringify(rows));
@@ -73,15 +86,25 @@ describe('contatos', () => {
     loadContactsFile(file, target);
     assert.deepEqual([...target.keys()], ['1']);
   });
+
+  test('JSON de contatos corrompido não vira lista vazia nem é sobrescrito', () => {
+    const dir = tempDir();
+    const file = path.join(dir, 'contacts.json');
+    const corrupt = '{';
+    fs.writeFileSync(file, corrupt);
+    assert.throws(() => loadContactsFile(file, new Map()), { name: 'LocalStoreReadError' });
+    assert.equal(fs.readFileSync(file, 'utf8'), corrupt);
+  });
 });
 
 describe('índice de anexos', () => {
-  test('grava e lê; descarta id, nome de arquivo, tipo ou tamanho inválidos', () => {
+  test('grava e lê com permissão privada; descarta registros individuais inválidos', () => {
     const dir = tempDir();
     const file = path.join(dir, 'media-index.json');
     const mediaDir = path.join(dir, 'media');
     const good = { id: UUID, storageName: `${UUID}.jpg`, kind: 'image', size: 10, originalName: 'a.jpg', mimetype: 'image/jpeg' };
     persistMediaIndexFile(file, new Map([[UUID, good]]));
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     const rows = JSON.parse(fs.readFileSync(file, 'utf8'));
     rows.push({ ...good, id: 'curto' });
     rows.push({ ...good, id: UUID.replace('0f', '1f'), storageName: '../x.jpg' });
@@ -92,5 +115,14 @@ describe('índice de anexos', () => {
     loadMediaIndexFile(file, mediaDir, target);
     assert.deepEqual([...target.keys()], [UUID]);
     assert.ok(fs.statSync(mediaDir).isDirectory());
+  });
+
+  test('índice de anexos corrompido não é tratado como vazio nem sobrescrito', () => {
+    const dir = tempDir();
+    const file = path.join(dir, 'media-index.json');
+    const corrupt = '[{"id":';
+    fs.writeFileSync(file, corrupt);
+    assert.throws(() => loadMediaIndexFile(file, path.join(dir, 'media'), new Map()), { name: 'LocalStoreReadError' });
+    assert.equal(fs.readFileSync(file, 'utf8'), corrupt);
   });
 });
