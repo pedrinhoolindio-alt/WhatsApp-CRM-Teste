@@ -5,10 +5,17 @@
 // corrompidos e arquivos sem índice, e calcula o hash dos anexos antigos que ainda não o têm.
 // Nada é apagado, exceto restos de download interrompido (.part) que não estão em andamento
 // e pararam há mais de uma hora. O download entrega exatamente os bytes conferidos.
+// F1.7: a pasta de anexos fica só para o dono do processo (0700, arquivos 0600; a auditoria
+// corrige permissões antigas) e a auditoria conta entradas do índice que nenhuma mensagem
+// usa, sem apagar nada: a política de retenção ainda não foi decidida.
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import type { StoredMediaAttachment } from './types.js';
+import type { StoredConversation, StoredMediaAttachment } from './types.js';
+
+/** F1.7: anexos são dados de contato; só o usuário do processo lê a pasta e os arquivos. */
+export const MEDIA_DIR_MODE = 0o700;
+export const MEDIA_FILE_MODE = 0o600;
 
 export type MediaFileState = 'ok' | 'unverified' | 'missing' | 'not_file' | 'invalid_path' | 'size_mismatch' | 'hash_mismatch';
 
@@ -26,6 +33,21 @@ export type MediaAuditReport = {
   orphanFiles: number;
   /** Restos de download interrompido (.part) removidos. */
   partialFilesRemoved: number;
+  /** F1.7: pasta ou arquivos que estavam legíveis por outros usuários e foram restritos. */
+  permissionsFixed: number;
+  /** F1.7: entradas do índice sem mensagem que as use (ver unreferencedMedia). */
+  unreferenced?: UnreferencedMediaReport;
+};
+
+export type UnreferencedMediaReport = {
+  /** false quando o histórico em memória não é completo e a contagem não seria confiável. */
+  known: boolean;
+  reason?: 'historico_incompleto';
+  /** Entradas sem mensagem, mais antigas que o prazo de carência. Não são apagadas. */
+  count: number;
+  ids: string[];
+  graceHours: number;
+  checkedAt: string;
 };
 
 export const SHA256_PATTERN = /^[0-9a-f]{64}$/;
@@ -116,7 +138,8 @@ export function isPartialFileActive(name: string) {
  * antigos que estão íntegros em tamanho, para o servidor gravar (ou descartar se falhar).
  */
 export async function auditMediaStore(mediaDir: string, mediaFiles: Map<string, StoredMediaAttachment>, now = Date.now()) {
-  const report: MediaAuditReport = { checkedAt: new Date(now).toISOString(), total: mediaFiles.size, ok: 0, hashed: 0, missing: [], corrupt: [], orphanFiles: 0, partialFilesRemoved: 0 };
+  const report: MediaAuditReport = { checkedAt: new Date(now).toISOString(), total: mediaFiles.size, ok: 0, hashed: 0, missing: [], corrupt: [], orphanFiles: 0, partialFilesRemoved: 0, permissionsFixed: 0 };
+  report.permissionsFixed += await restrictMode(mediaDir, MEDIA_DIR_MODE, true);
   const hashes = new Map<string, string>();
   for (const media of mediaFiles.values()) {
     const check = await verifyMediaFile(mediaDir, media);
@@ -134,8 +157,9 @@ export async function auditMediaStore(mediaDir: string, mediaFiles: Map<string, 
     if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
   }
   for (const entry of entries) {
-    if (referenced.has(entry.name)) continue;
     const fullPath = path.join(mediaDir, entry.name);
+    if (entry.isFile()) report.permissionsFixed += await restrictMode(fullPath, MEDIA_FILE_MODE, false);
+    if (referenced.has(entry.name)) continue;
     if (entry.isFile() && entry.name.endsWith('.part')) {
       // Download em andamento neste processo nunca é apagado, por mais antigo que seja.
       if (isPartialFileActive(entry.name)) continue;
@@ -153,6 +177,59 @@ export async function auditMediaStore(mediaDir: string, mediaFiles: Map<string, 
   return { report, hashes };
 }
 
+/**
+ * F1.7: tira de grupo e de outros as permissões da pasta (0700) ou de um arquivo (0600).
+ * Abre sem seguir link simbólico e altera pelo descritor; devolve 1 se mudou algo.
+ */
+async function restrictMode(target: string, mode: number, directory: boolean) {
+  let handle: fs.promises.FileHandle;
+  try {
+    handle = await fs.promises.open(target, (directory ? fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY ?? 0) : fs.constants.O_RDONLY) | (fs.constants.O_NOFOLLOW ?? 0));
+  } catch {
+    return 0; // ausente, link ou sem acesso: a auditoria segue
+  }
+  try {
+    const stat = await handle.stat();
+    if (directory ? !stat.isDirectory() : !stat.isFile()) return 0;
+    if ((stat.mode & 0o077) === 0) return 0;
+    await handle.chmod(mode);
+    return 1;
+  } catch {
+    return 0;
+  } finally {
+    await handle.close();
+  }
+}
+
+export const UNREFERENCED_GRACE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * F1.7: entradas do índice de anexos que nenhuma mensagem usa. Acontece, por exemplo, quando o
+ * processo cai entre gravar o arquivo enviado e receber a confirmação do WhatsApp. Só é
+ * confiável com o histórico completo em memória (planilhas lidas na partida sem perto do
+ * limite de linhas); fora disso devolve known=false. Entradas mais novas que a carência são
+ * ignoradas (um envio pode estar em andamento). Nada é apagado aqui.
+ */
+export function unreferencedMedia(
+  mediaFiles: Map<string, StoredMediaAttachment>,
+  conversations: Iterable<StoredConversation>,
+  { historyComplete, now = Date.now(), graceMs = UNREFERENCED_GRACE_MS }: { historyComplete: boolean; now?: number; graceMs?: number }
+): UnreferencedMediaReport {
+  const base = { graceHours: Math.round(graceMs / 3_600_000), checkedAt: new Date(now).toISOString() };
+  if (!historyComplete) return { known: false, reason: 'historico_incompleto', count: 0, ids: [], ...base };
+  const used = new Set<string>();
+  for (const conversation of conversations) for (const message of conversation.messages) if (message.attachment?.id) used.add(message.attachment.id);
+  const ids: string[] = [];
+  for (const media of mediaFiles.values()) {
+    if (used.has(media.id)) continue;
+    const created = Date.parse(media.createdAt);
+    if (Number.isFinite(created) && now - created < graceMs) continue;
+    ids.push(media.id);
+  }
+  // Até 100 ids no status (são UUIDs, sem dado de contato); a contagem é sempre a total.
+  return { known: true, count: ids.length, ids: ids.slice(0, 100), ...base };
+}
+
 /** Resumo para o log, sem nomes de arquivo nem dados de contato. */
 export function describeMediaAudit(report: MediaAuditReport) {
   return {
@@ -162,6 +239,8 @@ export function describeMediaAudit(report: MediaAuditReport) {
     missing: report.missing.length,
     corrupt: report.corrupt.length,
     orphanFiles: report.orphanFiles,
-    partialFilesRemoved: report.partialFilesRemoved
+    partialFilesRemoved: report.partialFilesRemoved,
+    permissionsFixed: report.permissionsFixed,
+    ...(report.unreferenced ? { unreferenced: report.unreferenced.known ? report.unreferenced.count : 'desconhecido' } : {})
   };
 }

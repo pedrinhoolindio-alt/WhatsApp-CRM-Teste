@@ -13,6 +13,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 
 // Mesmos códigos do Baileys 7 (Types/index.js), com o mapa reverso de enum do TypeScript.
 export const DisconnectReason = {};
@@ -54,13 +55,27 @@ export async function fetchLatestBaileysVersion() {
   return { version: [2, 3000, 1], isLatest: true };
 }
 
+// Download de mídia sintético: devolve bytes fixos e conta as chamadas (em /state).
+let mediaDownloads = 0;
 export async function downloadMediaMessage() {
-  throw new Error('O dublê do Baileys não baixa mídia.');
+  mediaDownloads++;
+  return Readable.from([Buffer.from('midia-sintetica-do-duble')]);
+}
+
+/** Conteúdo da mensagem como o WhatsApp devolve no eco de um envio próprio. */
+function ownMessage(content) {
+  if (typeof content.text === 'string') return { conversation: content.text };
+  const caption = content.caption ? { caption: content.caption } : {};
+  if (content.image) return { imageMessage: { mimetype: content.mimetype, ...caption } };
+  if (content.video) return { videoMessage: { mimetype: content.mimetype, ...caption } };
+  if (content.audio) return { audioMessage: { mimetype: content.mimetype } };
+  if (content.document) return { documentMessage: { mimetype: content.mimetype, fileName: content.fileName, ...caption } };
+  return null;
 }
 
 export function makeWASocket(config) {
   const ev = new EventEmitter();
-  const record = { id: sockets.length + 1, ended: false, endCalls: 0, loggedOut: false, closeEmitted: false, registered: Boolean(config?.auth?.creds?.registered), paired: Boolean(config?.auth?.creds?.me?.id) };
+  const record = { id: sockets.length + 1, sent: [], ended: false, endCalls: 0, loggedOut: false, closeEmitted: false, registered: Boolean(config?.auth?.creds?.registered), paired: Boolean(config?.auth?.creds?.me?.id) };
   // Como o Baileys: end() só emite "close" na primeira vez.
   const end = error => {
     record.endCalls++;
@@ -78,7 +93,18 @@ export function makeWASocket(config) {
       record.loggedOut = true;
       end(Object.assign(new Error('Intentional Logout'), { output: { statusCode: DisconnectReason.loggedOut } }));
     },
-    async sendMessage() { return { key: { id: 'FAKE' + Date.now() } }; },
+    // Como o Baileys (emitOwnEvents, padrão ligado): usa o id pedido em options.messageId e,
+    // depois do envio, repete a própria mensagem como messages.upsert 'append'.
+    async sendMessage(jid, content = {}, options = {}) {
+      const id = options?.messageId || 'FAKE' + Date.now();
+      const message = ownMessage(content);
+      record.sent.push({ jid, id, kind: message ? Object.keys(message)[0] : 'unknown' });
+      if (message) process.nextTick(() => ev.emit('messages.upsert', {
+        type: 'append',
+        messages: [{ key: { remoteJid: jid, fromMe: true, id }, messageTimestamp: Math.floor(Date.now() / 1000), message }]
+      }));
+      return { key: { remoteJid: jid, fromMe: true, id }, message };
+    },
     async onWhatsApp() { return []; },
     async updateMediaMessage(message) { return message; }
   };
@@ -104,6 +130,7 @@ if (port && token.length >= 32) {
       if (req.method === 'GET' && req.url === '/state') {
         return reply(200, {
           authStateCalls,
+          mediaDownloads,
           authHeld,
           sockets: sockets.map(({ record, socket }) => ({ ...record, listeners: socket.ev.listenerCount('connection.update') }))
         });
