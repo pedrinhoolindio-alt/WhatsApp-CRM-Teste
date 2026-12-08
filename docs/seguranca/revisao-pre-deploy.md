@@ -31,8 +31,8 @@ sem deploy nesta fase; só Pedro faz merge e deploy.
 | S14 | Baixo | Segredos | Não existia `.env.example`, e o `.gitignore` (`.env.*`) ignoraria um. | **Tratado neste PR** |
 
 O que já está bom e foi conferido: o bypass de login exige opt-in e é recusado em produção
-(F1.1); o cookie de sessão é `HttpOnly`, `SameSite=Lax` e `Secure` em produção; senhas com
-`scrypt` e sal; token de sessão guardado só como hash; a URL do fluxo nunca é impressa
+(F1.1); o cookie de sessão é `HttpOnly`, `SameSite=Strict` e `Secure` em produção; senha do
+proprietário só como hash `scrypt` com sal; token de sessão guardado só como hash; a URL do fluxo nunca é impressa
 (`describeStorageConfig`) e erros do espelho não carregam dados pessoais; `.baileys_auth/`,
 `data/` e `.env` estão no `.gitignore`; o `loggedOut` apaga a sessão local.
 
@@ -89,7 +89,8 @@ Se a URL do fluxo vazar: no Power Automate, salvar o gatilho de novo gera outra 
 - [ ] `CRM_DATA_DIR` e `WHATSAPP_AUTH_DIR` em volume persistente, só leitura do usuário do serviço.
 - [ ] Exatamente **uma** instância (sem autoescala horizontal).
 - [ ] Segredos no gerenciador da hospedagem, nunca em arquivo do repositório.
-- [ ] HTTPS na frente; domínio definido para fechar CORS e cookies (F1.3).
+- [ ] HTTPS na frente; domínio definido para fechar CORS (F1.3).
+- [ ] `CRM_TRUST_PROXY` igual ao número real de proxies na frente do servidor (0 se não houver).
 - [ ] S1, S2, S6 (CORS) e S7 resolvidos antes de expor a URL.
 - [ ] `CRM_OWNER_EMAIL` e `CRM_OWNER_PASSWORD_HASH` configurados (sem eles o servidor não sobe).
 - [ ] Backup da pasta `data/` (sem `.baileys_auth`) além da planilha.
@@ -120,7 +121,7 @@ cadastrar `CRM_POWER_AUTOMATE_URL` nos segredos do Codespaces. Nenhuma conta é 
 | **S-A** | Endurecer o que vaza: `/api/health` público responde só `ok` (diagnóstico vai para rota de admin); sessão do WhatsApp e `data/` com permissão 0700/0600; logs sem número e sem prefixo de chave. | Testes: health anônimo sem campos de diagnóstico; admin vê diagnóstico; arquivos criados com 0600. |
 | **ENV** | `.devcontainer/` para Codespaces, conforme seção 5. | Codespace abre, `npm ci`, `npm test` e `npm run dev` funcionam; nenhum segredo no repositório. |
 | ~~F1.2~~ | Substituído pela Issue #51 (remoção do Firebase). | — |
-| **F1.3** | Limite de tentativas no login, CORS por lista de origens, cabeçalhos de segurança e `trust proxy` (S6, S9). | 429 após N tentativas; origem fora da lista recusada no HTTP e no Socket.IO. |
+| **F1.3** | CORS por lista de origens e cabeçalhos de segurança (S6, S9). Limite de tentativas e `trust proxy` (`CRM_TRUST_PROXY`) já entraram na Issue #51. | Origem fora da lista recusada no HTTP e no Socket.IO; cabeçalhos presentes nas respostas. |
 | **P-B** | Ler conversas e mensagens da planilha na partida (S3). | Reiniciar o servidor mantém o histórico visível. |
 
 Perguntas registradas para Pedro e para o ChatGPT estão na descrição do PR.

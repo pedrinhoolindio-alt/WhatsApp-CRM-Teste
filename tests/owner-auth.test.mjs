@@ -189,4 +189,24 @@ describe('mapa de origens', () => {
     assert.ok(retryAfterForTests('192.0.2.200', now) > 0, 'o bloqueio continua');
     resetAuthStateForTests();
   });
+
+  test('teto rígido: origens todas bloqueadas também não passam do limite', () => {
+    resetAuthStateForTests();
+    const now = Date.now();
+    const total = MAX_TRACKED_ORIGINS + 500;
+    for (let i = 0; i < total; i++) {
+      const ip = `172.${16 + ((i >> 16) & 15)}.${(i >> 8) & 255}.${i & 255}`;
+      for (let attempt = 0; attempt < 5; attempt++) recordFailureForTests(ip, now);
+      assert.ok(trackedOriginsForTests() <= MAX_TRACKED_ORIGINS, 'passou do teto na origem ' + i);
+    }
+    assert.equal(trackedOriginsForTests(), MAX_TRACKED_ORIGINS);
+    // Com o mapa cheio de bloqueios, uma origem nova ainda chega ao bloqueio (não é descartada a cada erro).
+    for (let attempt = 0; attempt < 5; attempt++) recordFailureForTests('198.18.0.1', now);
+    assert.ok(retryAfterForTests('198.18.0.1', now) > 0, 'origem nova bloqueada');
+    assert.equal(trackedOriginsForTests(), MAX_TRACKED_ORIGINS);
+    // As mais recentes continuam bloqueadas; só as mais antigas foram descartadas.
+    const last = total - 1;
+    assert.ok(retryAfterForTests(`172.${16 + ((last >> 16) & 15)}.${(last >> 8) & 255}.${last & 255}`, now) > 0);
+    resetAuthStateForTests();
+  });
 });

@@ -110,12 +110,20 @@ function registerFailure(key: string, now: number) {
   perOrigin.delete(key);
   perOrigin.set(key, counter);
   if (perOrigin.size > MAX_TRACKED_ORIGINS) {
-    // Remove as origens mais antigas que NÃO estão bloqueadas. Uma origem bloqueada nunca é
-    // esquecida só porque o mapa encheu: inundar o mapa com origens novas não apaga o
-    // próprio bloqueio. Cada origem bloqueada custou 5 senhas erradas (scrypt) ao atacante.
+    // A origem que acabou de errar nunca é a descartada (senão ela nunca chegaria ao bloqueio).
+    // 1º: remove as origens mais antigas que NÃO estão bloqueadas. Assim, inundar o mapa
+    //     com origens novas (1 erro cada) não apaga um bloqueio ativo.
     for (const [oldKey, oldCounter] of perOrigin) {
       if (perOrigin.size <= MAX_TRACKED_ORIGINS) break;
-      if (oldCounter.lockedUntil <= now) perOrigin.delete(oldKey);
+      if (oldKey !== key && oldCounter.lockedUntil <= now) perOrigin.delete(oldKey);
+    }
+    // 2º: teto rígido de memória. Se ainda passar (todas bloqueadas), descarta os bloqueios
+    //     mais antigos. Para chegar aqui o atacante precisa de mais de 10.000 origens com 5
+    //     senhas erradas cada (mais de 50.000 scrypt); o descarte devolve 5 tentativas só
+    //     àquela origem antiga e nunca bloqueia o proprietário.
+    for (const oldKey of perOrigin.keys()) {
+      if (perOrigin.size <= MAX_TRACKED_ORIGINS) break;
+      if (oldKey !== key) perOrigin.delete(oldKey);
     }
   }
 }
