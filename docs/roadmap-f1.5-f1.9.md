@@ -131,6 +131,8 @@ Cada etapa deve ser dividida em PRs pequenos, de responsabilidade única. A tabe
 
 **Dependência:** F1.5 e contratos relevantes de F1.6. O modo proprietário continua até decisão expressa em contrário.
 
+**Decisão (08/12/2026):** Pedro confirmou vários atendentes, cada um com seu nível de acesso. A proposta e o plano em PRs estão em `docs/decisoes/ADR-002-atendentes-e-niveis-de-acesso.md`. Até esse ADR ser aceito, o modo proprietário continua valendo no código.
+
 ### F1.9 — Homologação e preparação para produção
 
 **Atividades**
