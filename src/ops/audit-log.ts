@@ -43,7 +43,9 @@ export const AUDIT_ACTIONS = [
   'messages.send_media',
   'whatsapp.connect',
   'whatsapp.disconnect',
-  'access.denied'
+  'access.denied',
+  // Consulta da auditoria por quem não é o administrador geral (só recusa).
+  'audit.view'
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -243,6 +245,47 @@ export class AuditLog {
       });
       closed++;
     }
+    this.lastReconcile = { closed, unreadable, at: this.now().toISOString() };
     return { closed, unreadable };
+  }
+
+  /** Resultado da reconciliação da última partida (para o health/details). */
+  lastReconcile: { closed: number; unreadable: number; at: string } | null = null;
+
+  /** Estado para o health/details: gravando, último erro e a reconciliação da partida. */
+  status(): { state: 'ok' | 'degraded'; lastError: { at: string; phase: 'intent' | 'outcome' } | null; months: string[]; reconcile: { closed: number; unreadable: number; at: string } | null } {
+    return { state: this.lastError ? 'degraded' : 'ok', lastError: this.lastError, months: this.months(), reconcile: this.lastReconcile };
+  }
+
+  /** Meses com arquivo de auditoria (AAAA-MM), do mais novo para o mais antigo. */
+  months(): string[] {
+    return this.files().map(file => path.basename(file).slice(6, 13)).reverse();
+  }
+
+  /**
+   * Consulta de um mês (ADR-002, seção 7; só o administrador geral): eventos do mais novo para o
+   * mais antigo, filtrados e paginados. Linhas ilegíveis são contadas, nunca devolvidas.
+   */
+  query(input: { month: string; action?: string; result?: string; actorId?: string; conversationId?: string; page?: number; pageSize?: number }) {
+    const pageSize = Math.min(200, Math.max(1, Math.floor(input.pageSize ?? 50)));
+    const page = Math.max(1, Math.floor(input.page ?? 1));
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input.month)) throw new RangeError('Mês inválido. Use AAAA-MM.');
+    const file = path.join(this.dir, `audit-${input.month}.log`);
+    const read = fs.existsSync(file) ? AuditLog.readFile(file) : { events: [], unreadable: 0 };
+    const matches = read.events.filter(event =>
+      (!input.action || event.action === input.action)
+      && (!input.result || event.result === input.result)
+      && (!input.actorId || event.actor?.id === input.actorId)
+      && (!input.conversationId || event.conversationId === input.conversationId)
+    ).reverse();
+    return {
+      month: input.month,
+      page,
+      pageSize,
+      total: matches.length,
+      pages: Math.max(1, Math.ceil(matches.length / pageSize)),
+      unreadable: read.unreadable,
+      events: matches.slice((page - 1) * pageSize, page * pageSize)
+    };
   }
 }
