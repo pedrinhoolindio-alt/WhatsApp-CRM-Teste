@@ -32,6 +32,7 @@ import { createRecipientResolver } from './src/whatsapp/recipient.js';
 import { createIncomingHandlers } from './src/whatsapp/incoming.js';
 import { persistOrRevert, publicErrorMessage, StoreUnavailableError } from './src/crm/durable.js';
 import { auditMediaStore, describeMediaAudit, type MediaAuditReport } from './src/crm/media-integrity.js';
+import { acquireSessionLock, SessionLockedError, SESSION_LOCK_HEARTBEAT_MS, type SessionLock } from './src/whatsapp/session-lock.js';
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import { formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
@@ -134,6 +135,25 @@ let isConnected = false;
 let isStarting = false;
 let latestQr = '';
 let reconnecting = false;
+
+// F1.7: trava da sessão do WhatsApp (src/whatsapp/session-lock.ts): um processo por sessão.
+let sessionLock: SessionLock | null = null;
+let sessionLockHeartbeat: ReturnType<typeof setInterval> | null = null;
+
+function holdSessionLock() {
+  if (sessionLock) return;
+  sessionLock = acquireSessionLock({ lockFile: path.resolve(AUTH_DIR) + '.lock' });
+  sessionLockHeartbeat = setInterval(() => sessionLock?.heartbeat(), SESSION_LOCK_HEARTBEAT_MS);
+  sessionLockHeartbeat.unref();
+}
+
+function releaseSessionLock() {
+  if (sessionLockHeartbeat) clearInterval(sessionLockHeartbeat);
+  sessionLockHeartbeat = null;
+  sessionLock?.release();
+  sessionLock = null;
+}
+process.once('exit', releaseSessionLock);
 let lastConnectionDiagnosis: Record<string, any> | null = null;
 let saveCredsQueue: Promise<void> = Promise.resolve();
 
@@ -324,6 +344,8 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
   emitStatus();
 
   try {
+    // F1.7: antes de tocar nas credenciais, garante que nenhum outro processo usa a sessão.
+    holdSessionLock();
     await saveCredsQueue;
     fs.mkdirSync(AUTH_DIR, { recursive: true });
     const credsFilePath = path.join(AUTH_DIR, 'creds.json');
@@ -536,8 +558,14 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
   } catch (error) {
     sock = null;
     isStarting = false;
+    if (error instanceof SessionLockedError) {
+      // Diagnóstico para o administrador, sem pid nem nome do computador da outra instância.
+      lastConnectionDiagnosis = { timestamp: new Date().toISOString(), connection: null, error: 'session_locked' };
+      console.error('[Baileys][startWhatsApp]', error.message);
+    } else {
+      console.error('[Baileys][startWhatsApp] Erro fatal ao iniciar:', error);
+    }
     emitStatus();
-    console.error('[Baileys][startWhatsApp] Erro fatal ao iniciar:', error);
     throw error;
   }
 }
@@ -565,7 +593,8 @@ app.post('/api/whatsapp/connect', async (req, res) => {
     res.json(result);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erro ao iniciar WhatsApp.';
-    res.status(500).json({ error: message });
+    // F1.7: sessão em uso por outra instância é conflito, não falha do servidor.
+    res.status(error instanceof SessionLockedError ? 409 : 500).json({ error: message });
   }
 });
 
@@ -586,6 +615,8 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
     console.error('Erro ao desconectar:', error);
   }
 
+  // F1.7: sessão encerrada pelo administrador libera a trava para outra instância.
+  releaseSessionLock();
   io.emit('whatsapp:disconnected', '');
   emitStatus();
   res.json({ ok: true });
