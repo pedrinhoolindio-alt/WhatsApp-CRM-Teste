@@ -112,7 +112,7 @@ describe('índice de anexos', () => {
     const dir = tempDir();
     const file = path.join(dir, 'media-index.json');
     const mediaDir = path.join(dir, 'media');
-    const good = { id: UUID, storageName: `${UUID}.jpg`, kind: 'image', size: 10, originalName: 'a.jpg', mimetype: 'image/jpeg' };
+    const good = { id: UUID, storageName: `${UUID}.jpg`, kind: 'image', size: 10, originalName: 'a.jpg', mimetype: 'image/jpeg', url: `/api/media/${UUID}`, createdAt: '2026-12-08T00:00:00.000Z' };
     persistMediaIndexFile(file, new Map([[UUID, good]]));
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     const target = new Map();
