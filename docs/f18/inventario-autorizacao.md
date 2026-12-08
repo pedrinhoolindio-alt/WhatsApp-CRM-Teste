@@ -114,6 +114,29 @@ O servidor **não recebe** eventos do cliente: só emite.
   os indicadores "Em andamento"/"Aguardando cliente" do painel vêm do localStorage, não do servidor.
 - Migrar o Kanban para o backend está fora do escopo da #83.
 
+## 6A. Auditoria das operações (ADR-002, PR 5)
+
+Registro em `data/audit/audit-AAAA-MM.log` (`src/ops/audit-log.ts`), uma linha JSON por evento,
+pasta 0700 e arquivos 0600. Detalhes passam por lista fechada: nunca texto de mensagem, legenda,
+nome de arquivo, senha, token, cookie ou QR.
+
+| Rota / evento | Ação auditada | Intenção antes? | Detalhes do resultado |
+| --- | --- | --- | --- |
+| POST /api/conversations/:id/claim | conversations.claim | sim (503 sem ela) | assignedBefore/After |
+| POST /api/conversations/:id/assign | conversations.assign | sim, depois de validar o destino | assignedBefore/After |
+| POST /api/conversations/:id/status | conversations.status | sim | statusBefore/After, assignedBefore/After |
+| POST /api/messages/send | messages.send | sim, depois de conferir o acesso | messageId |
+| POST /api/messages/send-media | messages.send_media | sim, antes de gravar o arquivo | kind, messageId |
+| POST /api/whatsapp/connect | whatsapp.connect | sim | code em erro (session_locked, start_failed) |
+| POST /api/whatsapp/disconnect | whatsapp.disconnect | sim | code logout_failed se o logout falhar |
+| Recusas de escopo (404/403 em conversa, anexo ou contato que existe) | access.denied | não (uma linha) | route |
+
+- Sem intenção gravada, a operação responde 503 e não acontece (falha fechada).
+- Na partida, intenção sem resultado (queda no meio) ganha resultado `unknown`
+  (`no_outcome_before_restart`), nunca sucesso; olha o mês atual e o anterior.
+- Linha incompleta deixada por queda não estraga a seguinte: a gravação começa numa linha nova.
+- Testes: `tests/f18-auditoria.test.mjs`.
+
 ## 7. Divergências encontradas (registradas, não corrigidas aqui)
 
 - **D1** A issue cita `assignments.json`; o arquivo real é `data/conversation-assignments.json`.

@@ -17,6 +17,9 @@ export type WhatsAppAccess = {
 
 import { createConversationAliases, conversationByPhone, type ConversationAliases } from '../../whatsapp/conversation-identity.js';
 
+import type { AuditLog } from '../../ops/audit-log.js';
+import { auditDenied } from '../audited.js';
+
 export type ContactRoutesDeps = {
   whatsapp: WhatsAppAccess;
   contacts: Map<string, StoredContact>;
@@ -25,6 +28,8 @@ export type ContactRoutesDeps = {
   persistContacts: () => void;
   resolveRecipientJidFromPhone: (phone: string) => Promise<string | null>;
   canViewConversation: (user: CrmUser, conversation: StoredConversation) => boolean;
+  /** F1.8 (PR 5): contato ou conversa existente fora do alcance gera uma linha `denied`. */
+  audit?: AuditLog;
   visibleConversations: (user: CrmUser) => unknown[];
   emitConversationHistory: () => void;
   emitConversationEvent: (event: string, payload: any, chatId: string) => void;
@@ -32,7 +37,7 @@ export type ContactRoutesDeps = {
   conversationAliases?: ConversationAliases;
 };
 
-export function contactRoutes({ whatsapp, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases = createConversationAliases() }: ContactRoutesDeps) {
+export function contactRoutes({ whatsapp, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases = createConversationAliases(), audit }: ContactRoutesDeps) {
   const router = express.Router();
 
   router.post('/api/contacts/start', async (req, res) => {
@@ -49,6 +54,7 @@ export function contactRoutes({ whatsapp, contacts, conversations, upsertContact
       // (nem o contato) por quem não a vê por completo.
       const already = conversations.get(jid) ?? conversations.get(conversationAliases.get(jid) ?? '') ?? conversationByPhone(conversations, phone);
       if (already && !canViewConversation(currentUser(req), already)) {
+        auditDenied(audit, currentUser(req), 'contacts.start', { type: 'conversation', id: already.id }, already.id);
         return res.status(409).json({ error: 'Este número já tem um atendimento que não está com você. Peça a quem distribui os atendimentos.' });
       }
       const contact = upsertContact({ jid, phone, whatsappName: '' });
@@ -102,8 +108,15 @@ export function contactRoutes({ whatsapp, contacts, conversations, upsertContact
       const stored = contacts.get(id) || [...contacts.values()].find(contact => contact.jid === id || (contact.phone && contact.phone === id));
       const linked = [...conversations.values()].find(conversation => conversation.id === id || conversation.phone === id || conversation.id === stored?.jid || conversation.id === conversationAliases.get(id));
       const visible = (linked && canViewConversation(actor, linked)) || (stored && visibleContact(actor, stored));
-      if (!visible) return res.status(404).json({ error: 'Contato não encontrado.' });
-      if (!canEditContact(actorOf(actor))) return res.status(403).json({ error: 'Sua conta não pode editar contatos.' });
+      if (!visible) {
+        // Só registra quando o contato existe: id inventado não vira linha de auditoria.
+        if (stored || linked) auditDenied(audit, actor, 'contacts.update', { type: 'contact', id: stored?.id ?? linked!.id }, linked?.id);
+        return res.status(404).json({ error: 'Contato não encontrado.' });
+      }
+      if (!canEditContact(actorOf(actor))) {
+        auditDenied(audit, actor, 'contacts.update', { type: 'contact', id: stored?.id ?? linked?.id ?? id }, linked?.id);
+        return res.status(403).json({ error: 'Sua conta não pode editar contatos.' });
+      }
     }
     const existing = contacts.get(id) || [...contacts.values()].find(contact =>
       contact.jid === id || (contact.phone && contact.phone === id)

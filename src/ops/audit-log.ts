@@ -8,14 +8,16 @@
 // Nunca entram senha, segredo TOTP, token, cookie, QR, texto de mensagem ou anexo: os
 // detalhes passam por uma lista fechada de campos.
 //
-// Nesta etapa (PR 2b) só a gestão de contas usa o registro. A consulta paginada e a
-// reconciliação de intenções pendentes na partida vêm no PR de auditoria (PR 5).
+// Usam o registro: gestão de contas (PR 2b), login/saída/troca de senha (PR 3) e, desde o
+// PR 5, assumir/transferir/status, envio de mensagem e anexo, conectar/desconectar o
+// WhatsApp e recusas de escopo. Na partida, intenções sem resultado viram `unknown`
+// (reconcilePending).
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export type AuditActor = { id: string; kind: 'admin' | 'user' };
-export type AuditTarget = { type: 'account' | 'conversation' | 'whatsapp' | 'session'; id: string };
+export type AuditTarget = { type: 'account' | 'conversation' | 'whatsapp' | 'session' | 'media' | 'contact'; id: string };
 export type AuditResult = 'pending' | 'ok' | 'denied' | 'error' | 'unknown';
 
 /** Ações conhecidas. Ação fora da lista é erro de programação. */
@@ -32,12 +34,21 @@ export const AUDIT_ACTIONS = [
   'accounts.unlock',
   'auth.login',
   'auth.logout',
-  'auth.password_change'
+  'auth.password_change',
+  // PR 5: atendimento, envio, WhatsApp e recusas de escopo.
+  'conversations.claim',
+  'conversations.assign',
+  'conversations.status',
+  'messages.send',
+  'messages.send_media',
+  'whatsapp.connect',
+  'whatsapp.disconnect',
+  'access.denied'
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 /** Campos de detalhe permitidos. Qualquer outro é descartado antes de gravar. */
-const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion']);
+const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route']);
 
 export type AuditEvent = {
   id: string;
@@ -48,6 +59,8 @@ export type AuditEvent = {
   phase: 'intent' | 'outcome';
   result: AuditResult;
   requestId: string;
+  /** Conversa envolvida, quando houver (ADR-002, seção 7). */
+  conversationId?: string;
   details?: Record<string, unknown>;
 };
 
@@ -98,7 +111,17 @@ export class AuditLog {
       const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
       try {
         fs.fchmodSync(fd, 0o600);
-        fs.writeSync(fd, line);
+        // Queda no meio de uma gravação deixa a última linha sem quebra: começa numa linha nova,
+        // para o evento não grudar na linha incompleta (e ficar ilegível com ela).
+        const size = fs.fstatSync(fd).size;
+        let prefix = '';
+        if (size > 0) {
+          const last = Buffer.alloc(1);
+          const rfd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+          try { fs.readSync(rfd, last, 0, 1, size - 1); } finally { fs.closeSync(rfd); }
+          if (last[0] !== 0x0a) prefix = '\n';
+        }
+        fs.writeSync(fd, prefix + line);
         fs.fsyncSync(fd);
       } finally {
         fs.closeSync(fd);
@@ -116,7 +139,7 @@ export class AuditLog {
     }
   }
 
-  private event(phase: 'intent' | 'outcome', input: { actor: AuditActor; action: AuditAction; target: AuditTarget; result: AuditResult; requestId: string; details?: Record<string, unknown> }): AuditEvent {
+  private event(phase: 'intent' | 'outcome', input: { actor: AuditActor; action: AuditAction; target: AuditTarget; result: AuditResult; requestId: string; conversationId?: string; details?: Record<string, unknown> }): AuditEvent {
     if (!(AUDIT_ACTIONS as readonly string[]).includes(input.action)) throw new Error('Ação de auditoria desconhecida.');
     const details = cleanDetails(input.details);
     return {
@@ -128,12 +151,13 @@ export class AuditLog {
       phase,
       result: input.result,
       requestId: input.requestId,
+      ...(input.conversationId ? { conversationId: String(input.conversationId).slice(0, 128) } : {}),
       ...(details ? { details } : {})
     };
   }
 
   /** Grava a intenção com fsync ANTES da ação. Se falhar, lança AuditUnavailableError. */
-  intent(input: { actor: AuditActor; action: AuditAction; target: AuditTarget; details?: Record<string, unknown> }): string {
+  intent(input: { actor: AuditActor; action: AuditAction; target: AuditTarget; conversationId?: string; details?: Record<string, unknown> }): string {
     const requestId = randomUUID();
     try {
       this.appendLine(this.event('intent', { ...input, result: 'pending', requestId }));
@@ -150,7 +174,7 @@ export class AuditLog {
    * Grava o resultado. A ação já aconteceu (ou falhou), então uma falha aqui não desfaz nada:
    * fica a intenção sem resultado, lida como incerta (ADR-002, seção 7).
    */
-  outcome(requestId: string, input: { actor: AuditActor; action: AuditAction; target: AuditTarget; result: Exclude<AuditResult, 'pending'>; details?: Record<string, unknown> }): void {
+  outcome(requestId: string, input: { actor: AuditActor; action: AuditAction; target: AuditTarget; result: Exclude<AuditResult, 'pending'>; conversationId?: string; details?: Record<string, unknown> }): void {
     try {
       this.appendLine(this.event('outcome', { ...input, requestId }));
     } catch {
@@ -160,7 +184,63 @@ export class AuditLog {
   }
 
   /** Recusa: uma única linha `outcome` com `denied`. Nunca impede a resposta. */
-  denied(input: { actor: AuditActor; action: AuditAction; target: AuditTarget; details?: Record<string, unknown> }): void {
+  denied(input: { actor: AuditActor; action: AuditAction; target: AuditTarget; conversationId?: string; details?: Record<string, unknown> }): void {
     this.outcome(randomUUID(), { ...input, result: 'denied' });
+  }
+
+  /** Arquivos de auditoria existentes, do mais antigo para o mais novo. */
+  files(): string[] {
+    let names: string[] = [];
+    try { names = fs.readdirSync(this.dir); } catch { return []; }
+    return names.filter(name => /^audit-\d{4}-\d{2}\.log$/.test(name)).sort().map(name => path.join(this.dir, name));
+  }
+
+  /** Lê os eventos de um arquivo; linhas ilegíveis são contadas e puladas. */
+  static readFile(file: string): { events: AuditEvent[]; unreadable: number } {
+    const events: AuditEvent[] = [];
+    let unreadable = 0;
+    let text = '';
+    try { text = fs.readFileSync(file, 'utf8'); } catch { return { events, unreadable: 1 }; }
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const event = JSON.parse(line);
+        if (event && typeof event.requestId === 'string' && (event.phase === 'intent' || event.phase === 'outcome')) events.push(event);
+        else unreadable++;
+      } catch { unreadable++; }
+    }
+    return { events, unreadable };
+  }
+
+  /**
+   * Na partida (ADR-002, seção 7): toda intenção sem resultado vira um resultado `unknown`,
+   * nunca sucesso. Olha os dois arquivos mais recentes (o mês atual e o anterior). Devolve
+   * quantas foram fechadas. Falha de gravação aqui não derruba o servidor.
+   */
+  reconcilePending(): { closed: number; unreadable: number } {
+    const recent = this.files().slice(-2);
+    const intents = new Map<string, AuditEvent>();
+    const finished = new Set<string>();
+    let unreadable = 0;
+    for (const file of recent) {
+      const read = AuditLog.readFile(file);
+      unreadable += read.unreadable;
+      for (const event of read.events) {
+        if (event.phase === 'intent') intents.set(event.requestId, event);
+        else finished.add(event.requestId);
+      }
+    }
+    let closed = 0;
+    for (const [requestId, intent] of intents) {
+      if (finished.has(requestId)) continue;
+      if (!(AUDIT_ACTIONS as readonly string[]).includes(intent.action)) continue;
+      this.outcome(requestId, {
+        actor: intent.actor, action: intent.action, target: intent.target, result: 'unknown',
+        ...(intent.conversationId ? { conversationId: intent.conversationId } : {}),
+        details: { code: 'no_outcome_before_restart' }
+      });
+      closed++;
+    }
+    return { closed, unreadable };
   }
 }
