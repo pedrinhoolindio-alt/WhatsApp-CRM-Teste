@@ -1,0 +1,125 @@
+// F1.4 parte 3: rotas de conversas e de anexos extraídas do server.ts para src/crm/routes.
+// Os routers são montados num app mínimo, com o usuário injetado como faz o requireAuth.
+// Registra o comportamento que já existia.
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import { conversationRoutes } from '../src/crm/routes/conversations.ts';
+import { mediaRoutes } from '../src/crm/routes/media.ts';
+
+const ADMIN = { id: 'admin', name: 'Admin', email: 'a@x.test', role: 'admin', active: true };
+const AGENT = { id: 'ag1', name: 'Ana', email: 'ag1@x.test', role: 'agent', active: true };
+const OTHER = { id: 'ag2', name: 'Bia', email: 'ag2@x.test', role: 'agent', active: true };
+const USERS = { admin: ADMIN, ag1: AGENT, ag2: OTHER };
+const MEDIA_ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+function makeState() {
+  const conversations = new Map([
+    ['c1', { id: 'c1', name: 'Um', phone: '5585999990001', lastMessage: '', time: '', unread: 0, messages: [{ id: 'm1', fromMe: false, text: '', time: '', attachment: { id: MEDIA_ID } }] }],
+    ['c2', { id: 'c2', name: 'Dois', phone: '5585999990002', lastMessage: '', time: '', unread: 0, messages: [] }]
+  ]);
+  const assignments = new Map();
+  let saves = 0; let emits = 0;
+  const withAssignment = c => { const a = assignments.get(c.id); return { ...c, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue' }; };
+  const canViewConversation = (user, c) => { const a = assignments.get(c.id); return user.role !== 'agent' || !a?.assignedTo || a.assignedTo === user.id; };
+  const visibleConversations = user => [...conversations.values()].filter(c => canViewConversation(user, c)).map(withAssignment);
+  return {
+    conversations, assignments, withAssignment, canViewConversation, visibleConversations,
+    saveAssignments: () => { saves++; }, emitConversationHistory: () => { emits++; },
+    counts: () => ({ saves, emits })
+  };
+}
+
+async function listen(state, mediaDir, mediaFiles) {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.crmUser = USERS[req.headers['x-user']] || ADMIN; next(); });
+  app.use(conversationRoutes(state));
+  app.use(mediaRoutes({ mediaDir, mediaFiles, conversations: state.conversations, canViewConversation: state.canViewConversation }));
+  const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  return { base: `http://127.0.0.1:${server.address().port}`, close: () => new Promise(r => server.close(r)) };
+}
+
+const post = (base, url, user, body) => fetch(base + url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-user': user }, body: JSON.stringify(body ?? {}) });
+
+describe('rotas de conversas', () => {
+  let state, srv, dir;
+  before(async () => { state = makeState(); dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-routes-')); srv = await listen(state, dir, new Map()); });
+  after(() => srv.close());
+
+  test('assumir: grava, emite histórico e bloqueia outro atendente com 409', async () => {
+    const res = await post(srv.base, '/api/conversations/c1/claim', 'ag1');
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.conversation.assignedTo, 'ag1');
+    assert.equal(body.conversation.status, 'in_progress');
+    assert.deepEqual(state.counts(), { saves: 1, emits: 1 });
+    assert.equal((await post(srv.base, '/api/conversations/c1/claim', 'ag2')).status, 409);
+    assert.equal((await post(srv.base, '/api/conversations/nada/claim', 'ag1')).status, 404);
+  });
+
+  test('lista: atendente não vê conversa de outro; admin vê todas', async () => {
+    const ids = async user => (await (await fetch(srv.base + '/api/conversations', { headers: { 'x-user': user } })).json()).map(c => c.id).sort();
+    assert.deepEqual(await ids('ag2'), ['c2']);
+    assert.deepEqual(await ids('ag1'), ['c1', 'c2']);
+    assert.deepEqual(await ids('admin'), ['c1', 'c2']);
+  });
+
+  test('status: só o responsável (ou não atendente) muda; valor inválido dá 400', async () => {
+    assert.equal((await post(srv.base, '/api/conversations/c1/status', 'ag2', { status: 'closed' })).status, 403);
+    assert.equal((await post(srv.base, '/api/conversations/c1/status', 'ag1', { status: 'xyz' })).status, 400);
+    const res = await post(srv.base, '/api/conversations/c1/status', 'ag1', { status: 'waiting' });
+    assert.equal(res.status, 200);
+    assert.deepEqual(state.assignments.get('c1').status, 'waiting');
+    assert.equal(state.assignments.get('c1').assignedTo, 'ag1');
+  });
+
+  test('transferir: atendente recebe 403; sem userId volta para a fila; alvo inválido dá 400', async () => {
+    assert.equal((await post(srv.base, '/api/conversations/c1/assign', 'ag1', {})).status, 403);
+    assert.equal((await post(srv.base, '/api/conversations/c1/assign', 'admin', { userId: 'ninguem' })).status, 400);
+    const res = await post(srv.base, '/api/conversations/c1/assign', 'admin', {});
+    assert.equal(res.status, 200);
+    assert.deepEqual(state.assignments.get('c1'), { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
+  });
+});
+
+describe('rota de anexos', () => {
+  let state, srv, dir, mediaFiles;
+  before(async () => {
+    state = makeState();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-media-'));
+    fs.writeFileSync(path.join(dir, `${MEDIA_ID}.jpg`), 'abc');
+    mediaFiles = new Map([[MEDIA_ID, { id: MEDIA_ID, kind: 'image', originalName: 'foto "1".jpg', mimetype: 'image/jpeg', size: 3, url: '', createdAt: '', storageName: `${MEDIA_ID}.jpg` }]]);
+    srv = await listen(state, dir, mediaFiles);
+  });
+  after(() => srv.close());
+
+  test('entrega o arquivo inline com cabeçalhos seguros', async () => {
+    const res = await fetch(srv.base + '/api/media/' + MEDIA_ID, { headers: { 'x-user': 'admin' } });
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), 'abc');
+    assert.equal(res.headers.get('content-type'), 'image/jpeg');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('cache-control'), 'private, no-store');
+    assert.match(res.headers.get('content-disposition'), /^inline; filename="foto _1_.jpg"; filename\*=UTF-8''/);
+  });
+
+  test('id inválido 400, desconhecido 404, atendente sem acesso 403', async () => {
+    assert.equal((await fetch(srv.base + '/api/media/abc')).status, 400);
+    assert.equal((await fetch(srv.base + '/api/media/00000000-0000-0000-0000-000000000000')).status, 404);
+    state.assignments.set('c1', { assignedTo: 'ag1', assignedName: 'Ana', assignedAt: null, status: 'in_progress' });
+    assert.equal((await fetch(srv.base + '/api/media/' + MEDIA_ID, { headers: { 'x-user': 'ag2' } })).status, 403);
+    assert.equal((await fetch(srv.base + '/api/media/' + MEDIA_ID, { headers: { 'x-user': 'ag1' } })).status, 200);
+  });
+
+  test('nome de arquivo fora da pasta de anexos dá 400; arquivo ausente dá 404', async () => {
+    const other = '1f8fad5b-d9cb-469f-a165-70867728950e';
+    mediaFiles.set(other, { ...mediaFiles.get(MEDIA_ID), id: other, storageName: '../fora.jpg' });
+    assert.equal((await fetch(srv.base + '/api/media/' + other)).status, 400);
+    mediaFiles.set(other, { ...mediaFiles.get(MEDIA_ID), id: other, storageName: `${other}.jpg` });
+    assert.equal((await fetch(srv.base + '/api/media/' + other)).status, 404);
+  });
+});

@@ -25,6 +25,8 @@ import { readAllowedOrigins, isAllowedOrigin, originGuard, securityHeaders } fro
 import { restrictTree, whatsappStatusHandler, emitToAdmins, sanitizeExternalError } from './src/whatsapp/hardening.js';
 import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
 import type { MediaKind, PublicMediaAttachment, StoredMediaAttachment, StoredMessage, StoredConversation, AssignmentRecord, StoredContact } from './src/crm/types.js';
+import { conversationRoutes } from './src/crm/routes/conversations.js';
+import { mediaRoutes } from './src/crm/routes/media.js';
 import { loadAssignmentsFile, saveAssignmentsFile, contactKey, loadContactsFile, persistContactsFile, upsertContactIn, loadMediaIndexFile, persistMediaIndexFile } from './src/crm/stores.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import {
@@ -870,90 +872,8 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/conversations', (req, res) => {
-  res.json(visibleConversations(currentUser(req)));
-});
-
-app.post('/api/conversations/:id/claim', (req, res) => {
-  const actor = currentUser(req);
-  const conversation = conversations.get(req.params.id);
-  if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
-  const current = assignments.get(conversation.id);
-  if (current?.assignedTo && current.assignedTo !== actor.id && actor.role === 'agent') return res.status(409).json({ error: 'Este atendimento já está com outro atendente.' });
-  assignments.set(conversation.id, { assignedTo: actor.id, assignedName: actor.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
-  saveAssignments(); emitConversationHistory();
-  return res.json({ ok: true, conversation: withAssignment(conversation) });
-});
-
-app.post('/api/conversations/:id/assign', async (req, res) => {
-  const actor = currentUser(req);
-  if (actor.role === 'agent') return res.status(403).json({ error: 'Somente supervisores e administradores podem transferir atendimentos.' });
-  const conversation = conversations.get(req.params.id);
-  if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
-  const targetId = typeof req.body?.userId === 'string' ? req.body.userId : '';
-  if (!targetId) assignments.set(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
-  else {
-    const target = await activeUserById(targetId);
-    if (!target || target.role !== 'agent') return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
-    assignments.set(conversation.id, { assignedTo: target.id, assignedName: target.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
-  }
-  saveAssignments(); emitConversationHistory();
-  return res.json({ ok: true, conversation: withAssignment(conversation) });
-});
-
-app.post('/api/conversations/:id/status', (req, res) => {
-  const actor = currentUser(req);
-  const conversation = conversations.get(req.params.id);
-  if (!conversation) return res.status(404).json({ error: 'Conversa não encontrada.' });
-  const current = assignments.get(conversation.id);
-  if (actor.role === 'agent' && current?.assignedTo !== actor.id) return res.status(403).json({ error: 'Este atendimento não está atribuído a você.' });
-  const status = req.body?.status;
-  if (!['in_progress', 'waiting', 'closed', 'queue'].includes(status)) return res.status(400).json({ error: 'Status inválido.' });
-  assignments.set(conversation.id, { assignedTo: current?.assignedTo ?? null, assignedName: current?.assignedName ?? null, assignedAt: current?.assignedAt ?? null, status });
-  saveAssignments(); emitConversationHistory();
-  return res.json({ ok: true, conversation: withAssignment(conversation) });
-});
-
-app.get('/api/media/:id', (req, res) => {
-  const id = typeof req.params.id === 'string' ? req.params.id : '';
-  if (!/^[0-9a-f-]{36}$/i.test(id)) {
-    return res.status(400).json({ error: 'Identificador de anexo inválido.' });
-  }
-
-  const media = mediaFiles.get(id);
-  if (!media) return res.status(404).json({ error: 'Anexo não encontrado.' });
-  const actor = currentUser(req);
-  if (actor.role === 'agent') {
-    const owningConversation = [...conversations.values()].find(conversation => conversation.messages.some(message => message.attachment?.id === id));
-    if (!owningConversation || !canViewConversation(actor, owningConversation)) return res.status(403).json({ error: 'Você não tem acesso a este anexo.' });
-  }
-
-  const mediaRoot = path.resolve(MEDIA_DIR);
-  const filePath = path.resolve(MEDIA_DIR, media.storageName);
-  if (!filePath.startsWith(mediaRoot + path.sep)) {
-    return res.status(400).json({ error: 'Caminho de anexo inválido.' });
-  }
-
-  if (!fs.existsSync(filePath) || !fs.lstatSync(filePath).isFile()) {
-    return res.status(404).json({ error: 'Arquivo do anexo não está disponível no armazenamento.' });
-  }
-
-  const disposition = ['image', 'video', 'audio', 'sticker'].includes(media.kind) ? 'inline' : 'attachment';
-  const safeFallbackName = media.originalName.replace(/["\\\\\r\n]/g, '_');
-  res.setHeader('Content-Type', media.mimetype);
-  res.setHeader('Content-Length', String(fs.statSync(filePath).size));
-  res.setHeader('Content-Disposition', `${disposition}; filename="${safeFallbackName}"; filename*=UTF-8''${encodeURIComponent(media.originalName)}`);
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Cache-Control', 'private, no-store');
-
-  const stream = fs.createReadStream(filePath);
-  stream.on('error', error => {
-    console.error('[CRM][media] Erro ao ler anexo:', { id, detail: error.message });
-    if (!res.headersSent) res.status(500).json({ error: 'Não foi possível ler o anexo.' });
-    else res.destroy(error);
-  });
-  stream.pipe(res);
-});
+app.use(conversationRoutes({ conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations }));
+app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation }));
 
 app.post('/api/contacts/start', async (req, res) => {
   if (!sock || !isConnected) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
