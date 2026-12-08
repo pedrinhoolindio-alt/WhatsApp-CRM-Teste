@@ -159,7 +159,7 @@ async function freePort() {
   });
 }
 
-async function startCrm(authDir) {
+async function startCrm(authDir, extraEnv = {}) {
   const workDir = tmp();
   const controlPort = await freePort();
   const token = randomBytes(24).toString('hex');
@@ -168,7 +168,8 @@ async function startCrm(authDir) {
     env: {
       NODE_ENV: 'development', CRM_DEV_AUTH_BYPASS: 'true', WHATSAPP_AUTH_DIR: authDir,
       FAKE_BAILEYS_CONTROL_PORT: String(controlPort), FAKE_BAILEYS_CONTROL_TOKEN: token,
-      NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${REGISTER}`.trim()
+      NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${REGISTER}`.trim(),
+      ...extraEnv
     }
   });
   const control = `http://127.0.0.1:${controlPort}`;
@@ -176,6 +177,7 @@ async function startCrm(authDir) {
   return {
     srv,
     sockets: async () => (await json(await fetch(control + '/state', { headers }))).sockets.length,
+    fakeSockets: async () => (await json(await fetch(control + '/state', { headers }))).sockets,
     status: async () => json(await fetch(srv.base + '/api/whatsapp/status')),
     connect: () => fetch(srv.base + '/api/whatsapp/connect', { method: 'POST' }),
     async shutdownControl() {
@@ -246,6 +248,57 @@ describe('F1.7 — dois processos do CRM na mesma sessão', () => {
     } finally {
       await crm.stop();
       fs.rmSync(shared, { recursive: true, force: true });
+    }
+  });
+
+  test('perder a trava para outra instância encerra o socket, sem logout e sem reconexão automática', async () => {
+    for (const scenario of ['trava tomada enquanto o processo roda', 'processo suspenso além do prazo e retomado']) {
+      const shared = tmp();
+      const authDir = path.join(shared, 'baileys');
+      fs.mkdirSync(authDir);
+      fs.writeFileSync(path.join(authDir, 'creds.json'), JSON.stringify({ registered: true, me: { id: '5500000000000:1@s.whatsapp.net' } }));
+      const crm = await startCrm(authDir, { WHATSAPP_SESSION_LOCK_HEARTBEAT_MS: '100', WHATSAPP_RECONNECT_DELAYS_MS: '20' });
+      const lockDir = authDir + '.lock';
+      try {
+        await until(async () => (await crm.sockets()) === 1);
+        await until(async () => (await crm.status()).connected === true || (await crm.fakeSockets())[0]);
+        let thief;
+        if (scenario.startsWith('trava tomada')) {
+          // Outra instância publica a geração seguinte (como se tivesse vencido a disputa).
+          const { gen } = current(lockDir);
+          fs.writeFileSync(path.join(lockDir, `${gen + 1}.json`), JSON.stringify({ pid: process.pid, host: os.hostname(), token: 'outra-instancia', startedAt: new Date().toISOString() }));
+        } else {
+          // Processo antigo pausado; o novo (outro computador) vê a renovação vencida e assume.
+          crm.srv.pause();
+          try {
+            await sleep(300);
+            thief = acquireSessionLock({ lockFile: lockDir, host: 'outro-computador', staleMs: 200, isProcessAlive: alive });
+          } finally { crm.srv.resume(); }
+        }
+
+        const stopped = await until(async () => { const s = await crm.status(); return s.reconnect?.stopped === 'lock_lost' && s; });
+        assert.equal(stopped.connected, false, scenario);
+        assert.equal(stopped.lastConnectionDiagnosis?.error, 'session_lock_lost', scenario);
+        const [old] = await crm.fakeSockets();
+        assert.equal(old.ended, true, `${scenario}: socket antigo encerrado`);
+        assert.equal(old.loggedOut, false, `${scenario}: sem logout`);
+        assert.ok(fs.existsSync(path.join(authDir, 'creds.json')), `${scenario}: credenciais mantidas`);
+
+        // Nenhuma reconexão automática nem renovação da trava alheia.
+        await sleep(500);
+        assert.equal(await crm.sockets(), 1, `${scenario}: nenhum socket novo`);
+        assert.equal((await crm.status()).reconnect?.stopped, 'lock_lost');
+        const owner = current(lockDir).record;
+        assert.equal(owner.token, thief ? thief.token : 'outra-instancia', `${scenario}: a nova aquisição continua dona`);
+        if (thief) assert.ok(thief.owned());
+
+        // "Conectar" precisa adquirir a trava de novo: com a outra instância viva, 409.
+        assert.equal((await crm.connect()).status, 409, scenario);
+        assert.equal(await crm.sockets(), 1, scenario);
+      } finally {
+        await crm.stop();
+        fs.rmSync(shared, { recursive: true, force: true });
+      }
     }
   });
 });

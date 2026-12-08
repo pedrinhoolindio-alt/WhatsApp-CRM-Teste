@@ -20,7 +20,7 @@ export const NOT_RETRYABLE: Record<number, ReconnectStopReason> = {
   440: 'replaced'
 };
 
-export type ReconnectStopReason = 'logged_out' | 'forbidden' | 'replaced' | 'not_retryable' | 'not_paired' | 'manual' | 'exhausted';
+export type ReconnectStopReason = 'logged_out' | 'forbidden' | 'replaced' | 'not_retryable' | 'not_paired' | 'manual' | 'exhausted' | 'lock_lost';
 
 export type CloseDecision =
   | { action: 'reconnect'; attempt: number; delayMs: number }

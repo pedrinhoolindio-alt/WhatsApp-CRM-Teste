@@ -103,6 +103,9 @@ export async function startServer({ env = {}, workDir: givenWorkDir } = {}) {
         await exited;
       }
     },
+    /** Pausa e retoma o grupo do servidor (SIGSTOP/SIGCONT), como um processo suspenso. */
+    pause() { process.kill(-child.pid, 'SIGSTOP'); },
+    resume() { process.kill(-child.pid, 'SIGCONT'); },
     async stop() {
       if (child.exitCode === null) {
         child.kill('SIGTERM');

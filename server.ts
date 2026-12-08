@@ -141,16 +141,53 @@ let reconnecting = false;
 let sessionLock: SessionLock | null = null;
 let sessionLockHeartbeat: ReturnType<typeof setInterval> | null = null;
 
+const SESSION_LOCK_RENEW_MS = (() => {
+  const value = Number(process.env.WHATSAPP_SESSION_LOCK_HEARTBEAT_MS);
+  return Number.isInteger(value) && value >= 50 && value <= SESSION_LOCK_HEARTBEAT_MS ? value : SESSION_LOCK_HEARTBEAT_MS;
+})();
+
 function holdSessionLock() {
   // Reentrante pela própria aquisição (token), não pelo pid: socket recriado após 515 reaproveita.
   if (sessionLock?.heartbeat()) return;
-  if (sessionLock) dropSessionLock('lost');
+  if (sessionLock) {
+    // Perdeu a trava (outra instância assumiu): encerra o que restou e não segue sem trava.
+    onSessionLockLost();
+    throw new SessionLockedError({});
+  }
   sessionLock = acquireSessionLock({ lockFile: path.resolve(AUTH_DIR) + '.lock' });
   sessionLockHeartbeat = setInterval(() => {
     // Renovação conferida pelo token: se a trava passou para outra instância, não a renova.
-    if (sessionLock && !sessionLock.heartbeat()) dropSessionLock('lost');
-  }, SESSION_LOCK_HEARTBEAT_MS);
+    if (sessionLock && !sessionLock.heartbeat()) onSessionLockLost();
+  }, SESSION_LOCK_RENEW_MS);
   sessionLockHeartbeat.unref();
+}
+
+/**
+ * A trava passou para outra instância (ex.: este processo ficou suspenso mais que o prazo de
+ * renovação). Estado terminal para a conexão atual: invalida inicializações e eventos antigos,
+ * cancela reconexões, fecha o socket sem logout (credenciais ficam) e não tenta de novo sozinho.
+ * Só "Conectar" pelo administrador volta a tentar, e precisa adquirir a trava outra vez.
+ */
+function onSessionLockLost() {
+  dropSessionLock('lost');
+  manualStop = true;
+  startGeneration++;
+  cancelReconnect();
+  reconnectAttempts = 0;
+  reconnectInfo = { stopped: 'lock_lost' };
+  const current = sock;
+  sock = null;
+  isConnected = false;
+  isStarting = false;
+  latestQr = '';
+  if (current) {
+    for (const event of ['connection.update', 'creds.update', 'messages.upsert', 'contacts.upsert', 'contacts.update'] as const) {
+      try { current.ev.removeAllListeners(event); } catch { /* segue para o end */ }
+    }
+    try { current.end(undefined); } catch (error) { console.error('[Baileys][trava] Falha ao encerrar o socket antigo:', error); }
+  }
+  lastConnectionDiagnosis = { timestamp: new Date().toISOString(), connection: 'close', error: 'session_lock_lost' };
+  emitStatus();
 }
 
 function dropSessionLock(reason: 'lost' | 'released') {
