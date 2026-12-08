@@ -328,10 +328,34 @@ button.module-kpi:hover { transform: translateY(-2px); border-color: #5579bd; bo
 
 /* Login screen shares the same visual language without changing its behavior. */
 #root > main[style] {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   background:
-    radial-gradient(ellipse at 50% 0%, #1c3260 0, transparent 52%),
-    linear-gradient(145deg, #0b1020, #101a2d) !important;
-  color: #edf3ff !important;
+    radial-gradient(ellipse at 14% 22%, rgba(36, 151, 139, .22), transparent 36%),
+    radial-gradient(ellipse at 86% 78%, rgba(232, 126, 78, .18), transparent 34%),
+    linear-gradient(135deg, #171c25 0%, #202a32 48%, #171f29 100%) !important;
+  color: #f1f3f4 !important;
+}
+#root > main[style]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  opacity: .48;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='460' height='360' viewBox='0 0 460 360' fill='none'%3E%3Cg stroke='%2389b9b1' stroke-width='1.4' opacity='.42'%3E%3Cpath d='M54 66h78a15 15 0 0 1 15 15v37a15 15 0 0 1-15 15H91l-18 15v-15h-19a15 15 0 0 1-15-15V81a15 15 0 0 1 15-15Z'/%3E%3Cpath d='M302 213h91a15 15 0 0 1 15 15v38a15 15 0 0 1-15 15h-48l-19 15v-15h-24a15 15 0 0 1-15-15v-38a15 15 0 0 1 15-15Z'/%3E%3Cpath d='M224 28h45a12 12 0 0 1 12 12v23a12 12 0 0 1-12 12h-17l-13 11V75h-15a12 12 0 0 1-12-12V40a12 12 0 0 1 12-12Z'/%3E%3C/g%3E%3Cg stroke='%23e69a70' stroke-width='1.2' opacity='.48'%3E%3Cpath d='M180 256h67a13 13 0 0 1 13 13v29a13 13 0 0 1-13 13h-35l-16 13v-13h-16a13 13 0 0 1-13-13v-29a13 13 0 0 1 13-13Z'/%3E%3C/g%3E%3Cg fill='%23b9d4ce' opacity='.55'%3E%3Ccircle cx='64' cy='213' r='3'/%3E%3Ccircle cx='91' cy='213' r='3'/%3E%3Ccircle cx='118' cy='213' r='3'/%3E%3Ccircle cx='350' cy='95' r='3'/%3E%3Ccircle cx='377' cy='95' r='3'/%3E%3Ccircle cx='404' cy='95' r='3'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 460px 360px;
+  background-position: center;
+  mask-image: linear-gradient(115deg, transparent 2%, #000 28%, #000 75%, transparent 100%);
+}
+#root > main[style]::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(13, 18, 25, .16), transparent 50%, rgba(13, 18, 25, .2));
 }
 #root > main[style] > form {
   background: linear-gradient(145deg, #172642, #111c30) !important;
