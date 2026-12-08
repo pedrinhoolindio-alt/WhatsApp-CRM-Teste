@@ -31,6 +31,7 @@ import { loadAssignmentsFile, saveAssignmentsFile, loadContactsFile, persistCont
 import { createRecipientResolver } from './src/whatsapp/recipient.js';
 import { createIncomingHandlers } from './src/whatsapp/incoming.js';
 import { persistOrRevert, publicErrorMessage, StoreUnavailableError } from './src/crm/durable.js';
+import { readyHandler, healthDetailsHandler } from './src/ops/health.js';
 import { auditMediaStore, describeMediaAudit, type MediaAuditReport } from './src/crm/media-integrity.js';
 import { acquireSessionLock, SessionLockedError, SESSION_LOCK_HEARTBEAT_MS, type SessionLock } from './src/whatsapp/session-lock.js';
 import { readReconnectDelays, decideAfterClose, type ReconnectStopReason } from './src/whatsapp/reconnect.js';
@@ -116,7 +117,7 @@ app.get('/api/auth/me', (req, res, next) => AUTH_DISABLED ? res.json({ user: PRE
 app.get('/api/users', requireAuth, listUsers);
 app.post('/api/users', requireAuth, createUser);
 app.use('/api', (req, res, next) => {
-  if (req.path === '/health' || req.path.startsWith('/auth/')) return next();
+  if (req.path === '/health' || req.path === '/health/ready' || req.path.startsWith('/auth/')) return next();
   return requireAuth(req, res, next);
 });
 
@@ -712,6 +713,16 @@ app.get('/api/storage/status', storageStatusHandler(storage, currentUser, () => 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
+// F1.7 (src/ops/health.ts): prontidão pública só com { ready }; detalhe por parte só para admin.
+app.get('/api/health/ready', readyHandler(() => restoreStatus));
+app.get('/api/health/details', healthDetailsHandler(() => ({
+  uptimeMs: process.uptime() * 1000,
+  memoryRssBytes: process.memoryUsage().rss,
+  restore: restoreStatus,
+  mirror: storage.mirror ? storage.mirror.status() : null,
+  media: mediaAudit,
+  whatsapp: { connected: isConnected, connecting: isStarting, hasQr: Boolean(latestQr), reconnect: reconnectInfo, diagnosisError: lastConnectionDiagnosis?.error ?? null }
+}), currentUser));
 
 app.get('/api/whatsapp/status', whatsappStatusHandler(() => ({
   connected: isConnected,
