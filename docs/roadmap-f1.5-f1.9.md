@@ -97,6 +97,24 @@ Cada etapa deve ser dividida em PRs pequenos, de responsabilidade única. A tabe
 
 **Fatia de número e LID (uma conversa por contato):** **Achado:** o WhatsApp identifica o mesmo contato pelo número (PN, `@s.whatsapp.net`) e pelo LID (`@lid`), e o CRM abria uma conversa por endereço. Ao responder uma conversa que começou pelo número, o envio sai pelo LID quando o Baileys conhece o mapeamento; o eco do próprio envio chega com o LID e virava uma conversa nova, sem telefone, enquanto a original ficava sem a resposta. O mesmo acontecia quando o contato escrevia ora pelo LID (com o número junto, `remoteJidAlt`) ora pelo número, e ao "iniciar conversa" pelo número de quem já tinha conversa. Agora a conversa de um endereço é, em ordem: a conversa com esse id; o apelido aprendido (o envio do CRM registra o endereço usado; a mensagem que chega com os dois endereços registra o outro); a conversa do endereço alternativo; a única conversa com o mesmo telefone. Sem nenhum vínculo, o endereço abre conversa própria: contatos diferentes nunca são juntados por suposição (telefone repetido em duas conversas não junta nada). Os apelidos ficam em memória (até 5.000); depois de reiniciar valem o endereço alternativo e o telefone. Conversas já duplicadas antes desta mudança não são juntadas automaticamente. Regra em `src/whatsapp/conversation-identity.ts`.
 
+**Fechamento da F1.7 (08/12/2026):** PRs #72 a #75 e #77 a #81, integrados com parecer técnico e CI verde. Critérios de aceite e onde estão as evidências:
+
+| Critério | Situação | Evidência |
+|---|---|---|
+| Testes de reconexão, 515 e logout | Atendido | `tests/f17-conexao.test.mjs`, `tests/f17-reconexao-unit.test.mjs` (#72, #73) |
+| Concorrência: disputa por sessão gera falha clara | Atendido | `tests/f17-trava-sessao.test.mjs` (#74): 409 e `session_locked`; perda da trava fecha sem logout |
+| Cleanup e encerramento | Atendido | Desconectar, fim do processo e perda da trava liberam a sessão e cancelam tentativas (#73, #74) |
+| Deduplicação, sem duplicação no reprocessamento | Atendido, com limite | `tests/f17-idempotencia.test.mjs` (#75), eco do envio em `tests/f17-anexos.test.mjs` (#79), número/LID em `tests/f17-lid-pn.test.mjs` (#81). Limite: registros em memória, não é "exatamente uma vez" |
+| Mídia: falhas, limites, permissões | Atendido | `tests/f17-anexos.test.mjs` (#79): pasta 0700 garantida antes de atender, arquivos 0600, eco sem segunda cópia |
+| Logs seguros | Atendido | `tests/f17-logs-seguros.test.mjs` (#77, #80) |
+| Health separado sem vazar diagnóstico | Atendido | `tests/f17-health.test.mjs` (#78) |
+
+**Fica para depois (não bloqueia a F1.8):**
+- Política de retenção de anexos e de backup: decisão do Pedro (pergunta 4). Até lá nada é apagado; `media.unreferenced` só informa.
+- Registro durável do envio antes de chamar o WhatsApp, com reconciliação na partida. Hoje uma queda na janela entre o aceite do WhatsApp e a resposta pode levar a reenvio manual.
+- Junção de conversas que já foram duplicadas (número e LID) antes do #81: exige revisão manual ou ferramenta própria, porque juntar por suposição pode misturar contatos diferentes.
+- Extração do ciclo de conexão (`startWhatsApp`) do `server.ts`: só em PR dedicado, apoiado nos testes de sequência que agora existem.
+
 **Limite:** Baileys é não oficial; testes reduzem risco operacional, mas não garantem disponibilidade nem impedem mudanças externas do WhatsApp.
 
 ### F1.8 — Fluxos de atendimento e modelo de acesso
