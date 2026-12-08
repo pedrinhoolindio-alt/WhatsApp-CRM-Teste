@@ -116,6 +116,28 @@ describe('visibilidade das conversas', () => {
     assert.equal(conversationAccess(viewAll, OTHERS), 'full');
   });
 
+  test('conta desativada não vê, não responde, não assume e não muda nada', () => {
+    const off = userActor('u-off', PERMISSION_TEMPLATES.supervisor, false);
+    for (const a of [QUEUE, OTHERS, mine(off), undefined]) {
+      assert.equal(conversationAccess(off, a), 'none');
+      assert.equal(canReply(off, a), false);
+      assert.equal(canClaim(off, a), false);
+      assert.equal(shouldDeliverConversationEvent(off, a), false);
+      assert.equal(canSeeAlert(off, a), false);
+    }
+    for (const p of PERMISSIONS) assert.equal(has(off, p), false, p);
+    assert.equal(canAssign(off), false);
+    assert.deepEqual(decideTransition(off, mine(off), 'closed'), { ok: false, reason: 'not_allowed' });
+    assert.deepEqual(decideTransition(off, { assignedTo: 'x', status: 'closed' }, 'queue'), { ok: false, reason: 'not_allowed' });
+  });
+
+  test('conversa sem responsável mas fora do status queue não aparece como fila', () => {
+    const odd = { assignedTo: null, status: 'closed' };
+    assert.equal(conversationAccess(atendente, odd), 'none');
+    assert.equal(canClaim(atendente, odd), false);
+    assert.equal(canClaim(ADMIN, odd), false);
+  });
+
   test('responsável com id vazio não dá acesso a ninguém', () => {
     const blank = userActor('', []);
     assert.equal(conversationAccess(blank, { assignedTo: '', status: 'queue' }), 'none');

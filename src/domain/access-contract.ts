@@ -104,16 +104,23 @@ export function normalizePermissions(input: unknown): Permission[] {
 
 /** O administrador geral (o proprietário, configurado pelo ambiente). Só existe um. */
 export type AdminActor = { kind: 'admin'; id: string };
-/** Usuário cadastrado pelo administrador, com as caixas marcadas. */
-export type UserActor = { kind: 'user'; id: string; permissions: ReadonlySet<Permission> };
+/**
+ * Usuário cadastrado pelo administrador, com as caixas marcadas. Conta desativada
+ * (active: false) não tem acesso a nada, nem às conversas que ainda estão com ela.
+ */
+export type UserActor = { kind: 'user'; id: string; active: boolean; permissions: ReadonlySet<Permission> };
 export type Actor = AdminActor | UserActor;
 
-export function userActor(id: string, permissions: readonly Permission[]): UserActor {
-  return { kind: 'user', id, permissions: new Set(normalizePermissions([...permissions])) };
+export function userActor(id: string, permissions: readonly Permission[], active = true): UserActor {
+  return { kind: 'user', id, active, permissions: new Set(normalizePermissions([...permissions])) };
+}
+
+function isActiveUser(actor: Actor): actor is UserActor {
+  return actor.kind === 'user' && actor.active === true;
 }
 
 export function has(actor: Actor, permission: Permission): boolean {
-  return actor.kind === 'admin' || actor.permissions.has(permission);
+  return actor.kind === 'admin' || (isActiveUser(actor) && actor.permissions.has(permission));
 }
 
 export function canUseAdminCapability(actor: Actor, _capability: AdminOnlyCapability): boolean {
@@ -131,19 +138,21 @@ export type AssignmentView = { assignedTo?: string | null; status?: Conversation
  */
 export type ConversationAccess = 'full' | 'preview' | 'none';
 
+/** Na fila: sem responsável e com status queue (sem registro de atendimento também é fila). */
 function isUnassigned(assignment: AssignmentView | undefined): boolean {
-  return !assignment?.assignedTo;
+  return !assignment?.assignedTo && (assignment?.status ?? 'queue') === 'queue';
 }
 
 function isOwn(actor: Actor, assignment: AssignmentView | undefined): boolean {
+  if (actor.kind === 'user' && actor.active !== true) return false;
   return !!assignment?.assignedTo && assignment.assignedTo === actor.id;
 }
 
 export function conversationAccess(actor: Actor, assignment: AssignmentView | undefined): ConversationAccess {
   if (actor.kind === 'admin') return 'full';
   if (isOwn(actor, assignment)) return 'full';
-  if (actor.permissions.has('conversations.view_all')) return 'full';
-  if (isUnassigned(assignment) && actor.permissions.has('queue.view')) return 'preview';
+  if (has(actor, 'conversations.view_all')) return 'full';
+  if (isUnassigned(assignment) && has(actor, 'queue.view')) return 'preview';
   return 'none';
 }
 
@@ -151,13 +160,13 @@ export function conversationAccess(actor: Actor, assignment: AssignmentView | un
 export function canReply(actor: Actor, assignment: AssignmentView | undefined): boolean {
   if (actor.kind === 'admin') return true;
   if (isOwn(actor, assignment)) return true;
-  return actor.permissions.has('conversations.reply_any') && actor.permissions.has('conversations.view_all');
+  return has(actor, 'conversations.reply_any') && has(actor, 'conversations.view_all');
 }
 
 /** Assumir da fila: a conversa precisa estar sem responsável. */
 export function canClaim(actor: Actor, assignment: AssignmentView | undefined): boolean {
   if (!isUnassigned(assignment)) return false;
-  return actor.kind === 'admin' || (actor.permissions.has('queue.view') && actor.permissions.has('queue.claim'));
+  return actor.kind === 'admin' || (has(actor, 'queue.view') && has(actor, 'queue.claim'));
 }
 
 /** Atribuir da fila ou transferir entre usuários ativos. */
@@ -220,14 +229,14 @@ export function decideTransition(actor: Actor, assignment: AssignmentView | unde
     case 'claim':
       return canClaim(actor, assignment) ? { ok: true, kind } : { ok: false, reason: 'not_allowed' };
     case 'reopen':
-      return actor.permissions.has('conversations.reopen') ? { ok: true, kind } : { ok: false, reason: 'not_allowed' };
+      return has(actor, 'conversations.reopen') ? { ok: true, kind } : { ok: false, reason: 'not_allowed' };
     case 'status':
     case 'close':
     case 'return':
       // Base de todo usuário: mudar o status das próprias conversas e devolvê-las à fila.
       // Quem distribui (conversations.assign) também pode devolver ou encerrar as de outros.
       if (isOwn(actor, assignment)) return { ok: true, kind };
-      if (kind !== 'status' && actor.permissions.has('conversations.assign')) return { ok: true, kind };
+      if (kind !== 'status' && has(actor, 'conversations.assign')) return { ok: true, kind };
       return { ok: false, reason: 'not_allowed' };
   }
 }
