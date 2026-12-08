@@ -4,8 +4,6 @@ import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { Server } from 'socket.io';
 import baileysDefault, {
   makeWASocket as baileysMakeWASocket,
@@ -24,17 +22,16 @@ import { initialRestoreStatus, mergeRestoredHistory, restoreMissingAssignments, 
 import { readAllowedOrigins, isAllowedOrigin, originGuard, securityHeaders } from './src/security/http-security.js';
 import { restrictTree, whatsappStatusHandler, emitToAdmins, sanitizeExternalError } from './src/whatsapp/hardening.js';
 import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
-import type { PublicMediaAttachment, StoredMediaAttachment, StoredMessage, StoredConversation, AssignmentRecord, StoredContact } from './src/crm/types.js';
+import type { StoredMediaAttachment, StoredMessage, StoredConversation, AssignmentRecord, StoredContact } from './src/crm/types.js';
 import { conversationRoutes } from './src/crm/routes/conversations.js';
 import { mediaRoutes } from './src/crm/routes/media.js';
 import { contactRoutes } from './src/crm/routes/contacts.js';
 import { messageRoutes } from './src/crm/routes/messages.js';
 import { loadAssignmentsFile, saveAssignmentsFile, contactKey, loadContactsFile, persistContactsFile, upsertContactIn, loadMediaIndexFile, persistMediaIndexFile } from './src/crm/stores.js';
+import { createRecipientResolver } from './src/whatsapp/recipient.js';
+import { createIncomingHandlers } from './src/whatsapp/incoming.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
-import {
-  phoneFromJid, formatTime, extractText, getIncomingMediaDescriptor,
-  toPublicMediaAttachment, isViewOnceMessage, isEphemeralMessage
-} from './src/whatsapp/messages.js';
+import { phoneFromJid, formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
 import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, type CrmUser } from './src/auth.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
@@ -226,259 +223,12 @@ function emitStatus() {
   });
 }
 
-/**
- * WhatsApp passou a identificar muitos contatos por LID. Na linha 7 do Baileys,
- * o mapeamento PN -> LID é mantido no SignalRepository e deve ser preferido
- * quando estiver disponível; o número continua sendo mantido no cadastro do CRM.
- */
-async function resolveRecipientJidFromPhone(phone: string): Promise<string | null> {
-  if (!sock || !isConnected) throw new Error('WhatsApp não está conectado.');
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length < 10 || digits.length > 15) {
-    throw new Error('Informe um telefone válido com código do país e DDD.');
-  }
+const resolveRecipientJidFromPhone = createRecipientResolver({ socket: () => sock, connected: () => isConnected });
 
-  const pnJid = digits + '@s.whatsapp.net';
-  const matches = await sock.onWhatsApp(pnJid);
-  const match = Array.isArray(matches)
-    ? matches.find((entry: any) => entry?.exists && typeof entry?.jid === 'string')
-    : undefined;
-
-  if (!match?.jid) return null;
-
-  const signalRepository = (sock as any).signalRepository;
-  const lidMapping = signalRepository?.lidMapping;
-  if (typeof lidMapping?.getLIDForPN === 'function') {
-    try {
-      const lidJid = await lidMapping.getLIDForPN(match.jid || pnJid);
-      if (typeof lidJid === 'string' && (lidJid.endsWith('@lid') || lidJid.endsWith('@hosted.lid'))) {
-        console.log('[WhatsApp][jid-resolution]', {
-          inputType: 'phone',
-          resolvedType: 'lid',
-          mappingAvailable: true
-        });
-        return lidJid;
-      }
-    } catch (error) {
-      console.warn('[WhatsApp][jid-resolution] Não foi possível resolver LID; usando PN:', error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  console.log('[WhatsApp][jid-resolution]', {
-    inputType: 'phone',
-    resolvedType: 's.whatsapp.net',
-    mappingAvailable: false
-  });
-  return match.jid;
-}
-
-async function downloadIncomingAttachment(message: any, currentSocket: any): Promise<PublicMediaAttachment | undefined> {
-  const descriptor = getIncomingMediaDescriptor(message);
-  if (!descriptor) return undefined;
-
-  const id = randomUUID();
-  const storageName = id + descriptor.extension;
-  const tempPath = path.join(MEDIA_DIR, id + '.part');
-  const finalPath = path.join(MEDIA_DIR, storageName);
-
-  fs.mkdirSync(MEDIA_DIR, { recursive: true });
-
-  const mediaStream = await downloadMediaMessage(
-    message,
-    'stream',
-    {},
-    {
-      logger: baileysLogger,
-      reuploadRequest: async (mediaMessage: any) => currentSocket.updateMediaMessage(mediaMessage)
-    }
-  );
-
-  const output = fs.createWriteStream(tempPath, { flags: 'wx' });
-  let totalBytes = 0;
-
-  try {
-    for await (const rawChunk of mediaStream as AsyncIterable<Buffer>) {
-      const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
-      totalBytes += chunk.length;
-
-      if (totalBytes > MAX_INCOMING_MEDIA_BYTES) {
-        mediaStream.destroy();
-        throw new Error(`Anexo excede o limite de ${Math.round(MAX_INCOMING_MEDIA_BYTES / 1024 / 1024)} MB.`);
-      }
-
-      if (!output.write(chunk)) await once(output, 'drain');
-    }
-
-    const finished = once(output, 'finish');
-    output.end();
-    await finished;
-    await fs.promises.rename(tempPath, finalPath);
-
-    const stored: StoredMediaAttachment = {
-      id,
-      kind: descriptor.kind,
-      originalName: descriptor.originalName,
-      mimetype: descriptor.mimetype,
-      size: totalBytes,
-      url: `/api/media/${id}`,
-      createdAt: new Date().toISOString(),
-      storageName
-    };
-
-    mediaFiles.set(id, stored);
-    try {
-      persistMediaIndex();
-    } catch (error) {
-      mediaFiles.delete(id);
-      await fs.promises.rm(finalPath, { force: true });
-      throw error;
-    }
-
-    console.log('[CRM][media] Anexo recebido e salvo:', {
-      id,
-      kind: stored.kind,
-      mimetype: stored.mimetype,
-      size: stored.size
-    });
-
-    return toPublicMediaAttachment(stored);
-  } catch (error) {
-    mediaStream.destroy();
-    output.destroy();
-    await fs.promises.rm(tempPath, { force: true }).catch(() => undefined);
-    await fs.promises.rm(finalPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
-}
-
-async function processIncomingMessage(item: any, type: string, currentSocket: any): Promise<void> {
-  const messageTimestamp = Number(item?.messageTimestamp || 0) * 1000;
-  if (type === 'append' && (!messageTimestamp || Date.now() - messageTimestamp > 2 * 60 * 1000)) return;
-
-  const jid = item?.key?.remoteJid;
-  if (!item?.message || !jid) return;
-  if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast') || jid.endsWith('@g.us')) return;
-
-  const messageId = typeof item.key.id === 'string' && item.key.id ? item.key.id : randomUUID();
-  const processingKey = `${jid}:${messageId}`;
-  if (processingIncomingMessageIds.has(processingKey)) return;
-  processingIncomingMessageIds.add(processingKey);
-
-  try {
-    const viewOnce = isViewOnceMessage(item);
-    const ephemeral = isEphemeralMessage(item);
-    const detectedMedia = viewOnce ? null : getIncomingMediaDescriptor(item);
-    const mediaDescriptor = ephemeral ? null : detectedMedia;
-    const existingConversation = conversations.get(jid);
-    const existingMessage = existingConversation?.messages.find(saved => saved.id === messageId);
-
-    // Eventos notify/append podem repetir uma mensagem já processada. Não baixe novamente
-    // um arquivo que já foi salvo; permita nova tentativa apenas quando a mídia não foi salva.
-    if (existingMessage && (existingMessage.attachment || viewOnce || !mediaDescriptor)) return;
-
-    const alternateJid = item.key?.remoteJidAlt;
-    const phone = phoneFromJid(jid) || (typeof alternateJid === 'string' ? phoneFromJid(alternateJid) : '');
-    console.log('[WhatsApp][incoming-chat]', {
-      jidDomain: jid.split('@')[1] || 'unknown',
-      hasPhoneJid: Boolean(phoneFromJid(jid)),
-      hasAlternatePhone: Boolean(phone),
-      hasPushName: Boolean(item.pushName?.trim()),
-      fromMe: Boolean(item.key.fromMe)
-    });
-
-    const contact = upsertContact({ jid, phone, whatsappName: '' });
-    const displayName = contact.whatsappName || contact.crmName || phone || 'Contato do WhatsApp';
-    const text = viewOnce
-      ? '[Mídia de visualização única — não armazenada]'
-      : ephemeral && detectedMedia
-        ? '[Mídia temporária — não armazenada]'
-        : extractText(item);
-    const time = formatTime(messageTimestamp);
-
-    const conversation: StoredConversation = existingConversation || {
-      id: jid,
-      name: displayName || phone || 'Contato do WhatsApp',
-      phone,
-      lastMessage: text,
-      time,
-      unread: 0,
-      messages: []
-    };
-
-    let message = conversation.messages.find(saved => saved.id === messageId);
-
-    if (!message) {
-      message = {
-        id: messageId,
-        fromMe: Boolean(item.key.fromMe),
-        text,
-        time
-      };
-
-      const mediaLabel = mediaDescriptor
-        ? mediaDescriptor.kind === 'image' ? 'Imagem'
-          : mediaDescriptor.kind === 'video' ? 'Vídeo'
-            : mediaDescriptor.kind === 'audio' ? 'Áudio'
-              : mediaDescriptor.kind === 'sticker' ? 'Figurinha' : 'Documento'
-        : '';
-
-      conversation.name = contact.whatsappName || displayName || conversation.name;
-      conversation.phone = phone || conversation.phone;
-      conversation.lastMessage = mediaDescriptor ? '[' + mediaLabel + ']' : text;
-      conversation.time = time;
-      if (!message.fromMe) conversation.unread += 1;
-      conversation.messages.push(message);
-      conversations.set(jid, conversation);
-
-      // Registra a mensagem imediatamente para preservar a ordem da conversa,
-      // mesmo quando o download do anexo demorar.
-      emitConversationEvent('whatsapp:message', {
-        chatId: jid,
-        phone: conversation.phone,
-        name: conversation.name,
-        contact,
-        ...message
-      }, jid);
-    } else {
-      // Mensagem previamente recebida sem anexo: pode ser reprocessada para recuperar a mídia.
-      conversations.set(jid, conversation);
-    }
-
-    if (!mediaDescriptor) return;
-
-    try {
-      const attachment = await downloadIncomingAttachment(item, currentSocket);
-      if (!attachment) return;
-
-      const savedMessage = conversation.messages.find(saved => saved.id === messageId);
-      if (!savedMessage) return;
-
-      savedMessage.attachment = attachment;
-      delete savedMessage.attachmentError;
-
-      emitConversationEvent('whatsapp:message-updated', {
-        chatId: jid,
-        id: messageId,
-        attachment
-      }, jid);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      console.error('[CRM][media] Falha ao baixar anexo da mensagem:', { messageId, detail });
-
-      const savedMessage = conversation.messages.find(saved => saved.id === messageId);
-      if (!savedMessage) return;
-
-      savedMessage.attachmentError = 'Não foi possível baixar este anexo. Peça ao contato para reenviar.';
-      emitConversationEvent('whatsapp:message-updated', {
-        chatId: jid,
-        id: messageId,
-        attachmentError: savedMessage.attachmentError
-      }, jid);
-    }
-  } finally {
-    processingIncomingMessageIds.delete(processingKey);
-  }
-}
+const { processIncomingMessage } = createIncomingHandlers({
+  mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations,
+  processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger
+});
 
 async function getBaileysVersion(): Promise<[number, number, number]> {
   try {
