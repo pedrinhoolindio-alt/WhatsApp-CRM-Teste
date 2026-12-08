@@ -4,6 +4,9 @@
   detalhes dependem das perguntas da seção 9 e da revisão técnica. Nada aqui foi implementado.
 - **Revisão 2:** incorpora o parecer técnico do PR #88 sobre a matriz sem presumir decisões, o supervisor, as contas,
   as transições, o Socket.IO, o armazenamento, o TOTP, a auditoria, o Kanban e a reordenação dos PRs.
+- **Revisão 3:** detalha o que a reavaliação técnica pediu. São sete pontos: o [P4] condicionado à resposta, o envelope
+  do TOTP cifrado, a lista fechada da auditoria que falha fechada, a desativação incrementando a versão, os critérios
+  entre arquivo e banco, a prévia da fila minimizada e a identificação dos cartões na migração do Kanban.
 - **Base:** `main` após o #87. O inventário está em `docs/f18/inventario-autorizacao.md`.
 - **Não autoriza:** Firebase, outro provedor de identidade, mudança de armazenamento, envio em massa nem deploy.
 
@@ -29,6 +32,9 @@ recebe** eventos do cliente pelo Socket.IO, só emite. Por isso, no tempo real, 
      senha e o TOTP.
    - Cada uma delas incrementa a `credentialVersion` da conta. Isso derruba na hora as sessões e os sockets que
      estiverem abertos.
+   - A **desativação** também incrementa a `credentialVersion`, além de marcar a conta como inativa, invalidar as
+     sessões e desconectar os sockets. A **reativação** incrementa de novo e nunca restaura sessões antigas: o
+     atendente precisa entrar outra vez.
 
 ## 3. Matriz de acesso
 
@@ -52,9 +58,11 @@ recebe** eventos do cliente pelo Socket.IO, só emite. Por isso, no tempo real, 
 | Contatos | todos | todos | só os das conversas que ele vê |
 | Anexos | todos | todos | só os das conversas que ele vê |
 
-**[P1]** Se o atendente vê a fila, ele vê só a prévia: nome ou telefone mascarado, horário e as primeiras palavras da
-última mensagem. O histórico, o contato e os anexos só aparecem depois que ele assume. Se não vê, a fila é distribuída
-pelo supervisor ou pelo proprietário.
+**[P1]** Se o atendente vê a fila, ele vê só metadados mínimos: nome de exibição (ou telefone mascarado, como
+`+55 85 9••••-••01`), horário da última mensagem e o tipo dela (texto, imagem, áudio...). Ele **não vê** o texto da
+mensagem, porque pode conter dado pessoal ou sensível. O histórico, o contato e os anexos só aparecem depois que ele
+assume, e há testes que garantem que nada disso sai pela API nem pelo Socket.IO antes da atribuição. Se ele não vê a
+fila, ela é distribuída pelo supervisor ou pelo proprietário.
 
 **[P2]** A recomendação é que o supervisor não envie em conversa de outra pessoa. Ele assume ou transfere primeiro,
 para ficar claro quem respondeu.
@@ -92,8 +100,22 @@ origem e o destino.
 
 **Contas em arquivo local, com uma única instância gravando.** As contas ficam em `data/users.json`. O ADR-001 e a
 trava da F1.7 já pressupõem um único processo. Arquivo local não funciona com vários processos gravando ao mesmo
-tempo. Se a pergunta 3 indicar mais carga, ou mais de uma instância, o banco será escolhido **antes** da implementação,
-em um ADR próprio.
+tempo.
+
+A escolha entre arquivo e banco é fechada **antes** do PR de contas, com critérios que dá para medir. O arquivo local
+só é usado se **todos** abaixo forem verdadeiros. Se algum falhar, o banco é escolhido num ADR próprio antes da
+implementação:
+
+| Critério | Limite para arquivo local |
+|---|---|
+| Instâncias que gravam | exatamente 1 (trava da sessão da F1.7) |
+| Contas de atendente | até 20 |
+| Atendentes ao mesmo tempo | até 10 |
+| Gravações de estado (atribuição, status, auditoria) | até 5 por segundo em pico; até 50 mil eventos de auditoria por mês |
+| Retenção da auditoria | até 12 meses em arquivos mensais |
+| Backup e restauração de `data/` | até 5 minutos, conferidos no ensaio da F1.9 |
+
+As respostas à pergunta 3 servem de entrada para essa conferência, que fica registrada no PR de contas.
 
 **Regras do arquivo, como na F1.6:**
 - falha fechada: o CRM não sobe se o arquivo estiver corrompido ou fora do schema;
@@ -105,9 +127,21 @@ em um ADR próprio.
 senha tem sal próprio e a comparação é em tempo constante. Se os parâmetros mudarem, o hash é refeito no próximo
 login.
 
-**Segredo TOTP.** Fica cifrado em repouso com AES-256-GCM, e a chave fica no ambiente (`CRM_USERS_TOTP_KEY`), nunca no
-JSON nem no backup. Sem a chave, nenhuma conta com TOTP consegue entrar. Depois de trocar a chave, o proprietário
-redefine o TOTP de cada conta.
+**Segredo TOTP.** Fica cifrado em repouso com AES-256-GCM. O envelope gravado por conta é
+`{ v: 1, kid, iv, ct, tag }`:
+- `kid` identifica a chave;
+- `iv` tem 12 bytes aleatórios, novos a cada cifragem;
+- `ct` é o texto cifrado e `tag` é a etiqueta de autenticação, ambos em base64;
+- o id da conta entra como dado autenticado (AAD), para que um envelope não sirva em outra conta.
+
+A chave fica no ambiente, em `CRM_USERS_TOTP_KEY` (32 bytes em base64, com `kid`), e nunca no JSON nem no backup. O
+sistema falha fechado nestes casos: chave ausente, `kid` desconhecido, envelope fora do formato ou etiqueta GCM
+inválida. A conta não entra e não existe nenhum caminho que aceite o segredo sem cifra.
+
+**Rotação da chave.** Durante a rotação, a chave nova (`CRM_USERS_TOTP_KEY`) e a anterior
+(`CRM_USERS_TOTP_KEY_PREVIOUS`) ficam no ambiente. Um comando (`npm run users:rekey`) recifra todos os envelopes com
+a chave nova, por gravação atômica, e depois a chave anterior é removida. Se a chave anterior se perder, o proprietário
+redefine o TOTP das contas afetadas.
 
 **Backup.** O `users.json` entra no backup de `data/` com os hashes e os segredos TOTP cifrados. A chave não entra.
 Se uma restauração acontecer sem a chave, o proprietário redefine o TOTP das contas. O procedimento vai para
@@ -116,9 +150,17 @@ Se uma restauração acontecer sem a chave, o proprietário redefine o TOTP das 
 ## 6. Login, sessões e TOTP dos atendentes
 
 - **Primeiro acesso.** O proprietário cria a conta com uma senha temporária. No primeiro login, o atendente troca a
-  senha e cadastra o TOTP, que é mostrado uma única vez. Até concluir isso, ele só vê a tela de configuração. Em
-  produção, nenhuma conta com TOTP pendente usa o CRM (**[P4]**).
-- **TOTP.** O servidor aceita um passo a mais ou a menos de diferença. Cada código vale uma vez só, porque o último
+  senha e cadastra o TOTP, que é mostrado uma única vez. Até concluir isso, ele só vê a tela de configuração.
+- **[P4], condicionado à resposta do Pedro:**
+  - **Se for sim** (recomendado): em produção, nenhuma conta com TOTP pendente usa o CRM além da tela de configuração.
+  - **Se for não:** o primeiro acesso exige só a troca da senha temporária, que vale por 24 horas e uma vez só. Passam
+    a ser obrigatórios estes controles:
+    - senha de no mínimo 12 caracteres, conferida contra uma lista local de senhas comuns;
+    - limite de tentativas mais rígido por conta;
+    - sessão de até 8 horas;
+    - aviso de novo login na auditoria;
+    - o TOTP pode ser ativado pelo atendente a qualquer momento.
+- **TOTP (quando ativo).** O servidor aceita um passo a mais ou a menos de diferença. Cada código vale uma vez só, porque o último
   passo aceito fica gravado por conta. Só o proprietário redefine o TOTP de uma conta.
 - **Tentativas de login.** O limite vale por conta e por origem, com espera crescente. Não existe bloqueio definitivo
   que um terceiro consiga causar sabendo só o e-mail. O proprietário pode desbloquear uma conta.
@@ -142,8 +184,25 @@ entram senha, segredo TOTP, token, cookie, QR, texto de mensagem ou conteúdo de
 **Arquivo.** `data/audit/audit-AAAA-MM.log`, com permissão 0600 em diretório 0700 e rotação mensal. Ele não é
 servido pelas rotas de mídia nem de armazenamento. Só o proprietário consulta, e a consulta é paginada.
 
-**Falha ao gravar** (por exemplo, disco cheio). As ações sensíveis falham fechadas e devolvem 503: gestão de contas,
-transferir, reabrir, conectar e desconectar. As demais continuam, e o problema aparece no log e no health/details.
+**Gravação antes da resposta.** A linha de auditoria é acrescentada e sincronizada com `fsync` **antes** de confirmar a
+ação. Para cada operação da lista abaixo, se a gravação falhar (disco cheio, permissão, erro de E/S), a ação **não é
+executada** e a resposta é 503:
+- gestão de contas e de credenciais: criar, editar, trocar papel, desativar, reativar, redefinir senha ou TOTP e
+  revogar sessão;
+- assumir, atribuir, transferir e devolver para a fila;
+- mudar status e reabrir;
+- enviar mensagem e enviar anexo;
+- conectar e desconectar o WhatsApp.
+
+O que **não** falha fechado, e por quê:
+- **login e logout**, para que o proprietário consiga entrar e resolver o problema do disco; a falha fica registrada
+  no log e no health/details;
+- **leituras** (listar, abrir conversa, baixar anexo), que não mudam estado;
+- **mensagens recebidas do WhatsApp**, que não dependem de ação de um usuário; perdê-las causaria dano maior.
+
+**Rotação.** No início do mês é criado um arquivo novo. Se essa criação falhar, a gravação continua no arquivo do mês
+anterior e o problema aparece no health/details. Se também não for possível gravar no arquivo anterior, vale a regra
+de falha fechada acima.
 
 ## 8. Kanban
 
@@ -162,14 +221,25 @@ Mover um cartão chama a mesma rota de status, com as mesmas regras de transiç�
 **Migração do `localStorage`:**
 - Acontece uma vez por navegador e só é oferecida ao proprietário.
 - Ela mostra as diferenças entre o quadro local e o servidor e não sobrescreve nada sem confirmação.
-- Cartões sem telefone ou duplicados ficam de fora e aparecem numa lista.
-- A chave local só é apagada depois da confirmação, para permitir voltar atrás.
+- Cada cartão local é casado com uma conversa do servidor **pelo telefone normalizado** (só dígitos, de 10 a 15) e só
+  quando há **exatamente uma** conversa com aquele número. Ficam de fora, numa lista para decisão manual:
+  - cartão sem telefone;
+  - telefone que casa com mais de uma conversa;
+  - telefone que não casa com nenhuma (por exemplo, número trocado depois do cartão).
+- A migração é idempotente:
+  - grava no servidor um registro da migração com hash do conteúdo local, data e quem confirmou;
+  - repetir a migração com o mesmo conteúdo não muda nada;
+  - nenhum cartão sobrescreve um status do servidor que tenha sido alterado depois da última mudança local;
+  - esse caso conta como divergência e aparece para decisão.
+- A chave local só é apagada depois que o servidor confirma a migração e a tela relê os status. Até isso acontecer, ela
+  continua disponível para voltar atrás.
 
 ## 9. Perguntas em aberto (decisões de produto do Pedro)
 
 1. Serão dois níveis (proprietário e atendente) ou três, com supervisor?
 2. **[P1]** O atendente vê a prévia da fila e assume sozinho, ou recebe só o que for atribuído a ele?
-3. Quantos atendentes e quantas conversas por dia, mais ou menos? Isso decide entre arquivo local e banco.
+3. Quantos atendentes, quantos ao mesmo tempo e quantas conversas por dia, mais ou menos? Isso alimenta os critérios
+   da seção 5.
 4. **[P4]** O TOTP é obrigatório também para os atendentes? A recomendação é que sim.
 5. **[P2]** O supervisor pode enviar em conversas atribuídas a outros? A recomendação é que não.
 
