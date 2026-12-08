@@ -39,3 +39,16 @@ export type StoredConversation = {
   assignedAt?: string | null;
   status?: 'queue' | 'in_progress' | 'waiting' | 'closed';
 };
+
+export type ConversationStatus = 'queue' | 'in_progress' | 'waiting' | 'closed';
+
+export type AssignmentRecord = { assignedTo: string | null; assignedName: string | null; assignedAt: string | null; status: ConversationStatus };
+
+export type StoredContact = {
+  id: string;
+  jid: string;
+  phone: string;
+  whatsappName: string;
+  crmName: string;
+  updatedAt: string;
+};
