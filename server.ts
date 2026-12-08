@@ -24,17 +24,18 @@ import { initialRestoreStatus, mergeRestoredHistory, restoreMissingAssignments, 
 import { readAllowedOrigins, isAllowedOrigin, originGuard, securityHeaders } from './src/security/http-security.js';
 import { restrictTree, whatsappStatusHandler, emitToAdmins, sanitizeExternalError } from './src/whatsapp/hardening.js';
 import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
-import type { MediaKind, PublicMediaAttachment, StoredMediaAttachment, StoredMessage, StoredConversation, AssignmentRecord, StoredContact } from './src/crm/types.js';
+import type { PublicMediaAttachment, StoredMediaAttachment, StoredMessage, StoredConversation, AssignmentRecord, StoredContact } from './src/crm/types.js';
 import { conversationRoutes } from './src/crm/routes/conversations.js';
 import { mediaRoutes } from './src/crm/routes/media.js';
+import { contactRoutes } from './src/crm/routes/contacts.js';
+import { messageRoutes } from './src/crm/routes/messages.js';
 import { loadAssignmentsFile, saveAssignmentsFile, contactKey, loadContactsFile, persistContactsFile, upsertContactIn, loadMediaIndexFile, persistMediaIndexFile } from './src/crm/stores.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import {
-  phoneFromJid, validRecipientJid, formatTime, extractText, getIncomingMediaDescriptor,
-  sanitizeIncomingFilename, extensionForIncomingMedia,
+  phoneFromJid, formatTime, extractText, getIncomingMediaDescriptor,
   toPublicMediaAttachment, isViewOnceMessage, isEphemeralMessage
 } from './src/whatsapp/messages.js';
-import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
+import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, type CrmUser } from './src/auth.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
 // usuário do serviço: arquivos 0600 e pastas 0700.
@@ -875,225 +876,9 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
 app.use(conversationRoutes({ conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations }));
 app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation }));
 
-app.post('/api/contacts/start', async (req, res) => {
-  if (!sock || !isConnected) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
-  const phone = typeof req.body?.phone === 'string' ? req.body.phone.replace(/\D/g, '') : '';
-  const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
-  if (phone.length < 10 || phone.length > 15) {
-    return res.status(400).json({ error: 'Informe o telefone com código do país e DDD.' });
-  }
-  try {
-    const jid = await resolveRecipientJidFromPhone(phone);
-    if (!jid) return res.status(422).json({ error: 'Este número não foi encontrado no WhatsApp. Confira o número e tente novamente.' });
-    const contact = upsertContact({ jid, phone, whatsappName: '' });
-    if (name) {
-      const updated = { ...contact, crmName: name, updatedAt: new Date().toISOString() };
-      contacts.set(updated.id, updated);
-      persistContacts();
-    }
-    const saved = contacts.get(contact.id) || contact;
-    const displayName = saved.whatsappName || saved.crmName || phone;
-    const existing = conversations.get(jid);
-    if (!existing) {
-      const conversation: StoredConversation = { id: jid, name: displayName, phone, lastMessage: 'Conversa iniciada pelo CRM', time: formatTime(), unread: 0, messages: [] };
-      conversations.set(jid, conversation);
-    } else {
-      existing.phone = phone;
-      existing.name = displayName;
-      conversations.set(jid, existing);
-    }
-    emitConversationHistory();
-    res.json({ ok: true, jid, phone, name: displayName, whatsappName: saved.whatsappName });
-  } catch (error) {
-    console.error('[CRM][contacts/start] Falha ao iniciar conversa:', error);
-    res.status(502).json({ error: error instanceof Error ? error.message : 'Não foi possível validar o número no WhatsApp.' });
-  }
-});
-
-app.get('/api/contacts', (req, res) => {
-  const actor = currentUser(req);
-  if (actor.role !== 'agent') return res.json([...contacts.values()]);
-  const allowed = new Set(visibleConversations(actor).map(conversation => conversation.phone.replace(/\D/g, '')).filter(Boolean));
-  res.json([...contacts.values()].filter(contact => allowed.has(contact.phone.replace(/\D/g, ''))));
-});
-
-app.put('/api/contacts/:id', async (req, res) => {
-  const id = req.params.id;
-  const actor = currentUser(req);
-  if (actor.role === 'agent') {
-    const linked = [...conversations.values()].find(conversation => conversation.id === id || conversation.phone === id || conversation.id === contacts.get(id)?.jid);
-    if (!linked || !canViewConversation(actor, linked)) return res.status(403).json({ error: 'Você não tem acesso a este contato.' });
-  }
-  const existing = contacts.get(id) || [...contacts.values()].find(contact =>
-    contact.jid === id || (contact.phone && contact.phone === id)
-  );
-
-  const submittedPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
-  const fallbackPhone = existing?.phone || (id.endsWith('@s.whatsapp.net') ? phoneFromJid(id) : '');
-  const phone = (submittedPhone || fallbackPhone).replace(/\D/g, '');
-  const crmName = typeof req.body?.crmName === 'string'
-    ? req.body.crmName.trim().slice(0, 100)
-    : (existing?.crmName || '');
-
-  if (phone && (phone.length < 10 || phone.length > 15)) {
-    return res.status(400).json({ error: 'Informe o telefone com código do país e DDD. Exemplo: 5511999999999.' });
-  }
-
-  try {
-    let resolvedJid = existing?.jid || (id.includes('@') ? id : '');
-    const knownCurrentPhone = existing?.phone || phoneFromJid(id) || '';
-    const phoneUnchanged = req.body?.phoneUnchanged === true && Boolean(phone);
-    if (phone && phone !== knownCurrentPhone && !phoneUnchanged) {
-      if (!sock || !isConnected) {
-        return res.status(409).json({ error: 'Conecte o WhatsApp para validar um telefone novo.' });
-      }
-      const targetJid = await resolveRecipientJidFromPhone(phone);
-      if (!targetJid) {
-        return res.status(422).json({ error: 'O WhatsApp não confirmou esse número. Confira o código do país, DDD e número.' });
-      }
-      resolvedJid = targetJid;
-    }
-
-    // Chats antigos/LID sem registro interno também podem ser editados.
-    const contactId = existing?.id || contactKey(phone, resolvedJid || id);
-    const updated: StoredContact = {
-      id: contactId,
-      jid: resolvedJid || id,
-      phone: phone || existing?.phone || '',
-      whatsappName: existing?.whatsappName || '',
-      crmName,
-      updatedAt: new Date().toISOString()
-    };
-    contacts.set(updated.id, updated);
-    persistContacts();
-
-    const displayName = updated.whatsappName || updated.crmName || updated.phone || 'Contato do WhatsApp';
-    for (const [conversationId, conversation] of conversations) {
-      const matchesContact =
-        conversation.id === id ||
-        conversation.id === updated.jid ||
-        conversation.id === existing?.jid ||
-        Boolean(existing?.phone && conversation.phone === existing.phone) ||
-        Boolean(updated.phone && conversation.phone === updated.phone);
-      if (!matchesContact) continue;
-
-      conversation.name = displayName;
-      conversation.phone = updated.phone;
-      conversations.set(conversationId, conversation);
-      emitConversationEvent('whatsapp:contact-updated', {
-        chatId: conversationId,
-        contact: updated,
-        name: displayName,
-        phone: updated.phone
-      }, conversationId);
-    }
-
-    res.json({ ok: true, contact: updated, name: displayName, phone: updated.phone });
-  } catch (error) {
-    console.error('[CRM][contacts] Falha ao validar/salvar cadastro:', error);
-    res.status(500).json({ error: error instanceof Error ? error.message : 'Não foi possível salvar o contato.' });
-  }
-});
-
-app.post('/api/messages/send-media', express.raw({ type: '*/*', limit: '50mb' }), async (req, res) => {
-  if (!sock || !isConnected) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
-  if (!Buffer.isBuffer(req.body) || req.body.length === 0) return res.status(400).json({ error: 'Selecione um arquivo antes de enviar.' });
-  const requestedJid = typeof req.query.jid === 'string' ? req.query.jid.trim() : '';
-  const digits = typeof req.query.to === 'string' ? req.query.to.replace(/\D/g, '') : '';
-  const rawName = typeof req.headers['x-file-name'] === 'string' ? req.headers['x-file-name'] : 'arquivo';
-  let originalName = 'arquivo';
-  try { originalName = sanitizeIncomingFilename(decodeURIComponent(rawName), 'arquivo'); } catch { originalName = sanitizeIncomingFilename(rawName, 'arquivo'); }
-  const mimetype = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'].split(';')[0].trim().toLowerCase().slice(0, 120) : 'application/octet-stream';
-  const rawCaption = typeof req.headers['x-caption'] === 'string' ? req.headers['x-caption'] : '';
-  const actor = currentUser(req);
-  let caption = '';
-  try { caption = decodeURIComponent(rawCaption).slice(0, 1000); } catch { caption = rawCaption.slice(0, 1000); }
-  const kind: Exclude<MediaKind, 'sticker'> = mimetype.startsWith('image/') ? 'image' : mimetype.startsWith('video/') ? 'video' : mimetype.startsWith('audio/') ? 'audio' : 'document';
-  try {
-    let recipientJid = '';
-    if (digits.length >= 10 && digits.length <= 15) {
-      const resolved = await resolveRecipientJidFromPhone(digits);
-      if (resolved) recipientJid = resolved;
-      else if (validRecipientJid(requestedJid)) recipientJid = requestedJid;
-      else return res.status(422).json({ error: 'O WhatsApp não confirmou este número como destinatário.' });
-    } else if (validRecipientJid(requestedJid)) recipientJid = requestedJid;
-    else return res.status(422).json({ error: 'Esta conversa não possui um destinatário válido para envio.' });
-    const linkedConversation = [...conversations.values()].find(conversation => conversation.id === requestedJid || (digits && conversation.phone.replace(/\D/g, '') === digits));
-    if (!linkedConversation || !canViewConversation(actor, linkedConversation)) return res.status(403).json({ error: 'Você não tem acesso a este atendimento.' });
-    const buffer = req.body as Buffer;
-    const payload: Record<string, any> = kind === 'image' ? { image: buffer, mimetype, ...(caption ? { caption } : {}) } : kind === 'video' ? { video: buffer, mimetype, ...(caption ? { caption } : {}) } : kind === 'audio' ? { audio: buffer, mimetype, ptt: false } : { document: buffer, mimetype, fileName: originalName, ...(caption ? { caption } : {}) };
-    const id = randomUUID();
-    const storageName = id + extensionForIncomingMedia(kind, mimetype, originalName);
-    const finalPath = path.join(MEDIA_DIR, storageName);
-    fs.mkdirSync(MEDIA_DIR, { recursive: true });
-    await fs.promises.writeFile(finalPath, buffer, { flag: 'wx' });
-    const stored: StoredMediaAttachment = { id, kind, originalName, mimetype, size: buffer.length, url: '/api/media/' + id, createdAt: new Date().toISOString(), storageName };
-    try {
-      mediaFiles.set(id, stored);
-      persistMediaIndex();
-      const sent = await sock.sendMessage(recipientJid, payload as any);
-      if (sent) cacheMessageForRetry(sent);
-      if (!sent?.key?.id) throw new Error('O WhatsApp não confirmou o envio do arquivo.');
-      return res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp', attachment: toPublicMediaAttachment(stored) });
-    } catch (error) {
-      mediaFiles.delete(id);
-      await fs.promises.rm(finalPath, { force: true }).catch(() => undefined);
-      try { persistMediaIndex(); } catch (persistError) { console.error('[CRM][media] Falha ao reverter índice:', persistError); }
-      throw error;
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Não foi possível enviar o arquivo.';
-    console.error('[WhatsApp][send-media] Falha no envio:', error);
-    return res.status(502).json({ error: message });
-  }
-});
-app.post('/api/messages/send', async (req, res) => {
-  if (!sock || !isConnected) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
-  const { jid: requestedJid, to, text } = req.body || {};
-  if (typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'Informe o texto da mensagem.' });
-
-  const requested = typeof requestedJid === 'string' ? requestedJid.trim() : '';
-  const digits = typeof to === 'string' ? to.replace(/\D/g, '') : '';
-  const actor = currentUser(req);
-  let recipientJid = '';
-
-  try {
-    // Sempre que houver telefone real, resolvemos o endereço PN no WhatsApp.
-    // Isso evita enviar diretamente para um LID, que pode não ser roteável como destinatário.
-    if (digits.length >= 10 && digits.length <= 15) {
-      const resolved = await resolveRecipientJidFromPhone(digits);
-      if (resolved) {
-        recipientJid = resolved;
-      } else if (validRecipientJid(requested)) {
-        // Se a verificação por telefone falhar, aproveita somente um JID salvo e válido.
-        recipientJid = requested;
-      } else {
-        return res.status(422).json({ error: 'O WhatsApp não confirmou esse número como destinatário. Atualize o telefone do contato antes de enviar.' });
-      }
-    } else if (validRecipientJid(requested)) {
-      recipientJid = requested;
-    } else {
-      return res.status(422).json({ error: 'Esta conversa não possui um número de telefone confirmado para envio. Atualize o cadastro do cliente.' });
-    }
-
-    const linkedConversation = [...conversations.values()].find(conversation => conversation.id === requested || (digits && conversation.phone.replace(/\D/g, '') === digits));
-    if (!linkedConversation || !canViewConversation(actor, linkedConversation)) return res.status(403).json({ error: 'Você não tem acesso a este atendimento.' });
-
-    console.log('[WhatsApp][send] Resolved recipient', {
-      source: requested.endsWith('@lid') ? 'saved-lid' : digits.length > 0 ? 'phone-mapping' : 'saved-jid',
-      destinationType: recipientJid.split('@')[1] || 'unknown',
-      hasPhone: digits.length > 0
-    });
-    const sent = await sock.sendMessage(recipientJid, { text: text.trim() });
-    if (sent) cacheMessageForRetry(sent); // Disponibiliza a mensagem enviada para retries de outros dispositivos.
-    if (!sent?.key?.id) return res.status(502).json({ error: 'O WhatsApp não confirmou o envio da mensagem.' });
-    res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp' });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Não foi possível enviar a mensagem.';
-    console.error('[WhatsApp][send] Falha ao resolver ou enviar destinatário:', error);
-    res.status(502).json({ error: message });
-  }
-});
+const whatsappAccess = { socket: () => sock, connected: () => isConnected };
+app.use(contactRoutes({ whatsapp: whatsappAccess, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent }));
+app.use(messageRoutes({ whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, canViewConversation }));
 
 io.use(async (socket, next) => {
   try {

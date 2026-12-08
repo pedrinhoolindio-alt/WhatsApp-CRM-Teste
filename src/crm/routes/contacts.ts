@@ -1,0 +1,152 @@
+// Rotas de contatos (iniciar conversa, listar, editar). Extraídas do server.ts na F1.4 sem
+// mudar comportamento; o estado e o socket do WhatsApp chegam por injeção.
+import express from 'express';
+import { currentUser, type CrmUser } from '../../auth.js';
+import { contactKey } from '../stores.js';
+import { phoneFromJid, formatTime } from '../../whatsapp/messages.js';
+import type { StoredContact, StoredConversation } from '../types.js';
+
+export type WhatsAppAccess = {
+  /** Socket atual do Baileys (lido a cada uso, como a variável global fazia). */
+  socket: () => any | null;
+  connected: () => boolean;
+};
+
+export type ContactRoutesDeps = {
+  whatsapp: WhatsAppAccess;
+  contacts: Map<string, StoredContact>;
+  conversations: Map<string, StoredConversation>;
+  upsertContact: (input: { jid: string; phone?: string; whatsappName?: string }) => StoredContact;
+  persistContacts: () => void;
+  resolveRecipientJidFromPhone: (phone: string) => Promise<string | null>;
+  canViewConversation: (user: CrmUser, conversation: StoredConversation) => boolean;
+  visibleConversations: (user: CrmUser) => StoredConversation[];
+  emitConversationHistory: () => void;
+  emitConversationEvent: (event: string, payload: any, chatId: string) => void;
+};
+
+export function contactRoutes({ whatsapp, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent }: ContactRoutesDeps) {
+  const router = express.Router();
+
+  router.post('/api/contacts/start', async (req, res) => {
+    if (!whatsapp.socket() || !whatsapp.connected()) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.replace(/\D/g, '') : '';
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
+    if (phone.length < 10 || phone.length > 15) {
+      return res.status(400).json({ error: 'Informe o telefone com código do país e DDD.' });
+    }
+    try {
+      const jid = await resolveRecipientJidFromPhone(phone);
+      if (!jid) return res.status(422).json({ error: 'Este número não foi encontrado no WhatsApp. Confira o número e tente novamente.' });
+      const contact = upsertContact({ jid, phone, whatsappName: '' });
+      if (name) {
+        const updated = { ...contact, crmName: name, updatedAt: new Date().toISOString() };
+        contacts.set(updated.id, updated);
+        persistContacts();
+      }
+      const saved = contacts.get(contact.id) || contact;
+      const displayName = saved.whatsappName || saved.crmName || phone;
+      const existing = conversations.get(jid);
+      if (!existing) {
+        const conversation: StoredConversation = { id: jid, name: displayName, phone, lastMessage: 'Conversa iniciada pelo CRM', time: formatTime(), unread: 0, messages: [] };
+        conversations.set(jid, conversation);
+      } else {
+        existing.phone = phone;
+        existing.name = displayName;
+        conversations.set(jid, existing);
+      }
+      emitConversationHistory();
+      res.json({ ok: true, jid, phone, name: displayName, whatsappName: saved.whatsappName });
+    } catch (error) {
+      console.error('[CRM][contacts/start] Falha ao iniciar conversa:', error);
+      res.status(502).json({ error: error instanceof Error ? error.message : 'Não foi possível validar o número no WhatsApp.' });
+    }
+  });
+
+  router.get('/api/contacts', (req, res) => {
+    const actor = currentUser(req);
+    if (actor.role !== 'agent') return res.json([...contacts.values()]);
+    const allowed = new Set(visibleConversations(actor).map(conversation => conversation.phone.replace(/\D/g, '')).filter(Boolean));
+    res.json([...contacts.values()].filter(contact => allowed.has(contact.phone.replace(/\D/g, ''))));
+  });
+
+  router.put('/api/contacts/:id', async (req, res) => {
+    const id = req.params.id;
+    const actor = currentUser(req);
+    if (actor.role === 'agent') {
+      const linked = [...conversations.values()].find(conversation => conversation.id === id || conversation.phone === id || conversation.id === contacts.get(id)?.jid);
+      if (!linked || !canViewConversation(actor, linked)) return res.status(403).json({ error: 'Você não tem acesso a este contato.' });
+    }
+    const existing = contacts.get(id) || [...contacts.values()].find(contact =>
+      contact.jid === id || (contact.phone && contact.phone === id)
+    );
+
+    const submittedPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const fallbackPhone = existing?.phone || (id.endsWith('@s.whatsapp.net') ? phoneFromJid(id) : '');
+    const phone = (submittedPhone || fallbackPhone).replace(/\D/g, '');
+    const crmName = typeof req.body?.crmName === 'string'
+      ? req.body.crmName.trim().slice(0, 100)
+      : (existing?.crmName || '');
+
+    if (phone && (phone.length < 10 || phone.length > 15)) {
+      return res.status(400).json({ error: 'Informe o telefone com código do país e DDD. Exemplo: 5511999999999.' });
+    }
+
+    try {
+      let resolvedJid = existing?.jid || (id.includes('@') ? id : '');
+      const knownCurrentPhone = existing?.phone || phoneFromJid(id) || '';
+      const phoneUnchanged = req.body?.phoneUnchanged === true && Boolean(phone);
+      if (phone && phone !== knownCurrentPhone && !phoneUnchanged) {
+        if (!whatsapp.socket() || !whatsapp.connected()) {
+          return res.status(409).json({ error: 'Conecte o WhatsApp para validar um telefone novo.' });
+        }
+        const targetJid = await resolveRecipientJidFromPhone(phone);
+        if (!targetJid) {
+          return res.status(422).json({ error: 'O WhatsApp não confirmou esse número. Confira o código do país, DDD e número.' });
+        }
+        resolvedJid = targetJid;
+      }
+
+      // Chats antigos/LID sem registro interno também podem ser editados.
+      const contactId = existing?.id || contactKey(phone, resolvedJid || id);
+      const updated: StoredContact = {
+        id: contactId,
+        jid: resolvedJid || id,
+        phone: phone || existing?.phone || '',
+        whatsappName: existing?.whatsappName || '',
+        crmName,
+        updatedAt: new Date().toISOString()
+      };
+      contacts.set(updated.id, updated);
+      persistContacts();
+
+      const displayName = updated.whatsappName || updated.crmName || updated.phone || 'Contato do WhatsApp';
+      for (const [conversationId, conversation] of conversations) {
+        const matchesContact =
+          conversation.id === id ||
+          conversation.id === updated.jid ||
+          conversation.id === existing?.jid ||
+          Boolean(existing?.phone && conversation.phone === existing.phone) ||
+          Boolean(updated.phone && conversation.phone === updated.phone);
+        if (!matchesContact) continue;
+
+        conversation.name = displayName;
+        conversation.phone = updated.phone;
+        conversations.set(conversationId, conversation);
+        emitConversationEvent('whatsapp:contact-updated', {
+          chatId: conversationId,
+          contact: updated,
+          name: displayName,
+          phone: updated.phone
+        }, conversationId);
+      }
+
+      res.json({ ok: true, contact: updated, name: displayName, phone: updated.phone });
+    } catch (error) {
+      console.error('[CRM][contacts] Falha ao validar/salvar cadastro:', error);
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Não foi possível salvar o contato.' });
+    }
+  });
+
+  return router;
+}
