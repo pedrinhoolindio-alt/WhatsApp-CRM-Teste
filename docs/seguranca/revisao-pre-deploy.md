@@ -95,7 +95,8 @@ Se a URL do fluxo vazar: no Power Automate, salvar o gatilho de novo gera outra 
 - [ ] `CRM_TRUST_PROXY` igual ao número real de proxies na frente do servidor (0 se não houver).
 - [ ] S1, S2, S6 (CORS) e S7 resolvidos antes de expor a URL.
 - [ ] `CRM_OWNER_EMAIL` e `CRM_OWNER_PASSWORD_HASH` configurados (sem eles o servidor não sobe).
-- [ ] `CRM_OWNER_TOTP_SECRET` configurado e testado no celular (verificação em duas etapas; sem ele o servidor sobe e avisa no log).
+- [ ] `CRM_OWNER_TOTP_SECRET` configurado e testado no celular (verificação em duas etapas; obrigatória em produção, sem ela o servidor não sobe).
+- [ ] Uma única instância do Node usando a pasta de dados: o registro do último código TOTP (`owner-totp.json`) não tem trava entre processos.
 - [ ] Backup da pasta `data/` (sem `.baileys_auth`) além da planilha.
 - [ ] Número de WhatsApp de produção diferente do de desenvolvimento.
 

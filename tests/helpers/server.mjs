@@ -1,7 +1,7 @@
 // Sobe o server.ts real em uma porta livre, com diretórios de dados temporários
 // e sem sessão do WhatsApp. Nenhuma credencial é usada; nenhuma mensagem é enviada.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
@@ -27,6 +27,12 @@ export async function startServer({ env = {}, workDir: givenWorkDir } = {}) {
   const port = await freePort();
   const workDir = givenWorkDir ?? mkdtempSync(path.join(tmpdir(), 'crm-test-'));
   const removeWorkDir = () => { if (!givenWorkDir) rmSync(workDir, { recursive: true, force: true }); };
+  // Pasta nova + TOTP: simula uma partida anterior que já gravou o registro do último código
+  // aceito; sem isso o servidor recusa a janela atual (proteção contra reuso após perda de dados).
+  if (!givenWorkDir && env.CRM_OWNER_TOTP_SECRET) {
+    mkdirSync(path.join(workDir, 'data'), { recursive: true });
+    writeFileSync(path.join(workDir, 'data', 'owner-totp.json'), JSON.stringify({ lastStep: Math.floor(Date.now() / 30_000) - 10 }));
+  }
   const dataDir = path.join(workDir, 'data');
   const authDir = path.join(workDir, 'baileys');
   const childEnv = {

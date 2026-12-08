@@ -23,7 +23,7 @@ repositório. Eles viram variáveis de ambiente no Codespace; nunca ficam no rep
 | Segredo | Para quê |
 |---|---|
 | `CRM_OWNER_EMAIL`, `CRM_OWNER_NAME`, `CRM_OWNER_PASSWORD_HASH` | Entrar com o login do proprietário (recomendado). Gere o hash no terminal do Codespace com `npm run owner:hash` e cole o valor no segredo. |
-| `CRM_OWNER_TOTP_SECRET` | Opcional, recomendado: verificação em duas etapas com app autenticador. Gere com `npm run owner:totp`, cadastre no celular e cole o mesmo valor no segredo. |
+| `CRM_OWNER_TOTP_SECRET` | Opcional no Codespaces, obrigatório em produção: verificação em duas etapas com app autenticador. Gere com `npm run owner:totp`, cadastre no celular e cole o mesmo valor no segredo. |
 | `CRM_DEV_AUTH_BYPASS` = `true` | Alternativa só para desenvolvimento: entra sem login. Use apenas com a porta 3000 privada. |
 | `CRM_STORAGE_BACKEND`, `CRM_ORGANIZATION_ID`, `CRM_POWER_AUTOMATE_URL` | Ligar a cópia para as planilhas do OneDrive. Sem eles, os dados ficam só em `data/`. |
 

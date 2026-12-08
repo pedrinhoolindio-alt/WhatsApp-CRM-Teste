@@ -7,7 +7,8 @@
 //   reiniciar o servidor exige novo login. Um login novo encerra a sessão anterior.
 // - Força bruta: depois de 5 erros da mesma origem, espera crescente com 429 para aquela
 //   origem. Sem bloqueio global: terceiros não conseguem trancar o proprietário.
-// - Verificação em duas etapas (opcional, recomendada): com CRM_OWNER_TOTP_SECRET definido,
+// - Verificação em duas etapas, OBRIGATÓRIA em produção (fora dela, opcional): com
+//   CRM_OWNER_TOTP_SECRET definido,
 //   o login exige também o código de 6 dígitos do app autenticador (src/totp.ts). Cada código
 //   vale uma vez, também depois de reiniciar: o último passo aceito fica gravado em disco
 //   (owner-totp.json na pasta de dados) antes de a sessão ser criada. Erros de código contam
@@ -59,12 +60,11 @@ export function assertOwnerAuthForStartup(env: Env = process.env, options: { tot
   ownerConfig = readOwnerConfig(env);
   totpStateFile = options.totpStateFile ?? null;
   lastTotpStep = loadLastTotpStep(options.now ?? Date.now());
-  if (ownerConfig.ok) {
-    if (!ownerConfig.totp && env.NODE_ENV === 'production') {
-      console.warn('[CRM Auth] Verificação em duas etapas desligada. Recomendado: defina CRM_OWNER_TOTP_SECRET (npm run owner:totp).');
-    }
-    return;
+  if (ownerConfig.ok && !ownerConfig.totp && env.NODE_ENV === 'production') {
+    // Decisão do Pedro (PR #56): em produção a verificação em duas etapas é obrigatória.
+    ownerConfig = { ok: false, problems: ['CRM_OWNER_TOTP_SECRET ausente: a verificação em duas etapas é obrigatória em produção (gere com `npm run owner:totp`).'] };
   }
+  if (ownerConfig.ok) return;
   const message = 'Acesso do proprietário não configurado: ' + ownerConfig.problems.join(' ');
   if (env.NODE_ENV === 'production') throw new Error(message);
   console.warn('[CRM Auth] ' + message + ' O login fica indisponível até configurar.');

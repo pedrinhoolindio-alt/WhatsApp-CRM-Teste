@@ -176,13 +176,19 @@ describe('configuração do segredo', () => {
     );
   });
 
-  test('sem segredo, o login continua só com senha e a tela não pede código', async () => {
-    const srv = await startServer({ env: { NODE_ENV: 'production', ...OWNER_ENV } });
+  test('produção não sobe sem o segredo TOTP (obrigatório em produção, decisão do Pedro)', async () => {
+    const { CRM_OWNER_TOTP_SECRET: _omitido, ...semTotp } = OWNER_ENV;
+    await assert.rejects(() => startServer({ env: { NODE_ENV: 'production', ...semTotp } }), /CRM_OWNER_TOTP_SECRET ausente: a verificação em duas etapas é obrigatória em produção/);
+  });
+
+  test('fora de produção, sem segredo, o login segue só com senha e a tela não pede código', async () => {
+    const { CRM_OWNER_TOTP_SECRET: _omitido, ...semTotp } = OWNER_ENV;
+    const srv = await startServer({ env: { NODE_ENV: 'development', ...semTotp } });
     try {
       assert.deepEqual(await json(await fetch(srv.base + '/api/auth/options')), { totp: false });
       const ok = await post(srv.base, '/api/auth/login', { email: TEST_OWNER.email, password: TEST_OWNER.password });
       assert.equal(ok.status, 200);
-      assert.match(srv.output, /Verificação em duas etapas desligada/);
     } finally { await srv.stop(); }
   });
+
 });
