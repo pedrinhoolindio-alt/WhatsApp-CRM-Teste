@@ -1,0 +1,134 @@
+# Roadmap técnico — F1.5 a F1.9
+
+**Status:** proposta de execução para revisão do Pedro e do ChatGPT.  
+**Base:** `main` em `87bb37a8deec84bd13385870f8aef82a7558c36c` (PRs #59–#64 integrados).  
+**Limite:** este documento ordena o trabalho. Não altera o comportamento, não migra dados e não autoriza deploy.
+
+## 1. Estado de partida
+
+A F1.4 concluiu a extração gradual de módulos do servidor. O ciclo de conexão do WhatsApp permanece coordenado em `server.ts`; os módulos extraídos recebem dependências por injeção. A redução de linhas não é, isoladamente, motivo para publicar.
+
+A documentação e o código da `main` indicam:
+- Autenticação exclusiva do proprietário; senha em hash e TOTP obrigatório em produção.
+- Backend Node persistente, disco durável para `data/` e `.baileys_auth/`, saída de rede e suporte a WebSocket.
+- Contatos, atribuições e anexos têm armazenamento local; conversas e mensagens contam com mecanismo de restauração do espelho quando configurado.
+- OneDrive/Excel via Power Automate funciona como espelho assíncrono configurável, não como banco transacional.
+- O espelho tem limites conhecidos: leitura integral, teto de 5.000 linhas e apenas uma instância gravadora.
+- A sessão Baileys é segredo operacional e não pode ser compartilhada entre instâncias.
+
+**Princípio:** regras de negócio usam interfaces de persistência; não conhecem Excel, Power Automate, OneDrive ou detalhes do filesystem.
+
+## 2. Visão geral
+
+| Etapa | Objetivo | Resultado esperado |
+|---|---|---|
+| **F1.5** | Fechar arquitetura e fontes da verdade | ADR único e matriz de dados sem decisões contraditórias |
+| **F1.6** | Persistência, integridade e recuperação | Reinício/restauração sem perda silenciosa de dados confirmados |
+| **F1.7** | Confiabilidade do WhatsApp | Reconexão previsível, idempotência e operação observável |
+| **F1.8** | Fluxos do CRM e modelo de acesso | Atendimento consistente, estado compartilhado e autorização no servidor |
+| **F1.9** | Homologação e preparação para produção | Release candidate com evidências, backup e rollback |
+
+Cada etapa deve ser dividida em PRs pequenos, de responsabilidade única. A tabela é um roteiro proposto, não uma autorização para implementar tudo de uma vez.
+
+## 3. Escopo e critérios de aceite
+
+### F1.5 — Arquitetura e fontes da verdade
+
+**Atividades**
+1. Consolidar o ADR vigente: armazenamento local/repositórios do backend como caminho operacional; OneDrive/Excel via Power Automate como espelho assíncrono, conforme configuração atual.
+2. Criar matriz para usuários, sessões, contatos, conversas, mensagens, atribuições/status, anexos, sessão WhatsApp e registro do espelho: fonte da verdade, cópia, durabilidade, recuperação, retenção e conflito.
+3. Diferenciar persistência, restauração do espelho e backup. Não chamar espelho de backup sem comprovar restauração.
+4. Registrar limites do piloto: volume, 5.000 linhas, concorrência, latência, uma instância e dependência da conta/licença do fluxo.
+5. Reconciliar documentação antiga antes de reutilizá-la.
+
+**Aceite:** ADR canônico referenciado no README; matriz completa; nenhuma decisão de Firebase, PostgreSQL, Graph ou SharePoint Lists reintroduzida sem nova decisão explícita. Etapa documental, sem migração nem dados reais.
+
+### F1.6 — Persistência, integridade e recuperação
+
+**Atividades**
+1. Auditar `src/persistence`, `src/storage` e adaptadores contra a matriz F1.5.
+2. Definir quando uma gravação é considerada confirmada localmente, quando entra no espelho e como falhas são comunicadas.
+3. Testar restauração de conversas/mensagens com mensagens novas chegando durante a restauração, duplicidade, ordenação e timestamps.
+4. Testar ciclo de anexos: arquivo, índice, hash, autorização, arquivo ausente/corrompido e recuperação.
+5. Validar concorrência, versionamento, idempotência, retry e retomada após falha parcial.
+6. Criar procedimento testável de backup/restauração de `data/`, excluindo a sessão Baileys do backup comum.
+
+**Aceite:** testes de reinício e falha simulada; testes de contrato dos repositórios; contagens e hashes conferidos com dados sintéticos; falha de armazenamento nunca aparece como sucesso; limites e retenção documentados.
+
+**Fora do escopo:** trocar Excel por outro banco ou migrar dados reais sem ADR e plano próprios.
+
+### F1.7 — Confiabilidade do WhatsApp
+
+**Atividades**
+1. Manter o ciclo de conexão em `server.ts` enquanto for o ponto de composição mais seguro. Extração futura exige PR separado e testes de sequência.
+2. Testar inicialização, QR, conexão, queda de rede, reconexão, restartRequired 515, logout, limpeza e encerramento.
+3. Cobrir concorrência de inicialização e impedir dois processos/sockets usando a mesma sessão.
+4. Testar idempotência de mensagens/status, deduplicação, retries LID/PN e falhas de mídia.
+5. Revisar limites, diretórios temporários, permissões, limpeza e retenção de anexos.
+6. Padronizar logs sem conteúdo de mensagem, tokens, chaves, números completos ou JIDs. Diagnóstico detalhado só para administrador.
+7. Distinguir health do processo, armazenamento e conexão WhatsApp, sem vazar diagnóstico no endpoint público.
+
+**Aceite:** testes de reconexão, concorrência, logout, cleanup, deduplicação e mídia; nenhuma duplicação no reprocessamento; disputa por sessão gera falha clara; logs seguros.
+
+**Limite:** Baileys é não oficial; testes reduzem risco operacional, mas não garantem disponibilidade nem impedem mudanças externas do WhatsApp.
+
+### F1.8 — Fluxos de atendimento e modelo de acesso
+
+**Atividades**
+1. Mapear contatos, caixa de entrada, conversa, assumir, atribuir, transferir, status e anexos.
+2. Decidir se/quando o CRM deixa o modo exclusivo do proprietário. Não reativar cadastro nem transferência multiusuário por inferência.
+3. Se houver múltiplos operadores, especificar papéis e permissões no backend e testar cada rota e evento Socket.IO, inclusive negativas.
+4. Garantir que estado operacional compartilhado seja persistido no backend; separar preferências de interface de dados de negócio em `localStorage`.
+5. Definir transições de atendimento, atribuição/transferência e trilha de auditoria.
+6. Revisar minimização de dados, opt-out e consentimento antes de automações ou disparos.
+
+**Aceite:** matriz de permissões aprovada e testada; estado consistente entre navegadores e após reinício; ações inválidas/sem autorização recusadas no servidor; nenhuma campanha ou envio em massa ativado implicitamente; testes ponta a ponta com dados fictícios.
+
+**Dependência:** F1.5 e contratos relevantes de F1.6. O modo proprietário continua até decisão expressa em contrário.
+
+### F1.9 — Homologação e preparação para produção
+
+**Atividades**
+1. Escolher hospedagem somente após confirmar Node compatível, processo persistente, disco durável, rede de saída, WebSocket, HTTPS e cofre de segredos.
+2. Manter uma única instância enquanto Baileys e espelho dependerem de estado local.
+3. Validar variáveis por ambiente, ausência de bypass e TOTP configurado.
+4. Executar build de produção, testes, lint/tipos, auditoria de dependências e smoke tests em homologação.
+5. Ensaiar backup/restauração e documentar troca de sessão WhatsApp sem copiar credenciais por canais inseguros.
+6. Definir monitoramento, alertas, retenção de logs, responsáveis, manutenção e resposta a incidentes.
+7. Documentar rollback, gatilhos objetivos e preservação dos dados da homologação.
+
+**Aceite:** checklist com evidências; restauração aprovada; autenticação/TOTP, HTTPS, CORS, WebSocket, persistência e WhatsApp testados; rollback demonstrado; autorização explícita do Pedro para publicar.
+
+**F1.9 não executa deploy.** Apenas prepara um release candidate e solicita uma autorização separada para publicação.
+
+## 4. Documentação conflitante a resolver em F1.5
+
+Na lista de PRs abertos há propostas antigas:
+- **PR #44:** SharePoint Lists, Graph e Entra ID como arquitetura principal.
+- **PR #45:** documentação/ADR com versões anteriores; partes ainda citam Firebase/Firestore e variáveis que não correspondem à `main`.
+- **Documento integrado** `docs/arquitetura/planilhas-onedrive.md`: descreve a decisão posterior de OneDrive/Excel via Power Automate, sem envolver a TI do Sesc.
+
+Não mesclar nem usar #44/#45 como instrução de implementação sem revisão. Em F1.5, preservar o que ainda for válido e marcar o que foi substituído. Não reintroduzir Firebase, Graph, SharePoint Lists ou PostgreSQL por acidente.
+
+## 5. Regras de execução
+
+- Um PR por mudança lógica; não misturar persistência, interface e infraestrutura.
+- Refatoração sem mudança funcional deve trazer evidência de equivalência e testes de caracterização.
+- Mudança funcional deve trazer testes positivos, negativos, autorização e falhas.
+- Não aceitar mocks que escondam falhas reais de armazenamento ou WhatsApp.
+- Nunca commitar dados reais, segredos, cookies, QR ou arquivos de sessão.
+- ChatGPT revisa diff real e CI; parecer condicionado não permite merge antes de CI verde.
+- Após merge, confirmar SHA e estado do PR. Merge não é deploy.
+- **Deploy somente com autorização explícita do Pedro.**
+
+## 6. Ordem recomendada e decisões pendentes
+
+Ordem: F1.5 → F1.6 → F1.7 → F1.8 → F1.9. Não estimar datas antes de decompor as etapas em PRs.
+
+O responsável precisa decidir:
+1. OneDrive/Excel continua como espelho e fonte de recuperação, ou deve ser fonte primária de algum domínio?
+2. O primeiro release continua exclusivo do proprietário ou terá múltiplos operadores? Quais papéis?
+3. Qual hospedagem e qual volume esperado de mensagens, anexos e operadores simultâneos?
+4. Qual política de retenção e backup se aplica a dados e anexos?
+
+Até essas decisões, é possível avançar em documentação, testes e correções independentes, mas não inventar arquitetura nem abrir acesso a dados reais.
