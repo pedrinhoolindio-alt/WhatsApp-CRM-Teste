@@ -118,8 +118,8 @@ export function planLegacyMigration(board: LegacyBoard, conversations: Migration
   const keys = Object.keys(board).sort();
   const cardsPerPhone = new Map<string, number>();
   for (const key of keys) {
-    // Cartão com etapa desconhecida já fica de fora e não torna o telefone ambíguo.
-    if (!isLegacyStage(board[key])) continue;
+    // Conta todo cartão do número, inclusive o de etapa desconhecida: dois cartões para o mesmo
+    // telefone tornam o número ambíguo, seja qual for a etapa de cada um.
     const phone = normalizeLegacyPhone(key);
     if (phone) cardsPerPhone.set(phone, (cardsPerPhone.get(phone) ?? 0) + 1);
   }

@@ -80,7 +80,7 @@ describe('regras da migração (puras)', () => {
       '+5585999990044': 'finalizado',
       '5585999990099': 'novo',
       'sem-telefone': 'novo',
-      '5585999990041x': 'pausado'
+      '5585999990077x': 'pausado'
     };
     const items = planLegacyMigration(board, conversations);
     const by = Object.fromEntries(items.map(item => [item.key, item]));
@@ -93,10 +93,26 @@ describe('regras da migração (puras)', () => {
     assert.equal(by['+5585999990044'].outcome, 'ambiguous');
     assert.equal(by['5585999990099'].outcome, 'not_found');
     assert.equal(by['sem-telefone'].outcome, 'no_phone');
-    assert.equal(by['5585999990041x'].outcome, 'invalid_stage');
+    assert.equal(by['5585999990077x'].outcome, 'invalid_stage');
     assert.equal(by['5585999990043'].conversationId, undefined, 'ambíguo não aponta conversa');
     assert.deepEqual(countMigration(items), { same: 1, suggestion: 1, unmatched: 5, invalid: 1 });
     assert.equal(unmatchedItems(items).length, 6);
+  });
+
+  test('cartão de etapa desconhecida também conta como segundo cartão do número (formatações diferentes)', () => {
+    const conversations = [{ id: 'a', phone: '5585999990041', status: 'queue' }];
+    for (const board of [
+      { '+55 85 99999-0041': 'andamento', '5585999990041': 'etapa-legada-desconhecida' },
+      { '5585999990041': 'andamento', '(55) 85 999990041': 'pausado' }
+    ]) {
+      const items = planLegacyMigration(board, conversations);
+      const valid = items.find(item => item.localStage === 'andamento');
+      const invalid = items.find(item => item.localStage !== 'andamento');
+      assert.equal(valid.outcome, 'ambiguous', JSON.stringify(board));
+      assert.equal(valid.conversationId, undefined, 'ambíguo não aponta conversa');
+      assert.equal(invalid.outcome, 'invalid_stage', 'etapa desconhecida continua na lista manual');
+      assert.deepEqual(countMigration(items), { same: 0, suggestion: 0, unmatched: 1, invalid: 1 });
+    }
   });
 
   test('hash não depende da ordem das chaves', () => {
