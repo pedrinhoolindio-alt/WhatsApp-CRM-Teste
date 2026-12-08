@@ -51,6 +51,8 @@ Cada etapa deve ser dividida em PRs pequenos, de responsabilidade única. A tabe
 
 **Segunda fatia (reinício e falha parcial):** testes com o servidor real cobrem queda com `kill -9` logo após uma gravação confirmada, temporário deixado por queda no meio da gravação, arquivos corrompidos impedindo a partida sem alterar o original e falha de gravação simulada. Correção incluída: quando a gravação de contatos ou atendimentos falha, a memória volta ao estado do disco (antes a alteração não gravada continuava visível), a resposta é um erro genérico sem caminho de arquivo e a falha na sincronização de contatos do WhatsApp não interrompe os eventos do Baileys. Conversas e mensagens continuam só em memória (próxima fatia).
 
+**Terceira fatia (conversas e mensagens):** cada mensagem passa a guardar o horário real (`at`, do WhatsApp). O espelho grava esse horário na planilha (antes gravava o momento da cópia), e a restauração devolve as mensagens ordenadas por ele, inclusive as que chegam enquanto a planilha está sendo lida, sem duplicar (a versão em memória vence). Sem horário válido em alguma mensagem, a ordem anterior é mantida.
+
 **Atividades**
 1. Auditar `src/persistence`, `src/storage` e adaptadores contra a matriz F1.5.
 2. Definir quando uma gravação é considerada confirmada localmente, quando entra no espelho e como falhas são comunicadas.

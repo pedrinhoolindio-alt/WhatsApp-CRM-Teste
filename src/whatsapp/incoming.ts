@@ -162,7 +162,9 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
           id: messageId,
           fromMe: Boolean(item.key.fromMe),
           text,
-          time
+          time,
+          // F1.6: horário do WhatsApp (ou da chegada, se ausente), para ordem e restauração.
+          at: new Date(messageTimestamp || Date.now()).toISOString()
         };
 
         const mediaLabel = mediaDescriptor
