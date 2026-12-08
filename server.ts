@@ -20,7 +20,7 @@ import { createServer as createViteServer } from 'vite';
 import { readStorageConfig, describeStorageConfig } from './src/storage/config.js';
 import { createStorageRuntime } from './src/storage/bootstrap.js';
 import { storageStatusHandler } from './src/storage/status-route.js';
-import { initialRestoreStatus, mergeRestoredHistory, readHistoryFromSpreadsheets, runStartupRestore, type RestoreResult } from './src/storage/spreadsheet-restore.js';
+import { initialRestoreStatus, mergeRestoredHistory, restoreMissingAssignments, readHistoryFromSpreadsheets, runStartupRestore, type RestoreResult } from './src/storage/spreadsheet-restore.js';
 import { readAllowedOrigins, isAllowedOrigin, originGuard, securityHeaders } from './src/security/http-security.js';
 import { restrictTree, whatsappStatusHandler, emitToAdmins, sanitizeExternalError } from './src/whatsapp/hardening.js';
 import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
@@ -377,15 +377,9 @@ function timeFromIso(iso: string) {
 }
 
 function applyRestoredHistory(result: RestoreResult) {
-  let assignmentsChanged = false;
-  for (const restored of result.conversations) {
-    // Atribuição/status só vêm da planilha se o arquivo local não tiver nada para a conversa
-    // (ex.: pasta de dados perdida). O arquivo local continua mandando quando existe.
-    if (!assignments.has(restored.id) && (restored.assignedTo || restored.status !== 'queue')) {
-      assignments.set(restored.id, { assignedTo: restored.assignedTo, assignedName: restored.assignedName, assignedAt: restored.assignedAt, status: restored.status });
-      assignmentsChanged = true;
-    }
-  }
+  // Atribuição/status só vêm da planilha se o arquivo local não tiver nada para a conversa
+  // (ex.: pasta de dados perdida). O arquivo local continua mandando quando existe.
+  const assignmentsChanged = restoreMissingAssignments(assignments, result.conversations) > 0;
   if (assignmentsChanged) saveAssignments();
   const applied = mergeRestoredHistory<StoredMessage, StoredConversation>(
     conversations,

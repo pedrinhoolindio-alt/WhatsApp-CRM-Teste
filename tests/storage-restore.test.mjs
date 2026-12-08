@@ -11,7 +11,7 @@ import { createOneDriveRepositories } from '../src/storage/onedrive/repositories
 import { createInMemoryRepositories } from '../src/persistence/in-memory.ts';
 import { SpreadsheetMirror } from '../src/storage/spreadsheet-mirror.ts';
 import {
-  readHistoryFromSpreadsheets, mergeRestoredHistory, runStartupRestore, initialRestoreStatus, withTimeout, ROW_LIMIT_WARNING
+  readHistoryFromSpreadsheets, mergeRestoredHistory, restoreMissingAssignments, runStartupRestore, initialRestoreStatus, withTimeout, ROW_LIMIT_WARNING
 } from '../src/storage/spreadsheet-restore.ts';
 import { storageStatusHandler } from '../src/storage/status-route.ts';
 
@@ -131,6 +131,33 @@ describe('junção com a memória do servidor', () => {
     const again = mergeRestoredHistory(current, [restored('a', ['A1'])], build, toMsg);
     assert.deepEqual(again, { conversationsAdded: 0, messagesAdded: 0 });
     assert.equal(current.get('a').messages.length, 1);
+  });
+});
+
+describe('atribuição e status vindos da planilha', () => {
+  const fromSheet = (id, extra) => ({
+    id, name: id, phone: '1', lastMessage: '', lastActivityAt: '2026-12-07T00:00:00.000Z', messages: [],
+    status: 'queue', assignedTo: null, assignedName: null, assignedAt: null, ...extra
+  });
+
+  test('arquivo local com atribuição A vence a planilha com atribuição B', () => {
+    const local = new Map([['c1', { assignedTo: 'A', assignedName: 'Atendente A', assignedAt: '2026-12-07T10:00:00.000Z', status: 'waiting' }]]);
+    const added = restoreMissingAssignments(local, [fromSheet('c1', { assignedTo: 'B', assignedName: 'Atendente B', assignedAt: '2026-12-07T11:00:00.000Z', status: 'in_progress' })]);
+    assert.equal(added, 0);
+    assert.deepEqual(local.get('c1'), { assignedTo: 'A', assignedName: 'Atendente A', assignedAt: '2026-12-07T10:00:00.000Z', status: 'waiting' });
+  });
+
+  test('conversa que o arquivo local não conhece recebe a atribuição da planilha', () => {
+    const local = new Map();
+    const added = restoreMissingAssignments(local, [
+      fromSheet('c1', { assignedTo: 'owner', assignedName: 'Pedro', assignedAt: '2026-12-07T11:00:00.000Z', status: 'in_progress' }),
+      fromSheet('c2', { status: 'closed' }),
+      fromSheet('c3', {})
+    ]);
+    assert.equal(added, 2);
+    assert.deepEqual(local.get('c1'), { assignedTo: 'owner', assignedName: 'Pedro', assignedAt: '2026-12-07T11:00:00.000Z', status: 'in_progress' });
+    assert.equal(local.get('c2').status, 'closed');
+    assert.equal(local.has('c3'), false, 'fila sem responsável não cria entrada');
   });
 });
 

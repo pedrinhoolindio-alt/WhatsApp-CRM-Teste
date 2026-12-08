@@ -141,6 +141,28 @@ export function mergeRestoredHistory<M extends { id: string }, C extends Convers
   return { conversationsAdded, messagesAdded };
 }
 
+export type RestoredAssignment = Pick<RestoredConversation, 'assignedTo' | 'assignedName' | 'assignedAt' | 'status'>;
+
+/**
+ * Atribuição e status da planilha entram só para conversas que o arquivo local não conhece
+ * (ex.: pasta data/ perdida). Se o arquivo local tem a conversa, ele vence, mesmo que a
+ * planilha diga outra coisa. Conversa na fila sem responsável não cria entrada.
+ * Altera `local` no lugar e devolve quantas entradas foram acrescentadas.
+ */
+export function restoreMissingAssignments(local: Map<string, RestoredAssignment>, restored: RestoredConversation[]): number {
+  let added = 0;
+  for (const conversation of restored) {
+    if (local.has(conversation.id)) continue;
+    if (!conversation.assignedTo && conversation.status === 'queue') continue;
+    local.set(conversation.id, {
+      assignedTo: conversation.assignedTo, assignedName: conversation.assignedName,
+      assignedAt: conversation.assignedAt, status: conversation.status
+    });
+    added++;
+  }
+  return added;
+}
+
 /** Executa uma promessa com prazo; a partida do servidor não fica presa ao fluxo. */
 export function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
