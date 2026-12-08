@@ -8,7 +8,8 @@
   do TOTP cifrado, a lista fechada da auditoria que falha fechada, a desativação incrementando a versão, os critérios
   entre arquivo e banco, a prévia da fila minimizada e a identificação dos cartões na migração do Kanban.
 - **Revisão 4:** registra as respostas do Pedro de 08/12, 20:10 (volume, TOTP dos atendentes, horário e limites dos
-  alertas). Só a pergunta 1b segue aberta.
+  alertas). Só a pergunta 1b segue aberta. Na mesma revisão, o parecer técnico de 20:12 pediu precisões: seção 11
+  condicionada à 1b, valores de inatividade e de tentativas, relógio do TMA e validação e backup do `settings.json`.
 - **Respostas do Pedro (08/12):**
   - 20:05: responder em conversas de outros é permitido. Hoje isso é a caixa `conversations.reply_any`.
   - 20:05: o Pedro pediu alertas de tempo estourado (TME, TMA etc.), descritos na seção 8A.
@@ -175,10 +176,13 @@ segredo cifrado em repouso (AES-256-GCM, chave fora do JSON e do backup), como p
   primeiro login, o atendente troca a senha. Até concluir isso, ele só vê a tela de troca de senha.
 - **Sem TOTP, com estes controles obrigatórios** (o antigo [P4], respondido "não" pelo Pedro):
   - senha de no mínimo 12 caracteres, conferida contra uma lista local de senhas comuns;
-  - limite de tentativas mais rígido por conta;
-  - sessão de até 8 horas, encerrada também após inatividade;
+  - limite de tentativas mais rígido por conta: 5 falhas seguidas em 15 minutos impõem espera crescente (1, 2, 4,
+    8 e no máximo 15 minutos), zerada após um login válido;
+  - sessão de até 8 horas, encerrada também após 30 minutos sem atividade;
   - aviso de novo login na auditoria, visível para o administrador;
   - o administrador pode encerrar as sessões de qualquer conta a qualquer momento.
+- **Valores ajustáveis.** Os números acima (30 minutos, 5 falhas, esperas) são o padrão do PR de login, com testes, e
+  só podem ser mudados para valores mais restritivos sem um novo ADR.
 - **Tentativas de login.** O limite vale por conta e por origem, com espera crescente. Não existe bloqueio definitivo
   que um terceiro consiga causar sabendo só o e-mail. O proprietário pode desbloquear uma conta.
 - **Sessões.** Ficam no servidor e guardam a `credentialVersion`. Sessão com versão antiga é recusada. Desativar uma
@@ -277,9 +281,16 @@ Mover um cartão chama a mesma rota de status, com as mesmas regras de transiç�
 **Indicadores**, calculados no servidor a partir dos horários que ele já registra:
 - **TME (tempo de espera):** do momento em que a conversa entra na fila (primeira mensagem do cliente ou devolução)
   até ser assumida.
-- **TMA (tempo de atendimento):** do momento em que a conversa é assumida até ser encerrada.
+- **TMA (tempo de atendimento):** do momento em que a conversa é assumida até ser encerrada. O tempo em `waiting`
+  (aguardando o cliente) **conta** no TMA, e o relatório mostra à parte quanto dele foi em `waiting`. Se a conversa
+  voltar para a fila, o atendimento em curso termina ali e a próxima atribuição abre um novo intervalo; o TMA da
+  conversa é a soma dos intervalos.
 - **TPR (tempo da primeira resposta):** da mensagem do cliente até a primeira resposta de um usuário do CRM.
-- **Cliente sem resposta:** tempo desde a última mensagem do cliente sem resposta, numa conversa em `in_progress`.
+- **Cliente sem resposta:** tempo desde a última mensagem do cliente sem resposta, numa conversa em `in_progress`
+  ou `waiting`.
+
+**Como os intervalos são contados:** cada indicador é a soma, em segundos, só dos trechos que caem dentro do horário
+de atendimento. Uma mudança no horário configurado vale a partir dela e não recalcula tempos já fechados.
 
 **Limites e horário configurados dentro do CRM** (decisão do Pedro, 08/12 20:10). Só o administrador geral altera,
 numa tela de configurações, e cada alteração entra na auditoria. Os valores ficam em `data/settings.json`, com as
@@ -294,7 +305,13 @@ abaixo são só um ponto de partida, para o Pedro ajustar no próprio CRM:
 | Cliente sem resposta | 5 min | 15 min |
 
 **Horário de atendimento:** dias da semana com início e fim (por exemplo, segunda a sexta, 8h às 18h), mais uma
-lista de datas sem expediente, no fuso `America/Fortaleza`. Os tempos só correm dentro do horário: uma mensagem que
+lista de datas sem expediente, no fuso `America/Fortaleza`.
+
+**Validação no servidor** (a interface não é a única camada): dias de 0 a 6 sem repetição; horários `HH:MM` com início
+antes do fim; datas `AAAA-MM-DD` válidas, no máximo 366; limites em minutos, inteiros de 1 a 1.440, com a atenção
+menor que o estouro. Um valor fora disso recebe 400 e nada é gravado. O `data/settings.json` segue as regras de
+arquivo da seção 5 (falha fechada, schema versionado, gravação atômica, 0600) e **entra** no backup e na restauração
+de `data/`. Os tempos só correm dentro do horário: uma mensagem que
 chega às 22h começa a contar na abertura do dia seguinte. Fora do horário nenhum alerta é disparado. Enquanto o
 horário não for configurado, o padrão é 24 horas por dia.
 
@@ -330,7 +347,7 @@ atribuição da conversa, com gravação durável como na F1.6, para que os temp
 1. **Contrato de domínio e de autorização.** Uma tabela executável com o catálogo de permissões, visibilidade, transições e o escopo de
    cada rota e evento. Testes de contrato, positivos e negativos, marcam onde o código atual diverge. As contas ainda
    não são ativadas.
-2. **Contas.** O `data/users.json` com schema, gravação atômica, backup e restauração, a CLI `npm run user:add` e a
+2. **Contas.** Depende da resposta à 1b para definir quem gere contas. O `data/users.json` com schema, gravação atômica, backup e restauração, a CLI `npm run user:add` e a
    gestão só pelo proprietário (cadastro com caixas de permissão e modelos), com confirmação da senha e do TOTP do proprietário. As operações de conta já entram na auditoria.
 3. **Login por conta.** Senha com política mínima, troca obrigatória da senha temporária, limite de tentativas, sessões com `credentialVersion`, revogação e desconexão dos
    sockets.
@@ -348,7 +365,9 @@ Cada PR precisa de CI verde no HEAD exato e de revisão independente. Nenhum PR 
 
 ## 11. Consequências
 
-- O modo proprietário da Issue #51 deixa de ser exclusivo, mas o proprietário continua sendo o único administrador.
+- O modo proprietário da Issue #51 deixa de ser exclusivo. **Se a resposta à 1b for "só o proprietário"**, ele continua
+  sendo o único administrador geral e o único que gere contas. Se houver outro administrador geral, a seção 2 e o PR 2
+  do plano mudam antes da implementação (como ele é criado, se tem TOTP e se pode gerir o proprietário).
 - Com mais contas, a superfície de ataque aumenta. Sem TOTP nos atendentes, a política de senha, o limite de tentativas, as sessões curtas, a revogação, a auditoria e
   os testes negativos fazem parte do aceite de cada PR.
 - Nenhum PR de implementação começa antes das respostas da seção 9 e do merge deste ADR.
