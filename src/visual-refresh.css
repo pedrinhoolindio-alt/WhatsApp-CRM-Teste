@@ -324,3 +324,40 @@ button.module-kpi:hover { transform: translateY(-2px); border-color: #5579bd; bo
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+
+/* Login screen shares the same visual language without changing its behavior. */
+#root > main[style] {
+  background:
+    radial-gradient(ellipse at 50% 0%, #1c3260 0, transparent 52%),
+    linear-gradient(145deg, #0b1020, #101a2d) !important;
+  color: #edf3ff !important;
+}
+#root > main[style] > form {
+  background: linear-gradient(145deg, #172642, #111c30) !important;
+  border: 1px solid #354c73 !important;
+  border-radius: 20px !important;
+  box-shadow: 0 28px 90px #030817aa !important;
+}
+#root > main[style] > form h1 { color: #f1f5ff; font-family: Manrope, sans-serif; }
+#root > main[style] > form h2 { color: #edf3ff; font-family: Manrope, sans-serif; }
+#root > main[style] > form p { color: #9eafcf !important; line-height: 1.6; }
+#root > main[style] > form label { color: #c4d2ed; font-weight: 600; }
+#root > main[style] > form input {
+  background: #0d1729 !important; border: 1px solid #3a5076 !important;
+  border-radius: 9px !important; color: #edf3ff !important;
+}
+#root > main[style] > form input:focus { border-color: #6b91f0 !important; box-shadow: 0 0 0 3px #4778ff22; }
+#root > main[style] > form button {
+  background: linear-gradient(135deg, #5b88ff, #2458e6) !important;
+  border-radius: 9px !important; box-shadow: 0 8px 22px #2458e644;
+}
+@media (max-width: 760px) {
+  .sidebar { overflow-x: auto; scrollbar-width: none; }
+  .sidebar::-webkit-scrollbar { display: none; }
+  .side-bottom { display: block; flex: 0 0 auto; margin: 0 0 0 auto; }
+  .connection-card { display: none; }
+  .user-footer { border: 0; padding: 0; gap: 5px; }
+  .user-footer div:nth-child(2) { display: none; }
+  .user-footer > button { display: grid; place-items: center; }
+}
