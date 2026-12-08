@@ -28,6 +28,8 @@ export type HealthInput = {
   mirror: MirrorLike;
   media: MediaAuditReport | null;
   whatsapp: WhatsAppLike;
+  /** F1.8: estado do registro de auditoria (AuditLog.status()). */
+  audit?: { state: 'ok' | 'degraded'; lastError: { at: string; phase: string } | null; months: string[]; reconcile: { closed: number; unreadable: number; at: string } | null };
 };
 
 const MIRROR_FAILURES_DEGRADED = 3;
@@ -86,7 +88,8 @@ export function healthReport(input: HealthInput) {
     ready: isReady(input.restore),
     process: { state: 'ok' as ComponentState, uptimeSeconds: Math.round(input.uptimeMs / 1000), memoryMb: Math.round(input.memoryRssBytes / 1024 / 1024) },
     storage: storageHealth(input),
-    whatsapp: whatsappHealth(input.whatsapp)
+    whatsapp: whatsappHealth(input.whatsapp),
+    ...(input.audit ? { audit: { state: input.audit.state, reason: input.audit.lastError ? `última gravação falhou (${input.audit.lastError.phase})` : null, lastErrorAt: input.audit.lastError?.at ?? null, months: input.audit.months.length, reconcile: input.audit.reconcile } } : {})
   };
 }
 
