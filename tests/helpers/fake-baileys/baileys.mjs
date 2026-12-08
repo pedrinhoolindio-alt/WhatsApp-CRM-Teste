@@ -78,7 +78,12 @@ export function makeWASocket(config) {
       record.loggedOut = true;
       end(Object.assign(new Error('Intentional Logout'), { output: { statusCode: DisconnectReason.loggedOut } }));
     },
-    async sendMessage() { return { key: { id: 'FAKE' + Date.now() } }; },
+    async sendMessage(jid, content) {
+      // Teste de logs: um texto com "[falhar]" faz o envio falhar com o destinatário na mensagem,
+      // como erros reais do Baileys.
+      if (typeof content?.text === 'string' && content.text.includes('[falhar]')) throw new Error(`falha ao enviar para ${jid}`);
+      return { key: { id: 'FAKE' + Date.now() } };
+    },
     async onWhatsApp() { return []; },
     async updateMediaMessage(message) { return message; }
   };
