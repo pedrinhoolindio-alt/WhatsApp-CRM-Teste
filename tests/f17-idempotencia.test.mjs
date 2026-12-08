@@ -8,6 +8,7 @@ import express from 'express';
 import { messageRoutes } from '../src/crm/routes/messages.ts';
 import { createIdempotencyCache } from '../src/crm/idempotency.ts';
 import { handleMessageStatusUpdates, nextDeliveryStatus } from '../src/whatsapp/contact-sync.ts';
+import { createSendKeys, fileSendSignature, textSendSignature, SEND_KEY_TTL_MS } from '../src/crm/send-keys.ts';
 
 const PHONE = '5585999990001';
 const JID = PHONE + '@s.whatsapp.net';
@@ -17,7 +18,7 @@ const USERS = {
 };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function makeEnv({ now } = {}) {
+function makeEnv({ now, maxEntries } = {}) {
   const conversations = new Map([[JID, { id: JID, name: 'Um', phone: PHONE, lastMessage: '', time: '', unread: 0, messages: [] }]]);
   const mediaFiles = new Map();
   const sent = [];
@@ -37,7 +38,7 @@ function makeEnv({ now } = {}) {
     persistMediaIndex: () => {},
     resolveRecipientJidFromPhone: async phone => phone + '@s.whatsapp.net',
     canViewConversation: () => true,
-    idempotency: createIdempotencyCache(now ? { now } : {})
+    idempotency: createIdempotencyCache({ ...(now ? { now } : {}), ...(maxEntries ? { maxEntries } : {}) })
   };
   return { deps, sent, control, mediaFiles, dir };
 }
@@ -199,5 +200,81 @@ describe('F1.7 — status de entrega só avança', () => {
     assert.equal(message.deliveryStatus, 'delivered');
     assert.equal(message.deliveryErrorCode, undefined);
     assert.deepEqual(events.map(e => [e.statusName, e.errorCode]), [['sent', null], ['failed', '463'], ['delivered', null]]);
+  });
+});
+
+test('F1.7 — limite também para envios em andamento: chave nova recebe 503 em vez de crescer o cache', async () => {
+  const env = makeEnv({ maxEntries: 2 });
+  const srv = await listen(env);
+  env.control.delayMs = 300;
+  try {
+    const results = await Promise.all(['chave-cheia-0001', 'chave-cheia-0002', 'chave-cheia-0003'].map((key, i) => sendText(srv.base, 'm' + i, { key })));
+    const statuses = results.map(r => r.status).sort();
+    assert.deepEqual(statuses, [200, 200, 503]);
+    assert.equal(results.find(r => r.status === 503).headers.get('retry-after'), '5');
+    assert.equal(env.deps.idempotency.entries.size, 2);
+    assert.equal(env.sent.length, 2);
+    // Concluídos os envios, há espaço de novo (os concluídos mais antigos dão lugar).
+    env.control.delayMs = 0;
+    assert.equal((await sendText(srv.base, 'depois', { key: 'chave-cheia-0004' })).status, 200);
+    assert.ok(env.deps.idempotency.entries.size <= 2);
+  } finally { await srv.close(); fs.rmSync(env.dir, { recursive: true, force: true }); }
+});
+
+describe('F1.7 — chaves de envio no navegador', () => {
+  const fakeStorage = () => { const data = new Map(); return { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)) }; };
+  let counter = 0;
+  const newKey = () => 'chave-' + (++counter);
+
+  test('sobrevive a recarregar a página e vale até a confirmação', () => {
+    const storage = fakeStorage();
+    const a = textSendSignature('conversa-1', 'oi');
+    const key = createSendKeys({ storage, newKey }).keyFor(a);
+    // "Recarregar": nova instância sobre o mesmo armazenamento da aba.
+    const reloaded = createSendKeys({ storage, newKey });
+    assert.equal(reloaded.keyFor(a), key);
+    reloaded.confirm(a);
+    assert.notEqual(createSendKeys({ storage, newKey }).keyFor(a), key, 'depois de confirmado, mesmo conteúdo é envio novo');
+  });
+
+  test('envios intercalados têm chaves independentes', () => {
+    const keys = createSendKeys({ storage: fakeStorage(), newKey });
+    const a = textSendSignature('conversa-1', 'primeira');
+    const b = textSendSignature('conversa-1', 'segunda');
+    const c = textSendSignature('conversa-2', 'primeira');
+    const ka = keys.keyFor(a);
+    const kb = keys.keyFor(b);
+    const kc = keys.keyFor(c);
+    assert.equal(new Set([ka, kb, kc]).size, 3);
+    keys.confirm(b);
+    assert.equal(keys.keyFor(a), ka, 'tentar de novo a primeira depois de enviar outra reaproveita a chave');
+    assert.equal(keys.keyFor(c), kc);
+  });
+
+  test('a chave pendente expira com o prazo do servidor', () => {
+    let clock = 1_000_000;
+    const keys = createSendKeys({ storage: fakeStorage(), newKey, now: () => clock });
+    const a = textSendSignature('conversa-1', 'oi');
+    const key = keys.keyFor(a);
+    clock += SEND_KEY_TTL_MS - 1;
+    assert.equal(keys.keyFor(a), key);
+    clock += SEND_KEY_TTL_MS + 1;
+    assert.notEqual(keys.keyFor(a), key);
+  });
+
+  test('arquivo é identificado pelo conteúdo, não pelo nome ou tamanho', async () => {
+    const one = new TextEncoder().encode('conteudo-A').buffer;
+    const other = new TextEncoder().encode('conteudo-B').buffer;
+    const same = new TextEncoder().encode('conteudo-A').buffer;
+    const sigOne = await fileSendSignature('conversa-1', '', one);
+    assert.notEqual(sigOne, await fileSendSignature('conversa-1', '', other), 'mesmo tamanho, bytes diferentes');
+    assert.equal(sigOne, await fileSendSignature('conversa-1', '', same));
+    assert.notEqual(sigOne, await fileSendSignature('conversa-1', 'legenda', one));
+  });
+
+  test('sem armazenamento (bloqueado), funciona em memória', () => {
+    const keys = createSendKeys({ storage: null, newKey });
+    const a = textSendSignature('conversa-1', 'oi');
+    assert.equal(keys.keyFor(a), keys.keyFor(a));
   });
 });

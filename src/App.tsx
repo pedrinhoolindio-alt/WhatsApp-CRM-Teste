@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createSendKeys, fileSendSignature, textSendSignature } from './crm/send-keys';
 import { io, Socket } from 'socket.io-client';
 import {
   MessageCircle, Search, Send, Paperclip, MoreVertical, Phone, Video,
@@ -96,13 +97,9 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [sendingAttachment, setSendingAttachment] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // F1.7: chave de idempotência por envio. Se o envio falhar e o usuário tentar de novo o mesmo
-  // conteúdo para a mesma conversa, a chave é reaproveitada: o servidor não manda duas vezes.
-  const pendingSendRef = useRef<{ signature: string; key: string } | null>(null);
-  const sendKeyFor = (signature: string) => {
-    if (pendingSendRef.current?.signature !== signature) pendingSendRef.current = { signature, key: crypto.randomUUID() };
-    return pendingSendRef.current.key;
-  };
+  // F1.7: chave de idempotência por envio (src/crm/send-keys.ts): sobrevive a recarregar a
+  // página e cada envio pendente tem a sua; o servidor não manda duas vezes o mesmo envio.
+  const sendKeysRef = useRef(createSendKeys({ storage: typeof sessionStorage === 'undefined' ? null : sessionStorage }));
   const [search, setSearch] = useState('');
   const [qr, setQr] = useState('');
   const [connected, setConnected] = useState(false);
@@ -369,14 +366,15 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     const text = message.trim();
     setMessage('');
     try {
-      const idempotencyKey = sendKeyFor(JSON.stringify(['text', active.id, text]));
+      const signature = textSendSignature(active.id, text);
+      const idempotencyKey = sendKeysRef.current.keyFor(signature);
       const response = await apiFetch('/api/messages/send', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify({ jid: active.id, to: active.phone, text })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Falha ao enviar mensagem.');
-      pendingSendRef.current = null;
+      sendKeysRef.current.confirm(signature);
       const msg: Message = { id: data.id || String(Date.now()), fromMe: true, text, time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), deliveryStatus: 'pending' };
       setConversations(prev => prev.map(c => c.id === active.id ? { ...c, lastMessage: text, time: msg.time, messages: [...c.messages, msg] } : c));
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao enviar.'); setMessage(text); }
@@ -389,15 +387,16 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     const caption = message.trim();
     setSendingAttachment(true); setError('');
     try {
+      const signature = await fileSendSignature(active.id, caption, await file.arrayBuffer());
       const params = new URLSearchParams({ jid: active.id, to: active.phone || '' });
       const response = await apiFetch('/api/messages/send-media?' + params.toString(), {
         method: 'POST',
-        headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), 'X-Caption': encodeURIComponent(caption), 'Idempotency-Key': sendKeyFor(JSON.stringify(['file', active.id, file.name, file.size, file.lastModified, caption])) },
+        headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), 'X-Caption': encodeURIComponent(caption), 'Idempotency-Key': sendKeysRef.current.keyFor(signature) },
         body: file
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Não foi possível enviar o arquivo.');
-      pendingSendRef.current = null;
+      sendKeysRef.current.confirm(signature);
       const kindLabel = data.attachment?.kind === 'image' ? 'Imagem' : data.attachment?.kind === 'video' ? 'Vídeo' : data.attachment?.kind === 'audio' ? 'Áudio' : 'Documento';
       const time = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
       const sentMessage: Message = { id: data.id || String(Date.now()), fromMe: true, text: caption, time, deliveryStatus: 'pending', attachment: data.attachment };

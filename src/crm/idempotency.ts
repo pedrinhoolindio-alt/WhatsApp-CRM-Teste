@@ -8,8 +8,16 @@
 //   mesmo resultado; se ele falhar, 409 e a chave fica livre para nova tentativa;
 // - mesma chave com outro conteúdo → 422 (chave reaproveitada por engano);
 // - falha (resposta fora de 2xx) não fica guardada: a nova tentativa envia de fato.
-// A chave vale por usuário e por rota. Fica só em memória (10 minutos, até 1.000 envios): depois
-// de reiniciar o servidor a proteção recomeça. Sem o cabeçalho, nada muda.
+// - até 1.000 chaves; se todas forem de envios ainda em andamento, a chave nova recebe 503
+//   (Retry-After) em vez de o cache crescer sem limite.
+// A chave vale por usuário e por rota. Sem o cabeçalho, nada muda.
+//
+// Limite da garantia (não é "exatamente uma vez"): o resultado fica só em memória, por 10
+// minutos. Se o processo cair depois de o WhatsApp aceitar a mensagem e antes de a rota responder,
+// ou se o servidor reiniciar, a mesma chave deixa de ser reconhecida e uma nova tentativa envia
+// de novo. Nessa janela não dá para saber se o WhatsApp aceitou; o servidor nunca repete um envio
+// por conta própria, só quando o usuário tenta de novo. Registrar o envio de forma durável antes
+// de chamar o WhatsApp, com reconciliação na partida, fica para uma fatia própria.
 import { createHash } from 'crypto';
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import { currentUser } from '../auth.js';
@@ -39,9 +47,10 @@ function prune(cache: IdempotencyCache) {
     // Envio que nunca respondeu (erro inesperado na rota): não prende a chave para sempre.
     else if (!entry.done && now - entry.startedAt > cache.ttlMs) { cache.entries.delete(key); entry.abandon(); }
   }
-  // Acima do limite, descarta os concluídos mais antigos (Map mantém a ordem de inserção).
+  // Abre espaço para uma chave nova descartando os concluídos mais antigos (Map mantém a ordem
+  // de inserção). Envios em andamento nunca são descartados: protegem um envio ativo.
   for (const [key, entry] of cache.entries) {
-    if (cache.entries.size <= cache.maxEntries) break;
+    if (cache.entries.size < cache.maxEntries) break;
     if (entry.done) cache.entries.delete(key);
   }
 }
@@ -76,6 +85,12 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
       if (!result) return res.status(409).json({ error: 'O envio anterior com esta chave não foi concluído. Tente de novo.' });
       res.set('Idempotent-Replayed', 'true');
       return res.status(result.status).json(result.body);
+    }
+
+    if (cache.entries.size >= cache.maxEntries) {
+      // Tudo ocupado por envios em andamento: recusa a chave nova em vez de crescer sem limite.
+      res.set('Retry-After', '5');
+      return res.status(503).json({ error: 'Muitos envios em andamento. Aguarde alguns segundos e tente de novo.' });
     }
 
     let settle!: (result: Result | null) => void;
