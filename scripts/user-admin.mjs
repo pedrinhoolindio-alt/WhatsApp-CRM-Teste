@@ -14,11 +14,11 @@
 // A senha temporária aparece uma única vez neste terminal, vale 24 horas e precisa ser
 // trocada no primeiro acesso. Ela não é gravada em lugar nenhum.
 import path from 'node:path';
+import { dataDirFromScriptUrl } from '../src/accounts/cli-paths.ts';
 import { UsersStore, AccountError } from '../src/accounts/users-store.ts';
 import { PERMISSION_TEMPLATES, PERMISSION_LABELS, InvalidPermissionsError } from '../src/domain/access-contract.ts';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const dataDir = path.resolve(process.env.CRM_DATA_DIR || path.join(root, 'data'));
+const dataDir = dataDirFromScriptUrl(import.meta.url, process.env);
 const ownerEmail = (process.env.CRM_OWNER_EMAIL || '').trim().toLowerCase();
 
 function fail(message) {

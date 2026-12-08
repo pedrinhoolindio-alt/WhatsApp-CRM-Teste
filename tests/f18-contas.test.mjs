@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
 import { UsersStore, AccountError, MAX_USERS, TEMP_PASSWORD_TTL_MS, generateTemporaryPassword, normalizeEmail } from '../src/accounts/users-store.ts';
 import { assertStrongPassword, WeakPasswordError } from '../src/accounts/password-policy.ts';
+import { dataDirFromScriptUrl } from '../src/accounts/cli-paths.ts';
 import { PERMISSION_TEMPLATES, InvalidPermissionsError } from '../src/domain/access-contract.ts';
 
 const OWNER = 'dono@exemplo.com';
@@ -78,6 +79,25 @@ describe('cadastro', () => {
     assert.equal(store.verifyPassword('b@exemplo.com', temporaryPassword + 'x'), null);
     assert.equal(store.verifyPassword('ninguem@exemplo.com', temporaryPassword), null);
     assert.equal(store.verifyPassword('', ''), null);
+  });
+
+  test('senha temporária vencida é recusada: antes vale, no instante e depois não', () => {
+    let now = new Date('2026-12-08T20:00:00.000Z');
+    const store = open({ now: () => now });
+    const { user, temporaryPassword } = store.create({ email: 'venc@exemplo.com', name: 'V', permissions: [] });
+    const expires = Date.parse(user.tempPasswordExpiresAt);
+    now = new Date(expires - 1);
+    assert.equal(store.verifyPassword('venc@exemplo.com', temporaryPassword)?.id, user.id);
+    assert.equal(store.temporaryPasswordExpired(store.get(user.id)), false);
+    now = new Date(expires);
+    assert.equal(store.verifyPassword('venc@exemplo.com', temporaryPassword), null);
+    assert.equal(store.temporaryPasswordExpired(store.get(user.id)), true);
+    now = new Date(expires + 60_000);
+    assert.equal(store.verifyPassword('venc@exemplo.com', temporaryPassword), null);
+    // Nova senha temporária volta a valer por 24 h a partir de agora.
+    const { temporaryPassword: fresh } = store.resetPassword(user.id);
+    assert.equal(store.verifyPassword('venc@exemplo.com', fresh)?.id, user.id);
+    assert.equal(store.verifyPassword('venc@exemplo.com', temporaryPassword), null, 'a antiga deixa de valer');
   });
 
   test('recusa e-mail do administrador, repetido, inválido e permissões inválidas', () => {
@@ -220,6 +240,13 @@ describe('trava e escritores concorrentes', () => {
 });
 
 describe('CLI (npm run user:add / user:admin)', () => {
+  test('diretório de dados a partir da URL do script, inclusive Windows com espaço', () => {
+    assert.equal(dataDirFromScriptUrl('file:///C:/Meus%20Projetos/crm%20teste/scripts/user-admin.mjs', {}, true), 'C:\\Meus Projetos\\crm teste\\data');
+    assert.equal(dataDirFromScriptUrl('file:///C:/Meus%20Projetos/crm/scripts/user-admin.mjs', { CRM_DATA_DIR: 'D:\\dados crm' }, true), 'D:\\dados crm');
+    assert.equal(dataDirFromScriptUrl('file:///home/pedro/meu%20crm/scripts/user-admin.mjs', {}, false), '/home/pedro/meu crm/data');
+    assert.equal(dataDirFromScriptUrl('file:///srv/crm/scripts/user-admin.mjs', { CRM_DATA_DIR: '/var/crm' }, false), '/var/crm');
+  });
+
   const run = (...args) => spawnSync(process.execPath, ['--import', 'tsx', 'scripts/user-admin.mjs', ...args], {
     encoding: 'utf8',
     env: { ...process.env, CRM_DATA_DIR: dir, CRM_OWNER_EMAIL: OWNER }

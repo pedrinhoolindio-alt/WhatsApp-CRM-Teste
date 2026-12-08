@@ -198,8 +198,13 @@ export class UsersStore {
   }
 
   /**
-   * Confere e-mail e senha. Só para o PR de login: aqui serve aos testes e à CLI. Sempre roda
-   * o scrypt, mesmo sem conta, para não revelar pelo tempo se o e-mail existe.
+   * Confere e-mail e senha. Sempre roda o scrypt, mesmo sem conta, para não revelar pelo tempo
+   * se o e-mail existe. Senha temporária vencida (agora >= tempPasswordExpiresAt) é recusada
+   * com o mesmo null, sem revelar a causa.
+   *
+   * Contrato para o PR de login: null = credencial inválida. Uma conta devolvida aqui NÃO
+   * basta para criar sessão: o login ainda precisa recusar `active: false` e, com
+   * `mustChangePassword: true`, só permitir a troca de senha (ADR-002, seção 6).
    */
   verifyPassword(email: string, password: string): PublicUser | null {
     let normalized = '';
@@ -207,7 +212,14 @@ export class UsersStore {
     const user = this.fresh().find(u => u.email === normalized);
     const hash = parseOwnerPasswordHash(user?.passwordHash ?? dummyHash())!;
     const ok = verifyOwnerPassword(password, hash);
-    return ok && user ? toPublicUser(user) : null;
+    if (!ok || !user) return null;
+    if (user.mustChangePassword && this.now().getTime() >= Date.parse(user.tempPasswordExpiresAt!)) return null;
+    return toPublicUser(user);
+  }
+
+  /** Senha temporária vencida? (para o login mostrar "peça uma nova senha ao administrador"). */
+  temporaryPasswordExpired(user: PublicUser): boolean {
+    return user.mustChangePassword && this.now().getTime() >= Date.parse(user.tempPasswordExpiresAt!);
   }
 
   private withLock<T>(work: () => T): T {
