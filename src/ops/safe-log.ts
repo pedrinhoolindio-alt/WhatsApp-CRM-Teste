@@ -7,6 +7,8 @@ import { format } from 'util';
 
 const MAX_LINE = 4_000;
 
+const SECRET_KEYS = '(?:bearer|authorization|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|passwd|senha|cookie|set-cookie)';
+
 /** Troca dados pessoais e segredos por marcadores. */
 export function redactLogText(text: string): string {
   return text
@@ -14,15 +16,18 @@ export function redactLogText(text: string): string {
     .replace(/[\w.+:-]*@(?:s\.whatsapp\.net|hosted\.lid|lid|g\.us|c\.us|broadcast|newsletter)\b/gi, '[jid]')
     // E-mails.
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[email]')
-    // Cabeçalhos/valores de autorização.
-    .replace(/\bbearer\s+[^\s"',}]+/gi, 'Bearer [segredo]')
-    .replace(/(bearer|authorization|token|secret|password|senha|cookie)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1$2[segredo]')
+    // Autorização: "Bearer xxx", chave: "valor entre aspas" (com espaços e pontuação) e chave=valor.
+    .replace(/\bbearer\s+[^\s"',;}]+/gi, 'Bearer [segredo]')
+    // Authorization e Cookie: o valor inteiro até o fim da linha (esquema + credencial, vários cookies).
+    .replace(/\b(authorization|proxy-authorization|cookie|set-cookie)(["']?\s*:\s*)(?!["'])[^\r\n"'}]+/gi, '$1$2[segredo]')
+    .replace(new RegExp(`(${SECRET_KEYS}["']?\\s*[:=]\\s*)(["'])(?:\\\\.|(?!\\2).)*\\2`, 'gi'), '$1$2[segredo]$2')
+    .replace(new RegExp(`(${SECRET_KEYS}["']?\\s*[:=]\\s*)(?!["'\\[])[^\\s"',;}]+`, 'gi'), '$1[segredo]')
     // Segredos longos (chaves, tokens em base64/hex): 32+ caracteres sem separadores.
     .replace(/(?<![\w/.])[A-Za-z0-9+/_]{32,}={0,2}(?![\w/])/g, '[segredo]')
-    // Números de telefone e ids numéricos longos: 8+ dígitos seguidos...
-    .replace(/\d{8,}/g, '[número]')
-    // ...ou telefone formatado: (85) 99999-0001, 85 99999-0001. Datas e horas não casam.
-    .replace(/\(?\b\d{2,3}\)?[\s-]\d{4,5}-?\d{4}\b/g, '[número]');
+    // Telefones e ids numéricos longos: 8+ dígitos, seguidos ou com separadores de telefone
+    // (espaço, parênteses, ponto, hífen), com ou sem +código do país. Não pega datas ISO
+    // (2026-12-08), horas, UUIDs nem hashes (dígitos colados em letras ficam de fora).
+    .replace(/(?<![\w+])(?!\d{4}-\d{2}-\d{2}(?!\d))\+?\(?\d(?:[\s().-]{0,3}\d){7,}\)?(?![\w])/g, '[número]');
 }
 
 export function formatSafe(args: unknown[]): string {
@@ -31,6 +36,28 @@ export function formatSafe(args: unknown[]): string {
 }
 
 type ConsoleLike = Pick<Console, 'log' | 'info' | 'warn' | 'error' | 'debug'>;
+type WritableLike = { write: (...args: any[]) => boolean };
+const STREAM_INSTALLED = Symbol.for('crm.safeStream');
+
+/**
+ * Filtra também escritas diretas em process.stdout/stderr (bibliotecas que não usam console).
+ * Cada pedaço escrito é filtrado por inteiro; o console já chega aqui filtrado (o filtro é
+ * idempotente).
+ */
+export function installSafeStream(stream: WritableLike) {
+  if ((stream as any)[STREAM_INSTALLED]) return;
+  const original = stream.write.bind(stream);
+  stream.write = (chunk: unknown, ...rest: unknown[]) => {
+    if (typeof chunk === 'string') return original(redactLogText(chunk), ...rest);
+    if (chunk instanceof Uint8Array) {
+      const encoding = typeof rest[0] === 'string' ? rest.shift() : undefined;
+      void encoding;
+      return original(redactLogText(Buffer.from(chunk).toString('utf8')), ...rest);
+    }
+    return original(chunk, ...rest);
+  };
+  (stream as any)[STREAM_INSTALLED] = true;
+}
 const INSTALLED = Symbol.for('crm.safeConsole');
 
 /** Passa log/info/warn/error/debug do console por formatSafe. Idempotente. */

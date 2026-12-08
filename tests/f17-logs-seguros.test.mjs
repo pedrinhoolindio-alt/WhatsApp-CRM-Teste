@@ -7,7 +7,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { redactLogText, formatSafe, installSafeConsole } from '../src/ops/safe-log.ts';
+import { redactLogText, formatSafe, installSafeConsole, installSafeStream } from '../src/ops/safe-log.ts';
 import { startServer, json } from './helpers/server.mjs';
 
 const PHONE = '5585999990001';
@@ -29,6 +29,35 @@ describe('F1.7 — filtro de logs', () => {
     assert.equal(redactLogText(kept), kept);
   });
 
+  test('telefones em vários formatos, inclusive internacionais', () => {
+    for (const phone of ['+55 (85) 9 9999-0001', '+55 85 99999-0001', '(085) 99999.0001', '+55 85 999990001', '5585999990001', '+1 415-555-0123', '+44 20 7946 0958', '+351 912 345 678']) {
+      const out = redactLogText(`contato ${phone} fim`);
+      assert.equal(out, 'contato [número] fim', phone);
+    }
+    assert.equal(redactLogText('tel:+5585999990001'), 'tel:[número]');
+  });
+
+  test('segredos com pontuação, entre aspas, Authorization e Cookie inteiros', () => {
+    const cases = {
+      'token=abc.def-ghi/jkl': 'token=[segredo]',
+      '"token": "abc def.ghi"': '"token": "[segredo]"',
+      "password='p@ss w0rd'": "password='[segredo]'",
+      '{"senha":"a\\"b c"}': '{"senha":"[segredo]"}',
+      'api_key=XYZ': 'api_key=[segredo]',
+      'Authorization: Basic dXNlcjpwYXNz': 'Authorization: [segredo]',
+      'Cookie: crm_session=abc; outro=def': 'Cookie: [segredo]',
+      'Bearer eyJhbGciOi.payload.sig': 'Bearer [segredo]'
+    };
+    for (const [input, expected] of Object.entries(cases)) assert.equal(redactLogText(input), expected, input);
+  });
+
+  test('números que não são telefone ficam legíveis (curtos); ids numéricos longos são tratados como sensíveis', () => {
+    const kept = 'statusCode 428 port 3000 size 1048576 attempt 10 [2000,5000,15000] ids 12345 e 1234567 ip 127.0.0.1 em 2026-12-08 14:20';
+    assert.equal(redactLogText(kept), kept);
+    // Regra conservadora: 8+ dígitos podem ser telefone; o filtro não tenta adivinhar.
+    assert.equal(redactLogText('messageTimestamp 1733650000'), 'messageTimestamp [número]');
+  });
+
   test('erros (mensagem e stack) e objetos passam pelo filtro; linha muito longa é cortada', () => {
     const error = new Error(`falha ao enviar para ${JID}`);
     const text = formatSafe(['[x]', error, { to: PHONE, nested: { jid: JID } }]);
@@ -48,6 +77,19 @@ describe('F1.7 — filtro de logs', () => {
       assert.equal(rest.length, 0, 'uma única string já filtrada');
       assert.ok(!line.includes(PHONE) && !line.includes('99999'), line);
     }
+  });
+
+  test('escritas diretas em stdout/stderr (string e Buffer) também passam pelo filtro', () => {
+    const written = [];
+    const stream = { write: (chunk, ...rest) => { written.push([chunk, ...rest]); return true; } };
+    installSafeStream(stream);
+    installSafeStream(stream);
+    stream.write(`direto ${JID}\n`);
+    stream.write(Buffer.from(`buffer +55 85 99999-0001\n`), () => {});
+    stream.write(`com encoding ${PHONE}\n`, 'utf8');
+    assert.deepEqual(written.map(w => w[0]), ['direto [jid]\n', 'buffer [número]\n', 'com encoding [número]\n']);
+    assert.equal(typeof written[1][1], 'function', 'callback preservado');
+    assert.equal(written[2][1], 'utf8', 'encoding preservado');
   });
 });
 
