@@ -141,6 +141,13 @@ const RECONNECT_DELAYS_MS = readReconnectDelays(process.env.WHATSAPP_RECONNECT_D
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempts = 0;
 let manualStop = false;
+// F1.7: cada "Desconectar" invalida as inicializações em andamento. Um startWhatsApp que
+// começou antes confere a geração depois de cada espera e desiste sem publicar socket.
+let startGeneration = 0;
+
+class StartCancelledError extends Error {
+  constructor() { super('Inicialização do WhatsApp cancelada pelo administrador.'); this.name = 'StartCancelledError'; }
+}
 let reconnectInfo: { attempt: number; nextAt: string } | { stopped: ReconnectStopReason } | null = null;
 
 function cancelReconnect() {
@@ -357,14 +364,18 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
 
   isStarting = true;
   emitStatus();
+  const generation = startGeneration;
+  const ensureCurrent = () => { if (generation !== startGeneration) throw new StartCancelledError(); };
 
   try {
     await saveCredsQueue;
+    ensureCurrent();
     fs.mkdirSync(AUTH_DIR, { recursive: true });
     const credsFilePath = path.join(AUTH_DIR, 'creds.json');
     const hadCredsFile = fs.existsSync(credsFilePath);
 
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    ensureCurrent();
 
     // Persiste imediatamente creds.json quando gerado pela primeira vez para garantir que
     // advSecretKey e signedIdentityKey nunca mudem ou se percam durante o fluxo de QR Code.
@@ -376,6 +387,8 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
     }
 
     const version = await getBaileysVersion();
+    // Última espera antes de criar e publicar o socket.
+    ensureCurrent();
 
     if (typeof makeWASocket !== 'function') {
       throw new TypeError(
@@ -451,6 +464,23 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       const errObj = lastDisconnect?.error as any;
       const statusCode = errObj?.output?.statusCode ?? errObj?.data?.statusCode ?? errObj?.statusCode;
       const errorMessage = errObj?.message || errObj?.output?.payload?.message || '';
+
+      // F1.7: socket de uma geração anterior a um "Desconectar": não muda status nem agenda
+      // nada; no fechamento só limpa (e apaga a sessão se foi logout).
+      if (generation !== startGeneration) {
+        if (connection === 'close') {
+          cleanupSocket(currentSocket);
+          if (sock === currentSocket) sock = null;
+          if (statusCode === DisconnectReason.loggedOut) {
+            try { fs.rmSync(AUTH_DIR, { recursive: true, force: true }); } catch (error) { console.error('[Baileys] Não foi possível limpar as credenciais locais:', error); }
+          }
+        } else if (connection === 'open' || qr) {
+          // Abriu depois do "Desconectar": encerra sem publicar.
+          cleanupSocket(currentSocket);
+          if (sock === currentSocket) sock = null;
+        }
+        return;
+      }
 
       const diag: Record<string, any> = {
         timestamp: new Date().toISOString(),
@@ -575,6 +605,12 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
 
     return { status: 'Aguardando QR Code ou confirmação de sessão...' };
   } catch (error) {
+    // Cancelada por "Desconectar": o estado já foi redefinido pela rota (e pode haver uma
+    // inicialização nova em andamento), então não mexe em nada.
+    if (error instanceof StartCancelledError) {
+      console.log('[Baileys][startWhatsApp]', error.message);
+      return { status: 'Conexão cancelada.' };
+    }
     sock = null;
     isStarting = false;
     emitStatus();
@@ -622,8 +658,10 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
   isConnected = false;
   isStarting = false;
   latestQr = '';
-  // F1.7: desconexão pedida pelo administrador nunca é seguida de reconexão automática.
+  // F1.7: desconexão pedida pelo administrador nunca é seguida de reconexão automática e
+  // invalida qualquer inicialização em andamento.
   manualStop = true;
+  startGeneration++;
   cancelReconnect();
   reconnectAttempts = 0;
   reconnectInfo = { stopped: 'manual' };

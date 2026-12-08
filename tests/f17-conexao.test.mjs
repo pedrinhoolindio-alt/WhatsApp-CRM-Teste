@@ -59,6 +59,7 @@ async function startWithFake({ paired = false, env: extraEnv = {} } = {}) {
       assert.deepEqual(await res.json(), { closed: true });
       await assert.rejects(fetch(control + '/state', { headers }), 'servidor de controle fechado');
     },
+    auth: input => fetch(control + '/auth', { method: 'POST', headers, body: JSON.stringify(input) }).then(r => r.json()),
     withoutToken: () => fetch(control + '/state'),
     control
   };
@@ -317,6 +318,64 @@ describe('F1.7 — reconexão automática após queda', () => {
       assert.equal(await socketCount(env), 2);
       await sleep(2000);
       assert.equal(await socketCount(env), 2, 'a tentativa agendada foi cancelada');
+    } finally { await env.stop(); }
+  });
+
+  test('desconectar durante uma inicialização em andamento: nenhum socket é publicado depois', async () => {
+    const env = await startWithFake({ paired: true, env: FAST });
+    try {
+      await until(async () => (await socketCount(env)) === 1);
+      await env.fake.emit('connection.update', { connection: 'open' });
+      await until(async () => (await env.status()).connected);
+      // Segura a leitura das credenciais da próxima inicialização (queda → tentativa automática).
+      await env.fake.auth({ hold: true });
+      await env.fake.end(408);
+      await until(async () => (await env.fake.state()).authHeld === 1);
+      await fetch(env.srv.base + '/api/whatsapp/disconnect', { method: 'POST' });
+      await env.fake.auth({ hold: false });
+      await sleep(600);
+      assert.equal(await socketCount(env), 1, 'a inicialização cancelada não criou socket');
+      const status = await env.status();
+      assert.equal(status.connected, false);
+      assert.equal(status.connecting, false);
+      assert.deepEqual(status.reconnect, { stopped: 'manual' });
+    } finally { await env.stop(); }
+  });
+
+  test('desconectar durante "Conectar" do administrador: o pedido termina como cancelado', async () => {
+    const env = await startWithFake({ env: FAST });
+    try {
+      await env.fake.auth({ hold: true });
+      const pending = env.connect();
+      await until(async () => (await env.fake.state()).authHeld === 1);
+      await fetch(env.srv.base + '/api/whatsapp/disconnect', { method: 'POST' });
+      await env.fake.auth({ hold: false });
+      assert.deepEqual(await pending, { status: 'Conexão cancelada.' });
+      await sleep(300);
+      assert.equal(await socketCount(env), 0);
+      assert.equal((await env.status()).connecting, false);
+      // Um novo "Conectar" funciona normalmente.
+      assert.equal((await env.connect()).status, 'Aguardando QR Code ou confirmação de sessão...');
+      assert.equal(await socketCount(env), 1);
+    } finally { await env.stop(); }
+  });
+
+  test('falhas ao iniciar antes de criar o socket contam no limite e param em 10', async () => {
+    const env = await startWithFake({ paired: true, env: { WHATSAPP_RECONNECT_DELAYS_MS: '20' } });
+    try {
+      await until(async () => (await socketCount(env)) === 1);
+      await env.fake.emit('connection.update', { connection: 'open' });
+      await until(async () => (await env.status()).connected);
+      const before = (await env.fake.state()).authStateCalls;
+      await env.fake.auth({ fail: 1000 });
+      await env.fake.end(408);
+      const stopped = await until(async () => { const s = await env.status(); return s.reconnect?.stopped && s; });
+      assert.equal(stopped.reconnect.stopped, 'exhausted');
+      await sleep(300);
+      const state = await env.fake.state();
+      assert.equal(state.authStateCalls - before, 10, 'exatamente 10 tentativas');
+      assert.equal(state.sockets.length, 1, 'nenhum socket órfão');
+      assert.equal(stopped.connecting, false);
     } finally { await env.stop(); }
   });
 });

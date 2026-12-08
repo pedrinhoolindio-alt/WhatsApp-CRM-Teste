@@ -6,6 +6,8 @@
 //   POST /emit {socket, event, data} -> emite um evento no socket (socket: número ou "last")
 //   POST /end  {socket, statusCode}  -> fecha o socket como o Baileys faz (connection.update close)
 //   POST /shutdown                  -> fecha este servidor de controle (responde depois de fechado)
+//   POST /auth {hold, fail}         -> hold: true segura o próximo useMultiFileAuthState até
+//                                      /auth {hold: false}; fail: n faz as próximas n chamadas falharem
 // O servidor de controle não segura o processo aberto (unref).
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -22,9 +24,21 @@ for (const [name, code] of [['connectionClosed', 428], ['connectionLost', 408], 
 
 const sockets = [];
 let authStateCalls = 0;
+let authHold = null; // { promise, release } enquanto o teste segura a leitura das credenciais
+let authHeld = 0;
+let authFailures = 0;
 
 export async function useMultiFileAuthState(dir) {
   authStateCalls++;
+  if (authFailures > 0) {
+    authFailures--;
+    throw new Error('Falha simulada ao ler as credenciais.');
+  }
+  if (authHold) {
+    authHeld++;
+    await authHold.promise;
+    authHeld--;
+  }
   const file = path.join(dir, 'creds.json');
   const creds = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { registered: false };
   return {
@@ -90,6 +104,7 @@ if (port && token.length >= 32) {
       if (req.method === 'GET' && req.url === '/state') {
         return reply(200, {
           authStateCalls,
+          authHeld,
           sockets: sockets.map(({ record, socket }) => ({ ...record, listeners: socket.ev.listenerCount('connection.update') }))
         });
       }
@@ -103,6 +118,18 @@ if (port && token.length >= 32) {
         return;
       }
       const input = body ? JSON.parse(body) : {};
+      if (req.method === 'POST' && req.url === '/auth') {
+        if (input.hold === true && !authHold) {
+          let release;
+          const promise = new Promise(resolve => { release = resolve; });
+          authHold = { promise, release };
+        } else if (input.hold === false && authHold) {
+          authHold.release();
+          authHold = null;
+        }
+        if (Number.isInteger(input.fail)) authFailures = input.fail;
+        return reply(200, { ok: true });
+      }
       const target = pick(input.socket ?? 'last');
       if (!target) return reply(404, { error: 'socket não existe' });
       if (req.method === 'POST' && req.url === '/emit') {
