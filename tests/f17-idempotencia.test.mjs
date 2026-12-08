@@ -18,7 +18,7 @@ const USERS = {
 };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function makeEnv({ now, maxEntries } = {}) {
+function makeEnv({ now, maxEntries, waitMs } = {}) {
   const conversations = new Map([[JID, { id: JID, name: 'Um', phone: PHONE, lastMessage: '', time: '', unread: 0, messages: [] }]]);
   const mediaFiles = new Map();
   const sent = [];
@@ -38,7 +38,7 @@ function makeEnv({ now, maxEntries } = {}) {
     persistMediaIndex: () => {},
     resolveRecipientJidFromPhone: async phone => phone + '@s.whatsapp.net',
     canViewConversation: () => true,
-    idempotency: createIdempotencyCache({ ...(now ? { now } : {}), ...(maxEntries ? { maxEntries } : {}) })
+    idempotency: createIdempotencyCache({ ...(now ? { now } : {}), ...(maxEntries ? { maxEntries } : {}), ...(waitMs ? { waitMs } : {}) })
   };
   return { deps, sent, control, mediaFiles, dir };
 }
@@ -277,4 +277,45 @@ describe('F1.7 — chaves de envio no navegador', () => {
     const a = textSendSignature('conversa-1', 'oi');
     assert.equal(keys.keyFor(a), keys.keyFor(a));
   });
+});
+
+test('F1.7 — envio em andamento além do prazo continua reservado: a mesma chave nunca inicia um segundo envio', async () => {
+  let clock = Date.now();
+  const env = makeEnv({ now: () => clock, waitMs: 100 });
+  const srv = await listen(env);
+  env.control.delayMs = 600;
+  try {
+    const first = sendText(srv.base, 'lento', { key: 'chave-lenta-0001' });
+    await sleep(50);
+    clock += 11 * 60_000; // relógio passa do prazo de 10 minutos com o envio ainda pendente
+    const second = await sendText(srv.base, 'lento', { key: 'chave-lenta-0001' });
+    assert.equal(second.status, 409, 'espera um pouco e responde que o anterior ainda não terminou');
+    assert.match((await second.json()).error, /ainda não terminou/);
+    assert.equal(env.sent.length, 0, 'nenhum envio extra');
+    assert.equal((await first).status, 200);
+    const third = await sendText(srv.base, 'lento', { key: 'chave-lenta-0001' });
+    assert.equal(third.status, 200);
+    assert.equal(third.headers.get('idempotent-replayed'), 'true');
+    assert.equal(env.sent.length, 1);
+  } finally { await srv.close(); fs.rmSync(env.dir, { recursive: true, force: true }); }
+});
+
+test('F1.7 — armazenamento da aba que falha: chaves seguem em memória e não mudam', () => {
+  let n = 0;
+  const newKey = () => 'k' + (++n);
+  const failingGet = { getItem: () => { throw new Error('bloqueado'); }, setItem: () => {} };
+  const failingSet = { getItem: () => null, setItem: () => { throw new Error('cota cheia'); } };
+  for (const storage of [failingGet, failingSet]) {
+    const keys = createSendKeys({ storage, newKey });
+    const a = textSendSignature('conversa-1', 'oi');
+    const b = textSendSignature('conversa-1', 'outra');
+    const ka = keys.keyFor(a);
+    assert.equal(keys.keyFor(a), ka);
+    const kb = keys.keyFor(b);
+    assert.notEqual(kb, ka);
+    assert.equal(keys.keyFor(a), ka);
+    keys.confirm(a);
+    assert.notEqual(keys.keyFor(a), ka);
+    assert.equal(keys.keyFor(b), kb);
+  }
 });

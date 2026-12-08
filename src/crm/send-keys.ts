@@ -23,18 +23,25 @@ export type SendKeys = {
 };
 
 export function createSendKeys({ storage, now = Date.now, newKey = () => crypto.randomUUID() }: { storage: KeyValueStorage | null; now?: () => number; newKey?: () => string }): SendKeys {
+  // O estado vale sempre em memória; o Storage é só cópia para sobreviver a recarregar. Se ler ou
+  // gravar falhar (cota cheia, armazenamento bloqueado), deixa de ser usado nesta página.
   let memory: Pending = {};
+  let storageOk = Boolean(storage);
   const load = (): Pending => {
-    if (!storage) return memory;
+    if (!storageOk || !storage) return memory;
     try {
       const parsed = JSON.parse(storage.getItem(STORAGE_KEY) || '{}');
-      return parsed && typeof parsed === 'object' ? parsed : {};
-    } catch { return {}; }
+      if (parsed && typeof parsed === 'object') memory = parsed;
+      return memory;
+    } catch {
+      storageOk = false;
+      return memory;
+    }
   };
   const save = (pending: Pending) => {
     memory = pending;
-    if (!storage) return;
-    try { storage.setItem(STORAGE_KEY, JSON.stringify(pending)); } catch { /* armazenamento cheio ou bloqueado: fica em memória */ }
+    if (!storageOk || !storage) return;
+    try { storage.setItem(STORAGE_KEY, JSON.stringify(pending)); } catch { storageOk = false; }
   };
   const fresh = (pending: Pending) => {
     const limit = now() - SEND_KEY_TTL_MS;

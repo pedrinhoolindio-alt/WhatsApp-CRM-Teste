@@ -4,8 +4,10 @@
 // nas novas tentativas do mesmo envio):
 // - mesma chave e mesmo conteúdo, envio concluído com sucesso → devolve a mesma resposta, sem
 //   reenviar (cabeçalho Idempotent-Replayed: true);
-// - mesma chave enquanto o primeiro envio ainda está em andamento → espera por ele e devolve o
-//   mesmo resultado; se ele falhar, 409 e a chave fica livre para nova tentativa;
+// - mesma chave enquanto o primeiro envio ainda está em andamento → espera por ele (até 30 s) e
+//   devolve o mesmo resultado; se ele falhar, 409 e a chave fica livre para nova tentativa; se
+//   ainda não terminou, 409 e a chave continua reservada (um envio em andamento nunca é
+//   descartado, nem pela idade);
 // - mesma chave com outro conteúdo → 422 (chave reaproveitada por engano);
 // - falha (resposta fora de 2xx) não fica guardada: a nova tentativa envia de fato.
 // - até 1.000 chaves; se todas forem de envios ainda em andamento, a chave nova recebe 503
@@ -27,26 +29,30 @@ export const IDEMPOTENCY_MAX_ENTRIES = 1_000;
 const KEY_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
 
 type Result = { status: number; body: unknown };
-type Entry = { fingerprint: string; result: Result | null; done: boolean; expiresAt: number; startedAt: number; settled: Promise<Result | null>; abandon: () => void };
+type Entry = { fingerprint: string; result: Result | null; done: boolean; expiresAt: number; settled: Promise<Result | null> };
 
 export type IdempotencyCache = {
   entries: Map<string, Entry>;
   ttlMs: number;
   maxEntries: number;
+  /** Quanto um pedido repetido espera o envio original em andamento antes de responder 409. */
+  waitMs: number;
   now: () => number;
 };
 
-export function createIdempotencyCache({ ttlMs = IDEMPOTENCY_TTL_MS, maxEntries = IDEMPOTENCY_MAX_ENTRIES, now = Date.now } = {}): IdempotencyCache {
-  return { entries: new Map(), ttlMs, maxEntries, now };
+export const IDEMPOTENCY_WAIT_MS = 30_000;
+
+export function createIdempotencyCache({ ttlMs = IDEMPOTENCY_TTL_MS, maxEntries = IDEMPOTENCY_MAX_ENTRIES, waitMs = IDEMPOTENCY_WAIT_MS, now = Date.now } = {}): IdempotencyCache {
+  return { entries: new Map(), ttlMs, maxEntries, waitMs, now };
 }
+
+const PENDING = Symbol('pending');
 
 function prune(cache: IdempotencyCache) {
   const now = cache.now();
-  for (const [key, entry] of cache.entries) {
-    if (entry.done && entry.expiresAt <= now) cache.entries.delete(key);
-    // Envio que nunca respondeu (erro inesperado na rota): não prende a chave para sempre.
-    else if (!entry.done && now - entry.startedAt > cache.ttlMs) { cache.entries.delete(key); entry.abandon(); }
-  }
+  // Só saem os concluídos vencidos. Um envio em andamento nunca é descartado pela idade: a chamada
+  // ao WhatsApp pode ainda terminar, e liberar a chave permitiria um segundo envio.
+  for (const [key, entry] of cache.entries) if (entry.done && entry.expiresAt <= now) cache.entries.delete(key);
   // Abre espaço para uma chave nova descartando os concluídos mais antigos (Map mantém a ordem
   // de inserção). Envios em andamento nunca são descartados: protegem um envio ativo.
   for (const [key, entry] of cache.entries) {
@@ -81,7 +87,14 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
     const existing = cache.entries.get(cacheKey);
     if (existing) {
       if (existing.fingerprint !== print) return res.status(422).json({ error: 'Esta chave de envio já foi usada para outro conteúdo.' });
-      const result = existing.done ? existing.result : await existing.settled;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const result = existing.done ? existing.result : await Promise.race([
+        existing.settled,
+        new Promise<typeof PENDING>(resolve => { timer = setTimeout(() => resolve(PENDING), cache.waitMs); })
+      ]);
+      clearTimeout(timer);
+      // O envio original ainda não terminou: a chave continua reservada para ele (não envia de novo).
+      if (result === PENDING) return res.status(409).json({ error: 'O envio anterior ainda não terminou. Aguarde e confira a conversa antes de tentar de novo.' });
       if (!result) return res.status(409).json({ error: 'O envio anterior com esta chave não foi concluído. Tente de novo.' });
       res.set('Idempotent-Replayed', 'true');
       return res.status(result.status).json(result.body);
@@ -95,7 +108,7 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
 
     let settle!: (result: Result | null) => void;
     const settled = new Promise<Result | null>(resolve => { settle = resolve; });
-    const entry: Entry = { fingerprint: print, result: null, done: false, expiresAt: Infinity, startedAt: cache.now(), settled, abandon: () => settle(null) };
+    const entry: Entry = { fingerprint: print, result: null, done: false, expiresAt: Infinity, settled };
     cache.entries.set(cacheKey, entry);
 
     // O resultado é guardado quando a rota responde, mesmo que o navegador já tenha fechado a
@@ -118,6 +131,15 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
       }
       return json(body);
     };
+    // A rota respondeu sem passar por res.json (ex.: erro inesperado tratado pelo Express): conta
+    // como falha e libera a chave. Navegador que desistiu ('close' antes de 'finish') não libera:
+    // a rota pode ainda estar enviando.
+    res.once('finish', () => {
+      if (entry.done || entry.expiresAt !== Infinity) return;
+      if (cache.entries.get(cacheKey) === entry) cache.entries.delete(cacheKey);
+      entry.expiresAt = 0;
+      settle(null);
+    });
     next();
   };
 }
