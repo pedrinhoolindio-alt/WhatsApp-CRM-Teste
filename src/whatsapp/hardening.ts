@@ -29,6 +29,8 @@ export function restrictTree(root: string) {
 export type WhatsAppStatus = {
   connected: boolean; connecting: boolean; hasQr: boolean; socketAvailable: boolean;
   lastConnectionDiagnosis: Record<string, unknown> | null;
+  /** F1.7: próxima tentativa automática ou motivo de não tentar. */
+  reconnect?: unknown;
 };
 
 /** S1: GET /api/whatsapp/status, só para administrador (sem sessão o requireAuth já deu 401). */
