@@ -6,6 +6,8 @@
 //   POST /emit {socket, event, data} -> emite um evento no socket (socket: número ou "last")
 //   POST /end  {socket, statusCode}  -> fecha o socket como o Baileys faz (connection.update close)
 //   POST /shutdown                  -> fecha este servidor de controle (responde depois de fechado)
+//   POST /config {lidForPn}           -> onWhatsApp confirma qualquer número e o mapeamento
+//                                      PN -> LID do SignalRepository devolve lidForPn[pnJid]
 //   POST /auth {hold, fail}         -> hold: true segura o próximo useMultiFileAuthState até
 //                                      /auth {hold: false}; fail: n faz as próximas n chamadas falharem
 // O servidor de controle não segura o processo aberto (unref).
@@ -28,6 +30,7 @@ let authStateCalls = 0;
 let authHold = null; // { promise, release } enquanto o teste segura a leitura das credenciais
 let authHeld = 0;
 let authFailures = 0;
+let lidForPn = null; // { [pnJid]: lidJid } quando o teste liga a resolução de números
 
 export async function useMultiFileAuthState(dir) {
   authStateCalls++;
@@ -108,7 +111,13 @@ export function makeWASocket(config) {
       }));
       return { key: { remoteJid: jid, fromMe: true, id }, message };
     },
-    async onWhatsApp() { return []; },
+    async onWhatsApp(...jids) {
+      if (!lidForPn) return [];
+      return jids.map(jid => ({ jid, exists: true }));
+    },
+    signalRepository: {
+      lidMapping: { async getLIDForPN(pnJid) { return lidForPn?.[pnJid] ?? null; } }
+    },
     async updateMediaMessage(message) { return message; }
   };
   sockets.push({ record, socket });
@@ -148,6 +157,10 @@ if (port && token.length >= 32) {
         return;
       }
       const input = body ? JSON.parse(body) : {};
+      if (req.method === 'POST' && req.url === '/config') {
+        if ('lidForPn' in input) lidForPn = input.lidForPn;
+        return reply(200, { ok: true });
+      }
       if (req.method === 'POST' && req.url === '/auth') {
         if (input.hold === true && !authHold) {
           let release;

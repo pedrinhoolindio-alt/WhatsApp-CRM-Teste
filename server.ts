@@ -35,6 +35,7 @@ import { persistOrRevert, publicErrorMessage, StoreUnavailableError } from './sr
 import { readyHandler, healthDetailsHandler } from './src/ops/health.js';
 import { auditMediaStore, describeMediaAudit, unreferencedMedia, type MediaAuditReport } from './src/crm/media-integrity.js';
 import { createOutgoingMediaRegistry } from './src/crm/outgoing-media.js';
+import { createConversationAliases } from './src/whatsapp/conversation-identity.js';
 import { acquireSessionLock, SessionLockedError, SESSION_LOCK_HEARTBEAT_MS, type SessionLock } from './src/whatsapp/session-lock.js';
 import { readReconnectDelays, decideAfterClose, type ReconnectStopReason } from './src/whatsapp/reconnect.js';
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
@@ -325,6 +326,8 @@ const mediaAuditDone = auditMediaStore(MEDIA_DIR, mediaFiles).then(({ report, ha
 }).catch(error => console.error('[CRM][media] Auditoria de anexos falhou:', (error as Error)?.message));
 // F1.7: anexos enviados pelo CRM, para o eco da própria mensagem não baixar uma segunda cópia.
 const outgoingMedia = createOutgoingMediaRegistry();
+// F1.7: outros endereços (número/LID) de cada conversa, compartilhados por recebimento e envio.
+const conversationAliases = createConversationAliases();
 
 // Cópia para as planilhas do OneDrive (só com CRM_STORAGE_BACKEND=planilhas).
 // Os arquivos locais continuam sendo a fonte principal nesta etapa; o espelho lê este
@@ -389,7 +392,7 @@ const resolveRecipientJidFromPhone = createRecipientResolver({ socket: () => soc
 
 const { processIncomingMessage } = createIncomingHandlers({
   mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations,
-  processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia
+  processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases
 });
 
 async function getBaileysVersion(): Promise<[number, number, number]> {
@@ -792,8 +795,8 @@ app.use(conversationRoutes({ conversations, assignments, saveAssignments, emitCo
 app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation }));
 
 const whatsappAccess = { socket: () => sock, connected: () => isConnected };
-app.use(contactRoutes({ whatsapp: whatsappAccess, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent }));
-app.use(messageRoutes({ whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, canViewConversation, outgoingMedia }));
+app.use(contactRoutes({ whatsapp: whatsappAccess, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases }));
+app.use(messageRoutes({ whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, canViewConversation, outgoingMedia, conversationAliases }));
 
 io.use(async (socket, next) => {
   try {
