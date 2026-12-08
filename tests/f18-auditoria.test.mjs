@@ -284,4 +284,28 @@ describe('reconciliação na partida (servidor real)', () => {
       fs.rmSync(workDir, { recursive: true, force: true });
     }
   });
+
+  test('olha só o mês atual e o anterior (calendário), mesmo com mês sem arquivo no meio', async () => {
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-audit-months-'));
+    const auditDir = path.join(workDir, 'data', 'audit');
+    fs.mkdirSync(auditDir, { recursive: true, mode: 0o700 });
+    const now = new Date();
+    const monthFile = back => {
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
+      return path.join(auditDir, `audit-${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}.log`);
+    };
+    const pending = (requestId, at) => JSON.stringify({ id: 'e-' + requestId, at, actor: { id: 'u1', kind: 'user' }, action: 'messages.send', target: { type: 'conversation', id: 'c1' }, phase: 'intent', result: 'pending', requestId }) + '\n';
+    // Mês anterior com pendência; dois meses atrás sem arquivo; três meses atrás com pendência.
+    fs.writeFileSync(monthFile(1), pending('r-anterior', new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15)).toISOString()), { mode: 0o600 });
+    fs.writeFileSync(monthFile(3), pending('r-antigo', new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 3, 15)).toISOString()), { mode: 0o600 });
+    const outcomes = () => fs.readdirSync(auditDir).flatMap(f => fs.readFileSync(path.join(auditDir, f), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))).filter(e => e.phase === 'outcome').map(e => e.requestId);
+    const srv = await startServer({ workDir, env: { NODE_ENV: 'test', ...NO_TOTP } });
+    try {
+      assert.deepEqual(outcomes(), ['r-anterior'], 'fecha a do mês anterior; a de três meses atrás fica fora da janela');
+      assert.ok(fs.existsSync(monthFile(0)), 'o resultado vai para o arquivo do mês atual');
+    } finally {
+      await srv.stop();
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  });
 });

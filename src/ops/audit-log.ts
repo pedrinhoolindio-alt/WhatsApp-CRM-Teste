@@ -214,11 +214,13 @@ export class AuditLog {
 
   /**
    * Na partida (ADR-002, seção 7): toda intenção sem resultado vira um resultado `unknown`,
-   * nunca sucesso. Olha os dois arquivos mais recentes (o mês atual e o anterior). Devolve
-   * quantas foram fechadas. Falha de gravação aqui não derruba o servidor.
+   * nunca sucesso. Olha os arquivos dos dois meses-calendário (UTC): o atual e o anterior,
+   * calculados pela data, e não "os dois arquivos mais recentes" (pode haver mês sem arquivo).
+   * Devolve quantas foram fechadas. Falha de gravação aqui não derruba o servidor.
    */
-  reconcilePending(): { closed: number; unreadable: number } {
-    const recent = this.files().slice(-2);
+  reconcilePending(now: Date = new Date()): { closed: number; unreadable: number } {
+    const previousMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+    const recent = [this.fileFor(previousMonth), this.fileFor(now)].filter(file => fs.existsSync(file));
     const intents = new Map<string, AuditEvent>();
     const finished = new Set<string>();
     let unreadable = 0;
