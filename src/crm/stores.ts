@@ -81,14 +81,18 @@ export function loadAssignmentsFile(file: string, target: Map<string, Assignment
     const item = value as any;
     const nullableStrings = ['assignedTo', 'assignedName', 'assignedAt'];
     if (!item || typeof item !== 'object' || Array.isArray(item) || !ASSIGNMENT_STATUSES.includes(item.status)
-      || nullableStrings.some(key => item[key] !== undefined && item[key] !== null && typeof item[key] !== 'string')) {
+      || nullableStrings.some(key => item[key] !== undefined && item[key] !== null && typeof item[key] !== 'string')
+      || (item.statusVersion !== undefined && !(Number.isSafeInteger(item.statusVersion) && item.statusVersion >= 0))
+      || (item.statusChangedAt !== undefined && item.statusChangedAt !== null && typeof item.statusChangedAt !== 'string')) {
       throw new LocalStoreReadError(file, 'corrompido');
     }
     target.set(id, {
       assignedTo: typeof item.assignedTo === 'string' ? item.assignedTo : null,
       assignedName: typeof item.assignedName === 'string' ? item.assignedName : null,
       assignedAt: typeof item.assignedAt === 'string' ? item.assignedAt : null,
-      status: item.status
+      status: item.status,
+      ...(item.statusVersion !== undefined ? { statusVersion: item.statusVersion } : {}),
+      ...(typeof item.statusChangedAt === 'string' ? { statusChangedAt: item.statusChangedAt } : {})
     });
   }
 }

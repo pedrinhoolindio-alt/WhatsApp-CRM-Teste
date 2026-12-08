@@ -3,6 +3,7 @@ import { createSendKeys, fileSendSignature, textSendSignature } from './crm/send
 import { io, Socket } from 'socket.io-client';
 import { loginCodeField, loginRequestBody, type CodeMode } from './ui/login-form';
 import { AccountsAdmin } from './ui/AccountsAdmin';
+import { KANBAN_STAGES, canMoveCard, moveRequestBody, stageChoices, stageOf, type KanbanStage } from './ui/kanban';
 import { AuditViewer } from './ui/AuditViewer';
 import { can as canDo, canEditContacts, isGeneralAdmin, moduleAllowed, statusChoices } from './ui/permissions';
 import {
@@ -66,6 +67,8 @@ type Conversation = {
   time: string; unread: number; online?: boolean; messages: Message[];
   assignedTo?: string | null; assignedName?: string | null; assignedAt?: string | null;
   status?: 'queue' | 'in_progress' | 'waiting' | 'closed';
+  /** F1.8 (ADR-002, seção 8): versão do status no servidor (o Kanban manda a que viu). */
+  statusVersion?: number;
   /** F1.8 (PR 4): prévia da fila (sem mensagens nem telefone); o id é opaco (q_...). */
   preview?: boolean;
 };
@@ -81,14 +84,10 @@ function normalizeConversation(item: any): Conversation {
   return item as Conversation;
 }
 
-type KanbanStage = 'novo' | 'andamento' | 'aguardando' | 'finalizado';
-const kanbanStages: { id: KanbanStage; label: string }[] = [
-  { id: 'novo', label: 'Novo atendimento' },
-  { id: 'andamento', label: 'Em andamento' },
-  { id: 'aguardando', label: 'Aguardando cliente' },
-  { id: 'finalizado', label: 'Finalizado' }
-];
-const kanbanStorageKey = 'conversacrm-kanban-v1';
+// F1.8 (ADR-002, seção 8): o Kanban é uma visão do status do servidor (src/ui/kanban.ts).
+// O quadro antigo guardado no navegador ('conversacrm-kanban-v1') não é mais lido nem gravado
+// aqui; a chave fica intacta para a migração assistida (próximo PR).
+const kanbanStages = KANBAN_STAGES;
 
 const initialConversations: Conversation[] = [
   { id: 'demo-1', name: 'Contato de demonstração', phone: '5585999990000', lastMessage: 'As mensagens recebidas aparecerão aqui.', time: 'Agora', unread: 0, messages: [
@@ -134,17 +133,9 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [showContacts, setShowContacts] = useState(false);
   const [showKanban, setShowKanban] = useState(false);
   const [activeModule, setActiveModule] = useState<'conversations' | 'contacts' | 'kanban' | 'dashboard' | 'tasks' | 'reports' | 'businesses' | 'settings'>('conversations');
-  const [draggedKanbanPhone, setDraggedKanbanPhone] = useState('');
+  const [draggedKanbanId, setDraggedKanbanId] = useState('');
   const [kanbanDropTarget, setKanbanDropTarget] = useState<KanbanStage | null>(null);
-  const [kanbanByPhone, setKanbanByPhone] = useState<Record<string, KanbanStage>>(() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem(kanbanStorageKey) || '{}');
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-      return Object.fromEntries(Object.entries(raw).filter(([key, value]) =>
-        /^\d{10,15}$/.test(key) && kanbanStages.some(stage => stage.id === value)
-      )) as Record<string, KanbanStage>;
-    } catch { return {}; }
-  });
+  const [kanbanBusy, setKanbanBusy] = useState(false);
   const [contactsList, setContactsList] = useState<Contact[]>([]);
   const [teamMembers, setTeamMembers] = useState<Array<{id:string;name:string}>>([]);
   const [assignmentBusy, setAssignmentBusy] = useState(false);
@@ -159,18 +150,37 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [messageStatusById, setMessageStatusById] = useState<Record<string, { status: MessageDeliveryStatus; errorCode?: string }>>({});
 
-  useEffect(() => {
-    try { localStorage.setItem(kanbanStorageKey, JSON.stringify(kanbanByPhone)); } catch { /* Browser storage may be unavailable */ }
-  }, [kanbanByPhone]);
-
-  const kanbanPhone = (phone: string) => phone.replace(/\D/g, '');
-  function moveKanbanCard(phone: string, stage: KanbanStage) {
-    const key = kanbanPhone(phone);
-    if (key) setKanbanByPhone(prev => ({ ...prev, [key]: stage }));
+  async function reloadConversations() {
+    const response = await apiFetch('/api/conversations');
+    if (!response.ok) return;
+    const rows = await response.json();
+    if (Array.isArray(rows)) setConversations(prev => {
+      const fresh = rows.map(normalizeConversation);
+      // Mantém as mensagens já carregadas; status, responsável e versão vêm do servidor.
+      return fresh.map(item => { const old = prev.find(p => p.id === item.id); return old && !item.preview ? { ...old, ...item, messages: item.messages?.length ? item.messages : old.messages } : item; });
+    });
+  }
+  // Mover um cartão = mudar o status no servidor, com a versão vista. Nada é guardado no navegador.
+  async function moveKanbanCard(conversationId: string, stage: KanbanStage) {
+    const card = conversations.find(item => item.id === conversationId);
+    if (!card || !canMoveCard(user, card, stage) || kanbanBusy) return;
+    setKanbanBusy(true); setError('');
+    try {
+      const response = await apiFetch('/api/conversations/' + encodeURIComponent(card.id) + '/status', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(moveRequestBody(card, stage))
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (response.status === 409) await reloadConversations();
+        throw new Error(data.error || 'Não foi possível mover o atendimento.');
+      }
+      setConversations(prev => prev.map(item => item.id === card.id ? { ...item, ...data.conversation } : item));
+    } catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível mover o atendimento.'); }
+    finally { setKanbanBusy(false); }
   }
   function handleKanbanDrop(stage: KanbanStage) {
-    if (draggedKanbanPhone) moveKanbanCard(draggedKanbanPhone, stage);
-    setDraggedKanbanPhone('');
+    if (draggedKanbanId) moveKanbanCard(draggedKanbanId, stage);
+    setDraggedKanbanId('');
     setKanbanDropTarget(null);
   }
   function navigateModule(module: typeof activeModule) {
@@ -232,10 +242,13 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     setAssignmentBusy(true); setError('');
     try {
       const response = await apiFetch('/api/conversations/' + encodeURIComponent(active.id) + '/status', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status })
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, expectedVersion: active.statusVersion ?? 0 })
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Não foi possível atualizar o atendimento.');
+      if (!response.ok) {
+        if (response.status === 409) await reloadConversations();
+        throw new Error(data.error || 'Não foi possível atualizar o atendimento.');
+      }
       setConversations(prev => prev.map(item => item.id === active.id ? { ...item, ...data.conversation } : item));
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao atualizar status.'); }
     finally { setAssignmentBusy(false); }
@@ -672,8 +685,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
           <div className="module-welcome"><div><h2>Visão geral</h2><p>Acompanhe os atendimentos e a operação em um só lugar.</p></div><span className="module-live"><i className={connected ? 'dot green' : 'dot'}></i>{connected ? 'WhatsApp conectado' : 'WhatsApp desconectado'}</span></div>
           <div className="module-kpi-grid">
             <button className="module-kpi" onClick={() => navigateModule('conversations')}><small>Conversas</small><strong>{conversations.length}</strong><span>Ver atendimentos <ChevronRight size={14}/></span></button>
-            <button className="module-kpi" onClick={() => navigateModule('kanban')}><small>Em andamento</small><strong>{conversations.filter(c => (kanbanByPhone[kanbanPhone(c.phone)] || 'novo') === 'andamento').length}</strong><span>Abrir Kanban <ChevronRight size={14}/></span></button>
-            <button className="module-kpi" onClick={() => navigateModule('tasks')}><small>Aguardando cliente</small><strong>{conversations.filter(c => kanbanByPhone[kanbanPhone(c.phone)] === 'aguardando').length}</strong><span>Ver pendências <ChevronRight size={14}/></span></button>
+            <button className="module-kpi" onClick={() => navigateModule('kanban')}><small>Em andamento</small><strong>{conversations.filter(c => stageOf(c) === 'andamento').length}</strong><span>Abrir Kanban <ChevronRight size={14}/></span></button>
+            <button className="module-kpi" onClick={() => navigateModule('tasks')}><small>Aguardando cliente</small><strong>{conversations.filter(c => stageOf(c) === 'aguardando').length}</strong><span>Ver pendências <ChevronRight size={14}/></span></button>
             <button className="module-kpi" onClick={() => navigateModule('contacts')}><small>Contatos cadastrados</small><strong>{contactsList.length}</strong><span>Ver clientes <ChevronRight size={14}/></span></button>
           </div>
           <div className="module-section"><div><h3>Acesso rápido</h3><p>Escolha um módulo para continuar seu trabalho.</p></div><div className="module-shortcuts">
@@ -684,19 +697,21 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
           <div className="kanban-heading"><div><h2>Kanban de atendimentos</h2><p>Arraste os cartões entre as etapas. Clique no cartão para abrir a conversa.</p></div><span>{conversations.filter(c => c.id !== 'demo-1').length} atendimentos</span></div>
           <div className="kanban-board">
             {kanbanStages.map(stage => {
-              const cards = conversations.filter(c => c.id !== 'demo-1' && (kanbanByPhone[kanbanPhone(c.phone)] || 'novo') === stage.id);
-              return <div className={"kanban-column " + (kanbanDropTarget === stage.id ? "kanban-column-drop-active" : "")} key={stage.id} onDragOver={e => { e.preventDefault(); setKanbanDropTarget(stage.id); }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setKanbanDropTarget(null); }} onDrop={e => { e.preventDefault(); handleKanbanDrop(stage.id); }}>
+              const cards = conversations.filter(c => c.id !== 'demo-1' && stageOf(c) === stage.id);
+              const dragged = conversations.find(item => item.id === draggedKanbanId);
+              const dropAllowed = Boolean(dragged && canMoveCard(user, dragged, stage.id));
+              return <div className={"kanban-column " + (kanbanDropTarget === stage.id && dropAllowed ? "kanban-column-drop-active" : "")} key={stage.id} onDragOver={e => { if (!dropAllowed) return; e.preventDefault(); setKanbanDropTarget(stage.id); }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setKanbanDropTarget(null); }} onDrop={e => { e.preventDefault(); handleKanbanDrop(stage.id); }}>
                 <div className="kanban-column-title"><strong>{stage.label}</strong><span>{cards.length}</span></div>
                 <div className="kanban-column-cards">
-                  {cards.map(c => <div className={"kanban-card " + (draggedKanbanPhone === kanbanPhone(c.phone) ? "kanban-card-dragging" : "")} key={c.id} draggable onDragStart={e => { setDraggedKanbanPhone(kanbanPhone(c.phone)); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", kanbanPhone(c.phone)); }} onDragEnd={() => { setDraggedKanbanPhone(""); setKanbanDropTarget(null); }}>
+                  {cards.map(c => <div className={"kanban-card " + (draggedKanbanId === c.id ? "kanban-card-dragging" : "")} key={c.id} draggable={!kanbanBusy && stageChoices(user, c).length > 1} onDragStart={e => { setDraggedKanbanId(c.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.id); }} onDragEnd={() => { setDraggedKanbanId(""); setKanbanDropTarget(null); }}>
                     <button type="button" className="kanban-card-open" onClick={() => openFromKanban(c.id)} title={'Abrir conversa com ' + c.name}>
                       <span className="kanban-card-person"><span className="avatar contact-avatar">{(c.name || '?').slice(0,1).toUpperCase()}</span><span><b>{c.name || c.phone}</b><small>{c.phone}</small></span></span>
                       <span className="kanban-card-preview">{c.lastMessage || 'Sem mensagens'}</span>
                       <span className="kanban-card-meta">{c.unread > 0 ? c.unread + ' não lida(s)' : 'Abrir conversa'} · {c.time}</span>
                     </button>
                     <label className="kanban-move-label">Etapa
-                      <select aria-label={'Etapa de ' + c.name} value={stage.id} onChange={e => moveKanbanCard(c.phone, e.target.value as KanbanStage)}>
-                        {kanbanStages.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+                      <select aria-label={'Etapa de ' + c.name} value={stage.id} disabled={kanbanBusy || stageChoices(user, c).length < 2} onChange={e => moveKanbanCard(c.id, e.target.value as KanbanStage)}>
+                        {kanbanStages.filter(option => stageChoices(user, c).includes(option.id)).map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
                       </select>
                     </label>
                   </div>)}

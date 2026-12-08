@@ -47,11 +47,19 @@ export type StoredConversation = {
   assignedName?: string | null;
   assignedAt?: string | null;
   status?: 'queue' | 'in_progress' | 'waiting' | 'closed';
+  /** F1.8 (ADR-002, seção 8): sobe a cada mudança de status ou responsável. */
+  statusVersion?: number;
+  statusChangedAt?: string | null;
 };
 
 export type ConversationStatus = 'queue' | 'in_progress' | 'waiting' | 'closed';
 
-export type AssignmentRecord = { assignedTo: string | null; assignedName: string | null; assignedAt: string | null; status: ConversationStatus };
+export type AssignmentRecord = {
+  assignedTo: string | null; assignedName: string | null; assignedAt: string | null; status: ConversationStatus;
+  /** F1.8 (ADR-002, seção 8): versão do status (sobe a cada mudança) e quando mudou. Registros antigos não têm (= 0). */
+  statusVersion?: number;
+  statusChangedAt?: string | null;
+};
 
 export type StoredContact = {
   id: string;

@@ -90,7 +90,11 @@ describe('rotas de conversas', () => {
     assert.equal((await post(srv.base, '/api/conversations/c1/assign', 'admin', { userId: 'ninguem' })).status, 400);
     const res = await post(srv.base, '/api/conversations/c1/assign', 'admin', {});
     assert.equal(res.status, 200);
-    assert.deepEqual(state.assignments.get('c1'), { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
+    // ADR-002, seção 8: toda mudança sobe a versão do status e registra quando mudou.
+    const { statusVersion, statusChangedAt, ...rest } = state.assignments.get('c1');
+    assert.deepEqual(rest, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
+    assert.ok(Number.isSafeInteger(statusVersion) && statusVersion > 0);
+    assert.ok(Date.parse(statusChangedAt) > 0);
   });
 });
 

@@ -51,6 +51,16 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
     }
   }
 
+  /**
+   * Grava o novo estado do atendimento subindo a versão do status (ADR-002, seção 8). Toda
+   * mudança por estas rotas sobe a versão: o Kanban usa isso para não sobrescrever uma mudança
+   * feita por outra pessoa enquanto o quadro estava aberto.
+   */
+  function put(id: string, next: Omit<AssignmentRecord, 'statusVersion' | 'statusChangedAt'>) {
+    const previous = assignments.get(id);
+    assignments.set(id, { ...next, statusVersion: (previous?.statusVersion ?? 0) + 1, statusChangedAt: new Date().toISOString() });
+  }
+
   /** Conversa pelo id (ou id da prévia) que este usuário enxerga ao menos como prévia. */
   function target(req: express.Request, route: string): StoredConversation | null {
     const conversation = access.resolve(String(req.params.id ?? ''));
@@ -84,7 +94,7 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
     }
     const step = beginAudit(audit, res, user, { action: 'conversations.claim', target: auditTarget(conversation), conversationId: conversation.id });
     if (!step) return;
-    assignments.set(conversation.id, { assignedTo: user.id, assignedName: user.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+    put(conversation.id, { assignedTo: user.id, assignedName: user.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
     if (!saved(res)) return step.error('save_failed');
     step.ok({ statusBefore: describe(current).status, statusAfter: 'in_progress', assignedAfter: user.id });
     emitConversationHistory();
@@ -105,8 +115,8 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
     const current = assignments.get(conversation.id);
     const step = beginAudit(audit, res, user, { action: 'conversations.assign', target: auditTarget(conversation), conversationId: conversation.id });
     if (!step) return;
-    if (!destination) assignments.set(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
-    else assignments.set(conversation.id, { assignedTo: destination.id, assignedName: destination.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+    if (!destination) put(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
+    else put(conversation.id, { assignedTo: destination.id, assignedName: destination.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
     if (!saved(res)) return step.error('save_failed');
     step.ok({ assignedBefore: describe(current).assignedTo, assignedAfter: destination?.id ?? null, statusBefore: describe(current).status, statusAfter: destination ? 'in_progress' : 'queue' });
     emitConversationHistory();
@@ -120,7 +130,17 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
     const status = req.body?.status as ConversationStatus;
     if (!STATUSES.includes(status)) return res.status(400).json({ error: 'Status inválido.' });
     const current = assignments.get(conversation.id);
+    const expected = req.body?.expectedVersion;
+    if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0)) return res.status(400).json({ error: 'Versão inválida.' });
     const decision = decideTransition(actorOf(user), current, status);
+    // Kanban e tela mandam a versão que viram: se outra pessoa mudou depois, 409 stale_version sem
+    // gravar, auditar nem devolver a conversa. A permissão vem antes: só recebe o conflito quem
+    // poderia fazer a mudança (decisão ok) ou quem vê a conversa por completo e esbarrou numa
+    // transição que a mudança concorrente tornou inválida. Recusa por permissão segue 403.
+    const stale = expected !== undefined && expected !== (current?.statusVersion ?? 0);
+    if (stale && (decision.ok || (decision.reason === 'invalid_transition' && access.access(user, conversation) === 'full'))) {
+      return res.status(409).json({ error: 'Este atendimento mudou enquanto você olhava. Confira a situação atual e tente de novo.', code: 'stale_version' });
+    }
     if (!decision.ok) {
       if (decision.reason === 'invalid_transition') return res.status(409).json({ error: 'Essa mudança de status não é permitida a partir do status atual.' });
       refuse(req, 'conversations.status', conversation);
@@ -129,11 +149,11 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
     const step = beginAudit(audit, res, user, { action: 'conversations.status', target: auditTarget(conversation), conversationId: conversation.id, details: { kind: decision.kind } });
     if (!step) return;
     if (decision.kind === 'claim') {
-      assignments.set(conversation.id, { assignedTo: user.id, assignedName: user.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+      put(conversation.id, { assignedTo: user.id, assignedName: user.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
     } else if (decision.kind === 'reopen' || decision.kind === 'return') {
-      assignments.set(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
+      put(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
     } else {
-      assignments.set(conversation.id, { assignedTo: current?.assignedTo ?? null, assignedName: current?.assignedName ?? null, assignedAt: current?.assignedAt ?? null, status });
+      put(conversation.id, { assignedTo: current?.assignedTo ?? null, assignedName: current?.assignedName ?? null, assignedAt: current?.assignedAt ?? null, status });
     }
     if (!saved(res)) return step.error('save_failed');
     const after = assignments.get(conversation.id);
