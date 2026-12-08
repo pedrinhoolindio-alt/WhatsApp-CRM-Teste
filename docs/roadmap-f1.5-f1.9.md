@@ -81,6 +81,8 @@ Cada etapa deve ser dividida em PRs pequenos, de responsabilidade única. A tabe
 
 **Aceite:** testes de reconexão, concorrência, logout, cleanup, deduplicação e mídia; nenhuma duplicação no reprocessamento; disputa por sessão gera falha clara; logs seguros.
 
+**Primeira fatia (testes do ciclo de conexão):** o servidor real roda com um dublê do Baileys (`tests/helpers/fake-baileys`, carregado só nos testes por `NODE_OPTIONS=--import`), controlado pelo teste sem rede nem conta. Ficam registrados: partida sem sessão não conecta; partida com sessão pareada reconecta sozinha; pedidos simultâneos criam um único socket; QR, conexão aberta, 515 com recriação única do socket e credenciais gravadas antes; logout pelo WhatsApp e pelo CRM apagando a sessão; diagnóstico sem número nem chave. **Achado:** uma queda de conexão (408/428 e outros códigos que não são 515 nem 401) deixa o CRM desconectado sem nova tentativa automática; ele só volta com "Conectar" ou reiniciando o processo. A correção (reconexão com espera crescente e limite) vai em PR próprio.
+
 **Limite:** Baileys é não oficial; testes reduzem risco operacional, mas não garantem disponibilidade nem impedem mudanças externas do WhatsApp.
 
 ### F1.8 — Fluxos de atendimento e modelo de acesso
