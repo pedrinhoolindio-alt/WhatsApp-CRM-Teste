@@ -77,7 +77,12 @@ export function loadAssignmentsFile(file: string, target: Map<string, Assignment
   if (!rows || typeof rows !== 'object' || Array.isArray(rows)) throw new LocalStoreReadError(file, 'corrompido');
   for (const [id, value] of Object.entries(rows)) {
     const item = value as any;
-    if (item && ASSIGNMENT_STATUSES.includes(item.status)) target.set(id, {
+    const nullableStrings = ['assignedTo', 'assignedName', 'assignedAt'];
+    if (!item || typeof item !== 'object' || Array.isArray(item) || !ASSIGNMENT_STATUSES.includes(item.status)
+      || nullableStrings.some(key => item[key] !== undefined && item[key] !== null && typeof item[key] !== 'string')) {
+      throw new LocalStoreReadError(file, 'corrompido');
+    }
+    target.set(id, {
       assignedTo: typeof item.assignedTo === 'string' ? item.assignedTo : null,
       assignedName: typeof item.assignedName === 'string' ? item.assignedName : null,
       assignedAt: typeof item.assignedAt === 'string' ? item.assignedAt : null,
@@ -100,7 +105,12 @@ export function loadContactsFile(file: string, target: Map<string, StoredContact
   if (value === null) return;
   const rows = requireArray(value, file);
   for (const row of rows) {
-    if ((row as any)?.id && (row as any)?.jid) target.set(String((row as any).id), row as StoredContact);
+    const item = row as any;
+    if (!item || typeof item !== 'object' || Array.isArray(item)
+      || ['id', 'jid', 'phone', 'whatsappName', 'crmName', 'updatedAt'].some(key => typeof item[key] !== 'string' || !item[key] && ['id', 'jid'].includes(key))) {
+      throw new LocalStoreReadError(file, 'corrompido');
+    }
+    target.set(item.id, item as StoredContact);
   }
 }
 
@@ -138,11 +148,15 @@ export function loadMediaIndexFile(file: string, mediaDir: string, target: Map<s
   if (value === null) return;
   const rows = requireArray(value, file);
   for (const row of rows) {
-    const validId = typeof (row as any)?.id === 'string' && /^[0-9a-f-]{36}$/i.test((row as any).id);
-    const validStorageName = typeof (row as any)?.storageName === 'string' && /^[0-9a-f-]{36}\.[a-z0-9]{1,12}$/i.test((row as any).storageName);
-    if (!validId || !validStorageName || !MEDIA_KINDS.includes((row as any).kind)) continue;
-    if (!Number.isFinite(Number((row as any).size)) || Number((row as any).size) < 0) continue;
-    target.set((row as any).id, row as StoredMediaAttachment);
+    const item = row as any;
+    const validId = typeof item?.id === 'string' && /^[0-9a-f-]{36}$/i.test(item.id);
+    const validStorageName = typeof item?.storageName === 'string' && /^[0-9a-f-]{36}\.[a-z0-9]{1,12}$/i.test(item.storageName);
+    const validText = ['originalName', 'mimetype', 'url', 'createdAt'].every(key => typeof item?.[key] === 'string');
+    if (!validId || !validStorageName || !MEDIA_KINDS.includes(item?.kind)
+      || !Number.isFinite(item?.size) || item.size < 0 || !validText) {
+      throw new LocalStoreReadError(file, 'corrompido');
+    }
+    target.set(item.id, item as StoredMediaAttachment);
   }
 }
 
