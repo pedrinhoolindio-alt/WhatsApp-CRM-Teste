@@ -129,4 +129,4 @@ O servidor **não recebe** eventos do cliente: só emite.
 
 - Testes rodam com o dublê do Baileys e dados fictícios (`5585999990001`); nenhuma conta real.
 - Não cobre o frontend além do Kanban, nem as planilhas/Power Automate.
-- O inventário em si não muda comportamento; D2 e D3 foram corrigidas em PRs próprios, e D5 fica para PR próprio, com justificativa.
+- O inventário em si não muda comportamento; D2, D3 e D5 foram corrigidas em PRs próprios, cada um com teste de regressão.
