@@ -41,6 +41,7 @@ import { readReconnectDelays, decideAfterClose, type ReconnectStopReason } from 
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import { formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
+import { publicWhatsAppError, WHATSAPP_PUBLIC_ERRORS } from './src/whatsapp/public-error.js';
 import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, type CrmUser } from './src/auth.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
@@ -604,7 +605,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
           emitStatus();
         } catch (qrErr) {
           console.error('[Baileys][QR] Erro ao converter QR Code para DataURL:', qrErr);
-          emitAdminEvent('whatsapp:error', `Erro ao gerar imagem do QR Code: ${qrErr instanceof Error ? qrErr.message : String(qrErr)}`);
+          emitAdminEvent('whatsapp:error', WHATSAPP_PUBLIC_ERRORS.qr);
         }
       }
 
@@ -646,7 +647,7 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
             if (manualStop || generation !== startGeneration) return;
             startWhatsApp().catch((err) => {
               console.error('[Baileys] Falha ao reiniciar sessão Baileys após pareamento:', err);
-              io.emit('whatsapp:error', err instanceof Error ? err.message : 'Falha ao reiniciar conexão.');
+              io.emit('whatsapp:error', publicWhatsAppError(err, WHATSAPP_PUBLIC_ERRORS.restart));
             });
           }, 500);
           return;
@@ -762,7 +763,9 @@ app.post('/api/whatsapp/connect', async (req, res) => {
     const result = await startWhatsApp();
     res.json(result);
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Erro ao iniciar WhatsApp.';
+    // F1.8 (D5): detalhe só no log; a resposta leva texto fixo (ou o aviso da trava da sessão).
+    console.error('[WhatsApp][connect] Falha ao iniciar:', error);
+    const message = publicWhatsAppError(error, WHATSAPP_PUBLIC_ERRORS.start);
     // F1.7: sessão em uso por outra instância é conflito, não falha do servidor.
     res.status(error instanceof SessionLockedError ? 409 : 500).json({ error: message });
   }
