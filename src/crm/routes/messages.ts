@@ -12,6 +12,8 @@ import { sha256Of } from '../media-integrity.js';
 import type { MediaKind, StoredConversation, StoredMediaAttachment } from '../types.js';
 import type { WhatsAppAccess } from './contacts.js';
 import { createIdempotencyCache, fingerprintOf, idempotent, type IdempotencyCache } from '../idempotency.js';
+import { createOutgoingMediaRegistry, newOutgoingMessageId, type OutgoingMediaRegistry } from '../outgoing-media.js';
+import { MEDIA_DIR_MODE, MEDIA_FILE_MODE } from '../media-integrity.js';
 
 export type MessageRoutesDeps = {
   whatsapp: WhatsAppAccess;
@@ -23,9 +25,11 @@ export type MessageRoutesDeps = {
   canViewConversation: (user: CrmUser, conversation: StoredConversation) => boolean;
   /** F1.7: envios repetidos com o mesmo Idempotency-Key não reenviam (src/crm/idempotency.ts). */
   idempotency?: IdempotencyCache;
+  /** F1.7: liga o anexo enviado ao eco da mensagem, sem baixar de novo (src/crm/outgoing-media.ts). */
+  outgoingMedia?: OutgoingMediaRegistry;
 };
 
-export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, canViewConversation, idempotency = createIdempotencyCache() }: MessageRoutesDeps) {
+export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, canViewConversation, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry() }: MessageRoutesDeps) {
   const router = express.Router();
   const sendOnce = idempotent(idempotency, 'send', req => fingerprintOf(req.body?.jid, req.body?.to, req.body?.text));
   const sendMediaOnce = idempotent(idempotency, 'send-media', req => fingerprintOf(req.query, req.get('content-type'), req.get('x-file-name'), req.get('x-caption'), Buffer.isBuffer(req.body) ? req.body : null));
@@ -60,17 +64,22 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
       const id = randomUUID();
       const storageName = id + extensionForIncomingMedia(kind, mimetype, originalName);
       const finalPath = path.join(MEDIA_DIR, storageName);
-      fs.mkdirSync(MEDIA_DIR, { recursive: true });
-      await fs.promises.writeFile(finalPath, buffer, { flag: 'wx' });
+      fs.mkdirSync(MEDIA_DIR, { recursive: true, mode: MEDIA_DIR_MODE });
+      await fs.promises.writeFile(finalPath, buffer, { flag: 'wx', mode: MEDIA_FILE_MODE });
       const stored: StoredMediaAttachment = { id, kind, originalName, mimetype, size: buffer.length, url: '/api/media/' + id, createdAt: new Date().toISOString(), storageName, sha256: sha256Of(buffer) };
+      // F1.7: o id da mensagem é escolhido aqui, e o anexo fica registrado para o eco que o
+      // Baileys emite do próprio envio: o recebimento usa este arquivo em vez de baixar outro.
+      const messageId = newOutgoingMessageId();
+      const unregister = outgoingMedia.register(messageId, stored);
       try {
         mediaFiles.set(id, stored);
         persistMediaIndex();
-        const sent = await whatsapp.socket()!.sendMessage(recipientJid, payload as any);
+        const sent = await whatsapp.socket()!.sendMessage(recipientJid, payload as any, { messageId });
         if (sent) cacheMessageForRetry(sent);
         if (!sent?.key?.id) throw new Error('O WhatsApp não confirmou o envio do arquivo.');
         return res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp', attachment: toPublicMediaAttachment(stored) });
       } catch (error) {
+        unregister();
         mediaFiles.delete(id);
         await fs.promises.rm(finalPath, { force: true }).catch(() => undefined);
         try { persistMediaIndex(); } catch (persistError) { console.error('[CRM][media] Falha ao reverter índice:', persistError); }

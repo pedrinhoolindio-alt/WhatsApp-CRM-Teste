@@ -33,7 +33,8 @@ import { createRecipientResolver } from './src/whatsapp/recipient.js';
 import { createIncomingHandlers } from './src/whatsapp/incoming.js';
 import { persistOrRevert, publicErrorMessage, StoreUnavailableError } from './src/crm/durable.js';
 import { readyHandler, healthDetailsHandler } from './src/ops/health.js';
-import { auditMediaStore, describeMediaAudit, type MediaAuditReport } from './src/crm/media-integrity.js';
+import { auditMediaStore, describeMediaAudit, unreferencedMedia, ensureMediaDirPrivate, type MediaAuditReport } from './src/crm/media-integrity.js';
+import { createOutgoingMediaRegistry } from './src/crm/outgoing-media.js';
 import { acquireSessionLock, SessionLockedError, SESSION_LOCK_HEARTBEAT_MS, type SessionLock } from './src/whatsapp/session-lock.js';
 import { readReconnectDelays, decideAfterClose, type ReconnectStopReason } from './src/whatsapp/reconnect.js';
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
@@ -297,12 +298,20 @@ loadContactsFile(CONTACTS_FILE, contacts);
 
 function persistMediaIndex() { persistMediaIndexFile(MEDIA_INDEX_FILE, mediaFiles); }
 
+// F1.7: pasta de anexos só do usuário do processo (0700). Se não der para garantir, não sobe.
+try {
+  if (ensureMediaDirPrivate(MEDIA_DIR)) console.warn('[CRM][media] Permissão da pasta de anexos restringida para 0700.');
+} catch (error) {
+  console.error('[CRM][media]', (error as Error).message);
+  process.exit(1);
+}
+
 loadMediaIndexFile(MEDIA_INDEX_FILE, MEDIA_DIR, mediaFiles);
 
 // F1.6: auditoria dos anexos na partida, em segundo plano (não atrasa a subida). Anexos antigos
 // ganham hash; ausentes e corrompidos ficam no relatório de /api/storage/status.
 let mediaAudit: MediaAuditReport | null = null;
-void auditMediaStore(MEDIA_DIR, mediaFiles).then(({ report, hashes }) => {
+const mediaAuditDone = auditMediaStore(MEDIA_DIR, mediaFiles).then(({ report, hashes }) => {
   const filled: StoredMediaAttachment[] = [];
   for (const [id, sha256] of hashes) {
     const media = mediaFiles.get(id);
@@ -322,6 +331,8 @@ void auditMediaStore(MEDIA_DIR, mediaFiles).then(({ report, hashes }) => {
   if (report.missing.length || report.corrupt.length) console.error('[CRM][media] Auditoria encontrou anexos com problema:', summary);
   else console.log('[CRM][media] Auditoria de anexos concluída:', summary);
 }).catch(error => console.error('[CRM][media] Auditoria de anexos falhou:', (error as Error)?.message));
+// F1.7: anexos enviados pelo CRM, para o eco da própria mensagem não baixar uma segunda cópia.
+const outgoingMedia = createOutgoingMediaRegistry();
 
 // Cópia para as planilhas do OneDrive (só com CRM_STORAGE_BACKEND=planilhas).
 // Os arquivos locais continuam sendo a fonte principal nesta etapa; o espelho lê este
@@ -350,7 +361,11 @@ function timeFromIso(iso: string) {
   return Number.isFinite(at) ? formatTime(at) : '';
 }
 
+// F1.7: o histórico lido das planilhas só é completo longe do limite de linhas do fluxo.
+let restoredNearRowLimit = false;
+
 function applyRestoredHistory(result: RestoreResult) {
+  restoredNearRowLimit = result.nearRowLimit;
   // Atribuição/status só vêm da planilha se o arquivo local não tiver nada para a conversa
   // (ex.: pasta de dados perdida). O arquivo local continua mandando quando existe.
   const assignmentsChanged = restoreMissingAssignments(assignments, result.conversations) > 0;
@@ -382,7 +397,7 @@ const resolveRecipientJidFromPhone = createRecipientResolver({ socket: () => soc
 
 const { processIncomingMessage } = createIncomingHandlers({
   mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations,
-  processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger
+  processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia
 });
 
 async function getBaileysVersion(): Promise<[number, number, number]> {
@@ -786,7 +801,7 @@ app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewCon
 
 const whatsappAccess = { socket: () => sock, connected: () => isConnected };
 app.use(contactRoutes({ whatsapp: whatsappAccess, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent }));
-app.use(messageRoutes({ whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, canViewConversation }));
+app.use(messageRoutes({ whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, canViewConversation, outgoingMedia }));
 
 io.use(async (socket, next) => {
   try {
@@ -841,6 +856,15 @@ async function startServer() {
       })
       : Promise.resolve();
     restored.finally(() => storage.mirror?.start());
+    // F1.7: depois da leitura das planilhas e da auditoria, conta anexos do índice que nenhuma
+    // mensagem usa. Só informa (status de administrador); nada é apagado.
+    void Promise.all([restored, mediaAuditDone]).then(() => {
+      if (!mediaAudit) return;
+      mediaAudit.unreferenced = unreferencedMedia(mediaFiles, conversations.values(), {
+        historyComplete: restoreStatus.state === 'ok' && !restoredNearRowLimit
+      });
+      if (mediaAudit.unreferenced.count) console.warn('[CRM][media] Anexos no índice sem mensagem que os use:', { count: mediaAudit.unreferenced.count });
+    });
     // Libera a trava do espelho ao sair; se o processo morrer sem isso, a próxima partida
     // detecta que o dono da trava não existe mais.
     process.once('exit', () => storage.mirror?.stop());

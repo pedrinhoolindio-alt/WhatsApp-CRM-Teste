@@ -5,7 +5,8 @@ import path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import { once } from 'events';
 import type { PublicMediaAttachment, StoredConversation, StoredContact, StoredMediaAttachment } from '../crm/types.js';
-import { trackPartialFile } from '../crm/media-integrity.js';
+import { trackPartialFile, MEDIA_DIR_MODE, MEDIA_FILE_MODE } from '../crm/media-integrity.js';
+import type { OutgoingMediaRegistry } from '../crm/outgoing-media.js';
 import { phoneFromJid, formatTime, messageTimestampMs, extractText, getIncomingMediaDescriptor, toPublicMediaAttachment, isViewOnceMessage, isEphemeralMessage } from './messages.js';
 
 export type IncomingDeps = {
@@ -20,9 +21,11 @@ export type IncomingDeps = {
   /** downloadMediaMessage do Baileys. */
   downloadMediaMessage: (message: any, type: 'stream', options: object, ctx: any) => Promise<any>;
   baileysLogger: any;
+  /** F1.7: anexos enviados pelo CRM, para o eco da própria mensagem não baixar de novo. */
+  outgoingMedia?: OutgoingMediaRegistry;
 };
 
-export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations, processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger }: IncomingDeps) {
+export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations, processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia }: IncomingDeps) {
   async function downloadIncomingAttachment(message: any, currentSocket: any): Promise<PublicMediaAttachment | undefined> {
     const descriptor = getIncomingMediaDescriptor(message);
     if (!descriptor) return undefined;
@@ -32,7 +35,7 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
     const tempPath = path.join(MEDIA_DIR, id + '.part');
     const finalPath = path.join(MEDIA_DIR, storageName);
 
-    fs.mkdirSync(MEDIA_DIR, { recursive: true });
+    fs.mkdirSync(MEDIA_DIR, { recursive: true, mode: MEDIA_DIR_MODE });
     // F1.6: a auditoria de anexos não apaga este .part enquanto o download estiver ativo.
     const releasePartial = trackPartialFile(path.basename(tempPath));
     try {
@@ -52,7 +55,7 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
         }
       );
 
-      const output = fs.createWriteStream(tempPath, { flags: 'wx' });
+      const output = fs.createWriteStream(tempPath, { flags: 'wx', mode: MEDIA_FILE_MODE });
       let totalBytes = 0;
       const hash = createHash('sha256');
 
@@ -213,6 +216,19 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
       }
 
       if (!mediaDescriptor) return;
+
+      // F1.7: eco de um arquivo que o próprio CRM enviou. O arquivo já está salvo e no índice;
+      // liga a mensagem a ele em vez de baixar uma segunda cópia.
+      const sentMedia = item.key.fromMe ? outgoingMedia?.take(messageId) : undefined;
+      if (sentMedia && mediaFiles.get(sentMedia.id) === sentMedia) {
+        const savedMessage = conversation.messages.find(saved => saved.id === messageId);
+        if (!savedMessage) return;
+        const attachment = toPublicMediaAttachment(sentMedia);
+        savedMessage.attachment = attachment;
+        delete savedMessage.attachmentError;
+        emitConversationEvent('whatsapp:message-updated', { chatId: jid, id: messageId, attachment }, jid);
+        return;
+      }
 
       try {
         const attachment = await downloadIncomingAttachment(item, currentSocket);
