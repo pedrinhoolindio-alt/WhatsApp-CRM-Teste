@@ -20,6 +20,7 @@ import { createServer as createViteServer } from 'vite';
 import { readStorageConfig, describeStorageConfig } from './src/storage/config.js';
 import { createStorageRuntime } from './src/storage/bootstrap.js';
 import { storageStatusHandler } from './src/storage/status-route.js';
+import { readAllowedOrigins, isAllowedOrigin, originGuard, securityHeaders } from './src/security/http-security.js';
 import { restrictTree, whatsappStatusHandler, emitToAdmins, sanitizeExternalError } from './src/whatsapp/hardening.js';
 import type { MirrorSnapshot } from './src/storage/spreadsheet-mirror.js';
 import { assertOwnerAuthForStartup, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, activeUserById, type CrmUser } from './src/auth.js';
@@ -39,8 +40,15 @@ const baileysLogger = P({ level: 'silent' });
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
+app.disable('x-powered-by');
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: true, credentials: true } });
+// F1.3 (R9/S6): nenhuma origem externa liberada por padrão; extras só por CRM_ALLOWED_ORIGINS.
+const ALLOWED_ORIGINS = readAllowedOrigins();
+const io = new Server(server, {
+  cors: { origin: [...ALLOWED_ORIGINS], credentials: true },
+  // WebSocket não passa por CORS: a origem é conferida aqui, antes de qualquer autenticação.
+  allowRequest: (req, callback) => callback(null, isAllowedOrigin(req.headers.origin, req, ALLOWED_ORIGINS))
+});
 
 // Atrás de proxy reverso, CRM_TRUST_PROXY = número de proxies confiáveis na frente do servidor
 // (ex.: 1). Vazio/0 = conexão direta: o X-Forwarded-For é ignorado e não pode ser forjado.
@@ -49,7 +57,9 @@ if (!Number.isInteger(TRUST_PROXY_HOPS) || TRUST_PROXY_HOPS < 0 || TRUST_PROXY_H
   throw new Error('CRM_TRUST_PROXY deve ser um número inteiro de 0 a 5.');
 }
 if (TRUST_PROXY_HOPS > 0) app.set('trust proxy', TRUST_PROXY_HOPS);
-app.use(cors());
+app.use(securityHeaders(process.env.NODE_ENV === 'production'));
+app.use(cors({ origin: (origin, callback) => callback(null, Boolean(origin && ALLOWED_ORIGINS.has(origin))), credentials: true }));
+app.use('/api', originGuard(ALLOWED_ORIGINS));
 app.use(express.json({ limit: '1mb' }));
 
 // O bypass nunca é inferido de NODE_ENV: exige opt-in explícito e é proibido em produção.
