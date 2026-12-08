@@ -12,7 +12,8 @@ Protótipo de painel de atendimento WhatsApp com interface web, QR Code, recebim
 - Armazenamento local dos anexos recebidos, separado da sessão do WhatsApp.
 - Envio de mensagens de texto.
 - Sessão local em `.baileys_auth/`.
-- Armazenamento temporário das conversas em memória.
+- Contatos, atribuições e índice de anexos persistidos em arquivos locais; conversas e mensagens mantidas em memória.
+- Espelho opcional de contatos, conversas, mensagens e anexos no OneDrive/Excel via Power Automate, com restauração do histórico na partida quando configurado.
 
 ## Requisitos
 
@@ -71,7 +72,7 @@ Cadastro de usuários (`POST /api/users`) e transferência para outros atendente
 ## Limitações conhecidas do MVP
 
 - Apenas uma sessão/aparelho WhatsApp.
-- Sem banco de dados: conversas em memória são perdidas ao reiniciar.
+- Sem banco transacional. Conversas e mensagens ficam em memória; se o espelho OneDrive/Excel não estiver habilitado e sincronizado, o histórico pode ser perdido ao reiniciar.
 - Envio de anexos pelo CRM limitado a 50 MB por arquivo; depende de backend Node.js persistente e WhatsApp conectado.
 - Limite padrão de recebimento: 50 MB por anexo (configurável por WHATSAPP_MAX_INCOMING_MEDIA_MB).
 - O MVP recebe anexos em conversas individuais; mensagens de grupos não são processadas.
@@ -80,7 +81,7 @@ Cadastro de usuários (`POST /api/users`) e transferência para outros atendente
 - As rotas `/api` e o Socket.IO exigem sessão autenticada. O endpoint `/api/health` permanece público. O servidor ainda precisa ser publicado somente atrás de HTTPS e controles de rede adequados.
 - O `postinstall` aplica uma correção local de propagação de erros no stream de download do Baileys `7.0.0-rc14`; ao atualizar o Baileys, revise esse patch e a execução do script.
 - Atribuição de conversas, ação de assumir atendimento, transferência por supervisores/administradores, status do atendimento e filtragem da caixa de entrada por responsável estão disponíveis nesta etapa. As atribuições são salvas em `data/conversation-assignments.json`.
-- O histórico completo de conversas e mensagens ainda permanece em memória e se perde ao reiniciar o servidor. Portanto, este incremento não deve ser considerado pronto para operação produtiva até a migração para banco de dados persistente e a validação de concorrência/segurança.
+- Conversas e mensagens permanecem em memória durante a execução. Com `CRM_STORAGE_BACKEND=planilhas`, o CRM restaura na partida o histórico previamente sincronizado para Excel/OneDrive; essa cópia é assíncrona, limitada a 5.000 linhas por tabela e não substitui banco transacional nem backup testado.
 - O QR Code e a sessão dependem do tempo de vida do servidor.
 
 ## Atenção
@@ -88,3 +89,14 @@ Cadastro de usuários (`POST /api/users`) e transferência para outros atendente
 Baileys é uma biblioteca não oficial que se conecta ao WhatsApp Web. O uso pode estar sujeito a alterações técnicas e às regras do WhatsApp. Use apenas um número de teste e respeite os termos aplicáveis. Não coloque dados reais de clientes neste protótipo.
 
 Nunca faça commit da pasta `.baileys_auth`, do diretório `data/` nem compartilhe os arquivos de sessão ou anexos recebidos.
+
+## Arquitetura e fontes da verdade
+
+O CRM **não usa Firebase nem Firestore**. A persistência atual é híbrida: arquivos locais, estado em memória e um espelho opcional no OneDrive/Excel via Power Automate. O espelho não é a fonte primária nem um banco transacional.
+
+- [ADR-001 — Fontes da verdade e persistência atual](docs/decisoes/ADR-001-fontes-da-verdade.md)
+- [Matriz de fontes da verdade e recuperação](docs/arquitetura/fontes-da-verdade.md)
+- [Detalhes do espelho OneDrive/Excel](docs/arquitetura/planilhas-onedrive.md)
+- [Roadmap F1.5 a F1.9](docs/roadmap-f1.5-f1.9.md)
+
+A configuração padrão é `CRM_STORAGE_BACKEND=legacy`; o espelho só é ativado explicitamente com `CRM_STORAGE_BACKEND=planilhas`. Consulte a matriz antes de alterar persistência, retenção ou recuperação.
