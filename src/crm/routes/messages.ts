@@ -12,6 +12,7 @@ import { sha256Of } from '../media-integrity.js';
 import type { MediaKind, StoredConversation, StoredMediaAttachment } from '../types.js';
 import type { WhatsAppAccess } from './contacts.js';
 import { createIdempotencyCache, fingerprintOf, idempotent, type IdempotencyCache } from '../idempotency.js';
+import { createConversationAliases, type ConversationAliases } from '../../whatsapp/conversation-identity.js';
 import { createOutgoingMediaRegistry, newOutgoingMessageId, type OutgoingMediaRegistry } from '../outgoing-media.js';
 import { MEDIA_DIR_MODE, MEDIA_FILE_MODE } from '../media-integrity.js';
 
@@ -27,9 +28,11 @@ export type MessageRoutesDeps = {
   idempotency?: IdempotencyCache;
   /** F1.7: liga o anexo enviado ao eco da mensagem, sem baixar de novo (src/crm/outgoing-media.ts). */
   outgoingMedia?: OutgoingMediaRegistry;
+  /** F1.7: o endereço usado no envio passa a apontar para a conversa (PN/LID). */
+  conversationAliases?: ConversationAliases;
 };
 
-export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, canViewConversation, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry() }: MessageRoutesDeps) {
+export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, canViewConversation, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry(), conversationAliases = createConversationAliases() }: MessageRoutesDeps) {
   const router = express.Router();
   const sendOnce = idempotent(idempotency, 'send', req => fingerprintOf(req.body?.jid, req.body?.to, req.body?.text));
   const sendMediaOnce = idempotent(idempotency, 'send-media', req => fingerprintOf(req.query, req.get('content-type'), req.get('x-file-name'), req.get('x-caption'), Buffer.isBuffer(req.body) ? req.body : null));
@@ -59,6 +62,8 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
       else return res.status(422).json({ error: 'Esta conversa não possui um destinatário válido para envio.' });
       const linkedConversation = [...conversations.values()].find(conversation => conversation.id === requestedJid || (digits && conversation.phone.replace(/\D/g, '') === digits));
       if (!linkedConversation || !canViewConversation(actor, linkedConversation)) return res.status(403).json({ error: 'Você não tem acesso a este atendimento.' });
+      // F1.7: o eco do envio (e as respostas) por este endereço entram nesta conversa.
+      conversationAliases.link(recipientJid, linkedConversation.id);
       const buffer = req.body as Buffer;
       const payload: Record<string, any> = kind === 'image' ? { image: buffer, mimetype, ...(caption ? { caption } : {}) } : kind === 'video' ? { video: buffer, mimetype, ...(caption ? { caption } : {}) } : kind === 'audio' ? { audio: buffer, mimetype, ptt: false } : { document: buffer, mimetype, fileName: originalName, ...(caption ? { caption } : {}) };
       const id = randomUUID();
@@ -122,6 +127,8 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
 
       const linkedConversation = [...conversations.values()].find(conversation => conversation.id === requested || (digits && conversation.phone.replace(/\D/g, '') === digits));
       if (!linkedConversation || !canViewConversation(actor, linkedConversation)) return res.status(403).json({ error: 'Você não tem acesso a este atendimento.' });
+      // F1.7: o eco do envio (e as respostas) por este endereço entram nesta conversa.
+      conversationAliases.link(recipientJid, linkedConversation.id);
 
       console.log('[WhatsApp][send] Resolved recipient', {
         source: requested.endsWith('@lid') ? 'saved-lid' : digits.length > 0 ? 'phone-mapping' : 'saved-jid',
