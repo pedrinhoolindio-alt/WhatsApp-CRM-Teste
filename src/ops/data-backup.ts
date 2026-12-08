@@ -78,10 +78,59 @@ function writePrivate(file: string, content: Buffer | string) {
   }
 }
 
+/** Pasta que precisa estar vazia ou não existir. Link simbólico nunca é aceito (lstat, sem seguir). */
 function requireEmptyOrMissing(dir: string, what: string) {
-  if (!fs.existsSync(dir)) return;
-  if (!fs.statSync(dir).isDirectory() || fs.readdirSync(dir).length) {
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+    throw error;
+  }
+  if (stat.isSymbolicLink()) throw new BackupError(`${what} é um link simbólico: ${dir}. Use o caminho real. Nada foi alterado.`);
+  if (!stat.isDirectory() || fs.readdirSync(dir).length) {
     throw new BackupError(`${what} já existe e não está vazia: ${dir}. Nada foi alterado.`);
+  }
+}
+
+/**
+ * Caminho do manifest validado de forma independente do sistema: só segmentos simples
+ * separados por "/", sem "\\", NUL, ":" (unidade do Windows ou fluxo alternativo), sem
+ * começar por "/" (absoluto ou UNC) e sem ".", ".." ou segmento vazio.
+ */
+export function isSafeManifestPath(value: unknown): value is string {
+  if (typeof value !== 'string' || !value || value.length > 1024) return false;
+  if (/[\\\0:]/.test(value) || value.startsWith('/')) return false;
+  return value.split('/').every(part => part && part !== '.' && part !== '..');
+}
+
+/**
+ * Caminho de um arquivo do backup, conferindo cada componente com lstat: nenhum diretório
+ * intermediário nem o arquivo final pode ser link simbólico; o final precisa ser arquivo comum.
+ * Devolve null se algo não confere ou não existe.
+ */
+function regularBackupFile(root: string, relative: string): { full: string; stat: fs.Stats } | null {
+  const parts = relative.split('/');
+  let current = root;
+  for (let index = 0; index < parts.length; index++) {
+    current = path.join(current, parts[index]);
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(current); } catch { return null; }
+    if (stat.isSymbolicLink()) return null;
+    if (index < parts.length - 1 ? !stat.isDirectory() : !stat.isFile()) return null;
+    if (index === parts.length - 1) return { full: current, stat };
+  }
+  return null;
+}
+
+/** Lê um arquivo do backup sem seguir link no componente final (O_NOFOLLOW). */
+function readBackupFile(full: string) {
+  const descriptor = fs.openSync(full, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    if (!fs.fstatSync(descriptor).isFile()) throw new BackupError('Arquivo do backup não é um arquivo comum.');
+    return fs.readFileSync(descriptor);
+  } finally {
+    fs.closeSync(descriptor);
   }
 }
 
@@ -120,32 +169,33 @@ function readManifest(backupDir: string): BackupManifest {
   }
   if (manifest?.format !== BACKUP_FORMAT || !Array.isArray(manifest.files)) throw new BackupError('manifest.json com formato desconhecido.');
   for (const file of manifest.files) {
-    const valid = typeof file?.path === 'string' && file.path && !file.path.split('/').some((part: string) => !part || part === '.' || part === '..')
-      && !path.isAbsolute(file.path) && Number.isSafeInteger(file.size) && file.size >= 0 && /^[0-9a-f]{64}$/.test(file.sha256);
+    const valid = isSafeManifestPath(file?.path) && Number.isSafeInteger(file.size) && file.size >= 0 && /^[0-9a-f]{64}$/.test(file.sha256);
     if (!valid) throw new BackupError('manifest.json com registro inválido.');
   }
   return manifest as BackupManifest;
 }
 
-export type BackupProblem = { path: string; problem: 'missing' | 'size' | 'hash' | 'extra' | 'whatsapp_session' };
+export type BackupProblem = { path: string; problem: 'missing' | 'size' | 'hash' | 'extra' | 'whatsapp_session' | 'symlink' | 'not_regular' };
 
 /** Confere o backup contra o manifest: arquivos ausentes, alterados, sobrando ou sessão do WhatsApp. */
 export function verifyBackup(backupDir: string): { manifest: BackupManifest; problems: BackupProblem[] } {
-  const manifest = readManifest(backupDir);
+  // Raiz real do backup: tudo abaixo dela é conferido com lstat, sem seguir links.
+  const root = fs.realpathSync(backupDir);
+  const manifest = readManifest(root);
   const problems: BackupProblem[] = [];
   const expected = new Set(manifest.files.map(file => file.path));
   for (const file of manifest.files) {
-    const full = path.join(backupDir, ...file.path.split('/'));
-    let stat: fs.Stats;
-    try { stat = fs.lstatSync(full); } catch { problems.push({ path: file.path, problem: 'missing' }); continue; }
-    if (!stat.isFile()) { problems.push({ path: file.path, problem: 'missing' }); continue; }
-    if (stat.size !== file.size) { problems.push({ path: file.path, problem: 'size' }); continue; }
-    if (createHash('sha256').update(fs.readFileSync(full)).digest('hex') !== file.sha256) problems.push({ path: file.path, problem: 'hash' });
+    const found = regularBackupFile(root, file.path);
+    if (!found) { problems.push({ path: file.path, problem: 'missing' }); continue; }
+    if (found.stat.size !== file.size) { problems.push({ path: file.path, problem: 'size' }); continue; }
+    if (createHash('sha256').update(readBackupFile(found.full)).digest('hex') !== file.sha256) problems.push({ path: file.path, problem: 'hash' });
   }
   const walk = (dir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
-      const relative = path.relative(backupDir, full).split(path.sep).join('/');
+      const relative = path.relative(root, full).split(path.sep).join('/');
+      if (entry.isSymbolicLink()) { problems.push({ path: relative, problem: 'symlink' }); continue; }
+      if (!entry.isDirectory() && !entry.isFile()) { problems.push({ path: relative, problem: 'not_regular' }); continue; }
       if (entry.isDirectory()) {
         if (isWhatsAppSessionDir(full)) { problems.push({ path: relative, problem: 'whatsapp_session' }); continue; }
         walk(full);
@@ -154,7 +204,7 @@ export function verifyBackup(backupDir: string): { manifest: BackupManifest; pro
       }
     }
   };
-  walk(backupDir);
+  walk(root);
   return { manifest, problems };
 }
 
@@ -164,22 +214,31 @@ export function verifyBackup(backupDir: string): { manifest: BackupManifest; pro
  */
 export function restoreBackup({ backupDir, dataDir }: { backupDir: string; dataDir: string }): BackupManifest {
   requireEmptyOrMissing(dataDir, 'A pasta de dados de destino');
-  const { manifest, problems } = verifyBackup(backupDir);
+  const root = fs.realpathSync(backupDir);
+  const { manifest, problems } = verifyBackup(root);
   if (problems.length) {
     throw new BackupError(`Backup não confere (${problems.length} problema(s): ${problems.slice(0, 5).map(p => `${p.path} ${p.problem}`).join(', ')}). Nada foi restaurado.`);
   }
-  const staging = `${path.resolve(dataDir)}.restaurando-${process.pid}`;
-  fs.rmSync(staging, { recursive: true, force: true });
+  // A pasta-mãe do destino é resolvida para o caminho real; o destino em si não pode ser link.
+  const parent = path.dirname(path.resolve(dataDir));
+  fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const target = path.join(fs.realpathSync(parent), path.basename(path.resolve(dataDir)));
+  // Pasta temporária nova e exclusiva desta execução (mkdtemp): nunca reaproveita nem apaga
+  // uma pasta que já existia.
+  const staging = fs.mkdtempSync(`${target}.restaurando-`);
   try {
     for (const file of manifest.files) {
-      const content = fs.readFileSync(path.join(backupDir, ...file.path.split('/')));
+      const found = regularBackupFile(root, file.path);
+      if (!found) throw new BackupError(`Arquivo sumiu ou virou link durante a restauração: ${file.path}. Nada foi restaurado.`);
+      const content = readBackupFile(found.full);
       // Confere de novo o que foi lido, para não restaurar algo trocado depois da verificação.
       if (createHash('sha256').update(content).digest('hex') !== file.sha256) throw new BackupError(`Arquivo mudou durante a restauração: ${file.path}. Nada foi restaurado.`);
       writePrivate(path.join(staging, ...file.path.split('/')), content);
     }
-    fs.mkdirSync(staging, { recursive: true, mode: 0o700 });
-    if (fs.existsSync(dataDir)) fs.rmdirSync(dataDir); // vazia (conferido acima)
-    fs.renameSync(staging, dataDir);
+    fs.chmodSync(staging, 0o700);
+    requireEmptyOrMissing(target, 'A pasta de dados de destino');
+    // rename sobre uma pasta vazia é permitido; se alguém gravou nela no meio, falha (ENOTEMPTY).
+    fs.renameSync(staging, target);
   } catch (error) {
     fs.rmSync(staging, { recursive: true, force: true });
     throw error;

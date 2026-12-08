@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createBackup, verifyBackup, restoreBackup, BackupError, MANIFEST_NAME } from '../src/ops/data-backup.ts';
+import { createBackup, verifyBackup, restoreBackup, isSafeManifestPath, BackupError, MANIFEST_NAME } from '../src/ops/data-backup.ts';
 import { startServer, json } from './helpers/server.mjs';
 
 const MEDIA_ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
@@ -117,6 +117,75 @@ describe('F1.6 — conferência do backup', () => {
       assert.throws(() => verifyBackup(root), /formato desconhecido/);
       write(path.join(root, MANIFEST_NAME), JSON.stringify({ format: 1, files: [{ path: '../fora.json', size: 1, sha256: sha('x') }] }));
       assert.throws(() => verifyBackup(root), /registro inválido/);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe('F1.6 — links simbólicos e caminhos no backup', () => {
+  test('diretório intermediário ou arquivo do backup trocado por link é acusado e não restaura', () => {
+    const root = tmp();
+    try {
+      const dataDir = path.join(root, 'data');
+      seedData(dataDir);
+      const backup = path.join(root, 'backup');
+      createBackup({ dataDir, target: backup });
+      // Cópia idêntica fora do backup; o diretório media do backup vira link para ela.
+      const outside = path.join(root, 'fora');
+      fs.cpSync(path.join(backup, 'media'), outside, { recursive: true });
+      fs.rmSync(path.join(backup, 'media'), { recursive: true });
+      fs.symlinkSync(outside, path.join(backup, 'media'));
+      let problems = verifyBackup(backup).problems.map(p => `${p.path} ${p.problem}`).sort();
+      assert.deepEqual(problems, ['media symlink', `media/${MEDIA_ID}.jpg missing`]);
+      assert.throws(() => restoreBackup({ backupDir: backup, dataDir: path.join(root, 'r1') }), /não confere/);
+      assert.equal(fs.existsSync(path.join(root, 'r1')), false);
+
+      // Arquivo final trocado por link (mesmo conteúdo).
+      fs.rmSync(path.join(backup, 'media'));
+      fs.cpSync(outside, path.join(backup, 'media'), { recursive: true });
+      fs.copyFileSync(path.join(backup, 'contacts.json'), path.join(outside, 'contacts.json'));
+      fs.rmSync(path.join(backup, 'contacts.json'));
+      fs.symlinkSync(path.join(outside, 'contacts.json'), path.join(backup, 'contacts.json'));
+      problems = verifyBackup(backup).problems.map(p => `${p.path} ${p.problem}`).sort();
+      assert.deepEqual(problems, ['contacts.json missing', 'contacts.json symlink']);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test('caminhos do manifest maliciosos em qualquer sistema são recusados', () => {
+    for (const bad of ['C:/x.json', 'C:\\x.json', '\\\\srv\\share\\x', 'a\\..\\x', 'a\u0000b', '/abs.json', '//unc/x', 'a//b', './a', 'a/../b', 'dados.json:fluxo', '']) {
+      assert.equal(isSafeManifestPath(bad), false, JSON.stringify(bad));
+    }
+    for (const good of ['contacts.json', 'media/0f8fad5b.jpg', 'a b/ç.json']) assert.equal(isSafeManifestPath(good), true, good);
+    const root = tmp();
+    try {
+      write(path.join(root, MANIFEST_NAME), JSON.stringify({ format: 1, files: [{ path: 'C:\\Windows\\x', size: 1, sha256: sha('x') }] }));
+      assert.throws(() => verifyBackup(root), /registro inválido/);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test('destino da restauração ou do backup que é link é recusado; pasta temporária alheia não é apagada', () => {
+    const root = tmp();
+    try {
+      const dataDir = path.join(root, 'data');
+      seedData(dataDir);
+      const backup = path.join(root, 'backup');
+      createBackup({ dataDir, target: backup });
+
+      const emptyReal = path.join(root, 'vazia-real');
+      fs.mkdirSync(emptyReal);
+      fs.symlinkSync(emptyReal, path.join(root, 'link-vazia'));
+      assert.throws(() => restoreBackup({ backupDir: backup, dataDir: path.join(root, 'link-vazia') }), /link simbólico/);
+      assert.deepEqual(fs.readdirSync(emptyReal), []);
+      fs.symlinkSync(path.join(root, 'fora-inexistente'), path.join(root, 'link-fora'));
+      assert.throws(() => restoreBackup({ backupDir: backup, dataDir: path.join(root, 'link-fora') }), /link simbólico/);
+      assert.equal(fs.existsSync(path.join(root, 'fora-inexistente')), false);
+      assert.throws(() => createBackup({ dataDir, target: path.join(root, 'link-vazia') }), /link simbólico/);
+
+      // Uma pasta com o nome antigo de staging (por PID) é de outra execução: fica intacta.
+      const foreign = path.join(root, `r.restaurando-${process.pid}`);
+      write(path.join(foreign, 'nao-apagar.txt'), 'x');
+      restoreBackup({ backupDir: backup, dataDir: path.join(root, 'r') });
+      assert.equal(fs.readFileSync(path.join(foreign, 'nao-apagar.txt'), 'utf8'), 'x');
+      assert.deepEqual(fs.readdirSync(root).filter(name => name.startsWith('r.restaurando-')), [`r.restaurando-${process.pid}`]);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 });

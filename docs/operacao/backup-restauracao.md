@@ -22,7 +22,8 @@ npm run data:restore -- /caminho/backup-2026-12-08 /caminho/data-nova
 
 - O backup é uma pasta comum com os arquivos e um `manifest.json` (caminho, tamanho e SHA-256). Os arquivos são gravados com permissão 0600.
 - **O backup pode ser feito com o CRM ligado.** As gravações do CRM são atômicas, e os índices são copiados antes dos anexos. Um anexo que chega durante a cópia vira, no máximo, um arquivo sem índice. Nunca fica um índice apontando para um arquivo ausente.
-- **A restauração nunca sobrescreve.** O destino precisa estar vazio ou não existir. Tudo é conferido antes de qualquer gravação. A pasta é montada ao lado e só troca de nome no fim, então ou tudo é restaurado ou nada é. Um backup alterado, incompleto ou com sessão do WhatsApp é recusado.
+- **Links simbólicos não são aceitos:** na origem, em qualquer pasta ou arquivo dentro do backup, no destino da restauração e no destino do backup. Os caminhos do manifest são validados do mesmo jeito em qualquer sistema: não aceitam `\`, NUL, `:`, unidade do Windows, UNC, `.` ou `..`.
+- **A restauração nunca sobrescreve.** O destino precisa estar vazio ou não existir. Tudo é conferido antes de qualquer gravação. A pasta é montada numa pasta temporária exclusiva, criada ao lado, e só troca de nome no fim, então ou tudo é restaurado ou nada é. Uma pasta temporária de outra execução nunca é apagada. Um backup alterado, incompleto ou com sessão do WhatsApp é recusado.
 
 ## Restaurar em produção (roteiro, quando houver deploy)
 
