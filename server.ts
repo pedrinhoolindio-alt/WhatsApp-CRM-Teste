@@ -42,7 +42,10 @@ import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessa
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import { formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
 import { publicWhatsAppError, WHATSAPP_PUBLIC_ERRORS } from './src/whatsapp/public-error.js';
-import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, type CrmUser } from './src/auth.js';
+import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, login as loginUser, logout as logoutUser, whoAmI, listUsers, createUser, currentUser, verifyOwnerReauth, type CrmUser } from './src/auth.js';
+import { UsersStore } from './src/accounts/users-store.js';
+import { accountRoutes } from './src/accounts/routes.js';
+import { AuditLog } from './src/ops/audit-log.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
 // usuário do serviço: arquivos 0600 e pastas 0700.
@@ -802,6 +805,12 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
   res.json({ ok: true });
 });
 
+// F1.8 (ADR-002, PR 2b): contas dos atendentes, geridas só pelo administrador geral. O
+// arquivo é lido na partida: corrompido ou fora do schema, o CRM não sobe (falha fechada).
+// As contas ainda não fazem login (PR 3).
+const usersStore = new UsersStore(path.join(DATA_DIR, 'users.json'), { ownerEmail: process.env.CRM_OWNER_EMAIL || '' });
+const auditLog = new AuditLog(path.join(DATA_DIR, 'audit'));
+app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth }));
 app.use(conversationRoutes({ conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations }));
 app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation }));
 

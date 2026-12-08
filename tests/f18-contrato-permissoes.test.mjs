@@ -326,7 +326,7 @@ describe('prévia da fila', () => {
 
 describe('o contrato cobre o código', () => {
   test('toda rota /api registrada está no contrato, e vice-versa', () => {
-    const files = ['server.ts', ...fs.readdirSync('src/crm/routes').map(f => path.join('src/crm/routes', f))];
+    const files = ['server.ts', 'src/accounts/routes.ts', ...fs.readdirSync('src/crm/routes').map(f => path.join('src/crm/routes', f))];
     const found = new Set();
     for (const file of files) {
       const source = fs.readFileSync(file, 'utf8');
@@ -336,7 +336,7 @@ describe('o contrato cobre o código', () => {
   });
 
   test('todo evento emitido pelo servidor está no contrato, e vice-versa', () => {
-    const files = ['server.ts', ...['src/crm', 'src/crm/routes', 'src/whatsapp'].flatMap(dir => fs.readdirSync(dir).filter(f => f.endsWith('.ts')).map(f => path.join(dir, f)))];
+    const files = ['server.ts', ...['src/crm', 'src/crm/routes', 'src/whatsapp', 'src/accounts'].flatMap(dir => fs.readdirSync(dir).filter(f => f.endsWith('.ts')).map(f => path.join(dir, f)))];
     const found = new Set();
     for (const file of files) {
       const source = fs.readFileSync(file, 'utf8');

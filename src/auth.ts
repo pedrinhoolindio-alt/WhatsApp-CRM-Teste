@@ -273,6 +273,43 @@ export async function login(req: Request, res: Response) {
   return res.json({ user: ownerConfig.user });
 }
 
+export type ReauthResult = { ok: true } | { ok: false; status: 401 | 429 | 503; error: string; retryAfter?: number };
+
+/**
+ * F1.8 (ADR-002, seção 2): o proprietário confirma de novo a senha e o código do autenticador
+ * antes de operações sensíveis de conta. Mesmo limite de tentativas do login (por origem) e
+ * o mesmo registro anti-repetição do código: um código usado no login não serve aqui, nem o
+ * contrário. Não cria nem derruba sessão.
+ */
+export function verifyOwnerReauth(req: Request): ReauthResult {
+  if (!ownerConfig.ok) return { ok: false, status: 503, error: 'Acesso do proprietário não configurado neste servidor.' };
+  const now = Date.now();
+  const key = clientKey(req);
+  const wait = retryAfterSeconds(key, now);
+  if (wait > 0) return { ok: false, status: 429, error: `Muitas tentativas. Tente de novo em ${wait} segundos.`, retryAfter: wait };
+  const password = typeof req.body?.confirmPassword === 'string' ? req.body.confirmPassword : '';
+  const code = typeof req.body?.confirmCode === 'string' ? req.body.confirmCode : '';
+  // Pedido sem nenhuma confirmação não é um palpite de senha: responde 401 sem contar no limite.
+  if (!password && !code) return { ok: false, status: 401, error: ownerConfig.totp ? 'Confirme sua senha e o código do autenticador.' : 'Confirme sua senha.' };
+  const passwordOk = verifyOwnerPassword(password, ownerConfig.password);
+  const totpStep = ownerConfig.totp ? verifyTotp(code, ownerConfig.totp, now, lastTotpStep) : null;
+  const totpOk = !ownerConfig.totp || totpStep !== null;
+  if (!passwordOk || !totpOk) {
+    registerFailure(key, now);
+    return { ok: false, status: 401, error: ownerConfig.totp ? 'Senha ou código de confirmação inválidos.' : 'Senha de confirmação inválida.' };
+  }
+  if (totpStep !== null) {
+    try {
+      persistLastTotpStep(totpStep);
+    } catch {
+      console.error('[CRM Auth] Não foi possível gravar o registro da verificação em duas etapas.');
+      return { ok: false, status: 503, error: 'Não foi possível confirmar agora. Tente de novo em instantes.' };
+    }
+    lastTotpStep = totpStep;
+  }
+  return { ok: true };
+}
+
 /** Público: diz à tela de login se deve pedir o código. Não revela mais nada. */
 export async function authOptions(_req: Request, res: Response) {
   return res.json({ totp: ownerConfig.ok && ownerConfig.totp !== null });

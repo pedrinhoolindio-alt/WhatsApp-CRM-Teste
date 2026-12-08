@@ -51,8 +51,15 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | PUT | /api/contacts/:id | sessão; id precisa ser contato, conversa ou endereço PN/LID (404) | routes/contacts.ts |
 | POST | /api/messages/send | sessão; jid precisa ser válido (422) e do CRM (403); `to` de outra conversa 409 | routes/messages.ts |
 | POST | /api/messages/send-media | sessão; mesmas regras de destino | routes/messages.ts |
+| GET | /api/admin/users | sessão + admin (403 e auditoria para outra sessão) | src/accounts/routes.ts |
+| POST | /api/admin/users | admin + confirmação de senha e TOTP; auditada | src/accounts/routes.ts |
+| PUT | /api/admin/users/:id/name | admin; auditada | src/accounts/routes.ts |
+| PUT | /api/admin/users/:id/permissions | admin + confirmação; auditada | src/accounts/routes.ts |
+| POST | /api/admin/users/:id/deactivate | admin (sem confirmação, para cortar acesso rápido); auditada | src/accounts/routes.ts |
+| POST | /api/admin/users/:id/reactivate | admin + confirmação; auditada | src/accounts/routes.ts |
+| POST | /api/admin/users/:id/reset-password | admin + confirmação; auditada | src/accounts/routes.ts |
 
-O teste "inventário" lê `server.ts` e `src/crm/routes/*.ts` e falha se aparecer rota `/api` que não esteja nesta tabela.
+O teste "inventário" lê `server.ts`, `src/accounts/routes.ts` e `src/crm/routes/*.ts` e falha se aparecer rota `/api` que não esteja nesta tabela.
 
 ## 3. Eventos Socket.IO
 

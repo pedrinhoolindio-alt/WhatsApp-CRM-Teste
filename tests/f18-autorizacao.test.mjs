@@ -49,13 +49,20 @@ const ROUTES = [
   ['POST', '/api/contacts/start', 'sessao'],
   ['PUT', '/api/contacts/:id', 'sessao'],
   ['POST', '/api/messages/send', 'sessao'],
-  ['POST', '/api/messages/send-media', 'sessao']
+  ['POST', '/api/messages/send-media', 'sessao'],
+  ['GET', '/api/admin/users', 'admin'],
+  ['POST', '/api/admin/users', 'admin'],
+  ['PUT', '/api/admin/users/:id/name', 'admin'],
+  ['PUT', '/api/admin/users/:id/permissions', 'admin'],
+  ['POST', '/api/admin/users/:id/deactivate', 'admin'],
+  ['POST', '/api/admin/users/:id/reactivate', 'admin'],
+  ['POST', '/api/admin/users/:id/reset-password', 'admin']
 ];
 const PUBLIC = new Set(ROUTES.filter(([, , access]) => access === 'publica').map(([m, p]) => `${m} ${p}`));
 
 describe('F1.8 — inventário de rotas confere com o código', () => {
   test('toda rota /api registrada no servidor está no inventário, e vice-versa', () => {
-    const files = ['server.ts', ...fs.readdirSync('src/crm/routes').map(f => path.join('src/crm/routes', f))];
+    const files = ['server.ts', 'src/accounts/routes.ts', ...fs.readdirSync('src/crm/routes').map(f => path.join('src/crm/routes', f))];
     const found = new Set();
     for (const file of files) {
       const source = fs.readFileSync(file, 'utf8');

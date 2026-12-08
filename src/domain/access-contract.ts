@@ -343,7 +343,14 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/contacts/start': { access: 'scoped', rule: 'conversa nova entra na fila; conversa existente segue conversationAccess' },
   'PUT /api/contacts/:id': { access: 'scoped', rule: 'canEditContact e contato visível, senão 404' },
   'POST /api/messages/send': { access: 'scoped', rule: 'canReply; sentBy registrado' },
-  'POST /api/messages/send-media': { access: 'scoped', rule: 'canReply; sentBy registrado' }
+  'POST /api/messages/send-media': { access: 'scoped', rule: 'canReply; sentBy registrado' },
+  'GET /api/admin/users': { access: 'admin', capability: 'accounts.manage' },
+  'POST /api/admin/users': { access: 'admin', capability: 'accounts.manage' },
+  'PUT /api/admin/users/:id/name': { access: 'admin', capability: 'accounts.manage' },
+  'PUT /api/admin/users/:id/permissions': { access: 'admin', capability: 'accounts.manage' },
+  'POST /api/admin/users/:id/deactivate': { access: 'admin', capability: 'accounts.manage' },
+  'POST /api/admin/users/:id/reactivate': { access: 'admin', capability: 'accounts.manage' },
+  'POST /api/admin/users/:id/reset-password': { access: 'admin', capability: 'accounts.manage' }
 });
 
 /** all: todo socket autenticado. admin: só o administrador. conversation: quem tem acesso full. */
