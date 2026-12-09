@@ -60,6 +60,8 @@ export type ServiceTimelineEvent = {
   at: string;
   /** Identificador interno do ator; null para entrada automática na fila. */
   actorId: string | null;
+  /** Atendente responsável após a transição; null enquanto está na fila. */
+  assignedTo: string | null;
 };
 
 export type AssignmentRecord = {
