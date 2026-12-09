@@ -84,6 +84,7 @@ export function loadAssignmentsFile(file: string, target: Map<string, Assignment
       || nullableStrings.some(key => item[key] !== undefined && item[key] !== null && typeof item[key] !== 'string')
       || (item.statusVersion !== undefined && !(Number.isSafeInteger(item.statusVersion) && item.statusVersion >= 0))
       || (item.statusChangedAt !== undefined && item.statusChangedAt !== null && typeof item.statusChangedAt !== 'string')
+      || (item.observations !== undefined && (typeof item.observations !== 'string' || item.observations.length > 2000))
       || (item.serviceEvents !== undefined && (!Array.isArray(item.serviceEvents) || item.serviceEvents.some((event: any) =>
         !event || typeof event !== 'object' || Array.isArray(event)
         || !['queue_entered', 'claimed', 'assigned', 'waiting_started', 'resumed', 'closed'].includes(event.type)
@@ -99,6 +100,7 @@ export function loadAssignmentsFile(file: string, target: Map<string, Assignment
       status: item.status,
       ...(item.statusVersion !== undefined ? { statusVersion: item.statusVersion } : {}),
       ...(typeof item.statusChangedAt === 'string' ? { statusChangedAt: item.statusChangedAt } : {}),
+      ...(typeof item.observations === 'string' ? { observations: item.observations } : {}),
       ...(item.serviceEvents !== undefined ? { serviceEvents: item.serviceEvents } : {})
     });
   }
