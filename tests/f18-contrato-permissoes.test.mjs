@@ -340,7 +340,7 @@ describe('o contrato cobre o código', () => {
     const found = new Set();
     for (const file of files) {
       const source = fs.readFileSync(file, 'utf8');
-      for (const match of source.matchAll(/\b(?:emit|emitConversationEvent|emitAdminEvent|emitToAdmins\([^,]+,)\s*\(?\s*'(whatsapp:[a-z-]+)'/g)) found.add(match[1]);
+      for (const match of source.matchAll(/\b(?:emit|emitConversationEvent|emitAdminEvent|emitToAdmins\([^,]+,)\s*\(?\s*'((?:whatsapp|crm):[a-z-]+)'/g)) found.add(match[1]);
     }
     assert.deepEqual([...found].sort(), Object.keys(SOCKET_EVENT_CONTRACT).sort(), 'evento novo precisa de público em SOCKET_EVENT_CONTRACT');
   });

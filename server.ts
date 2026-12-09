@@ -52,7 +52,8 @@ import { kanbanMigrationRoutes } from './src/crm/routes/kanban-migration.js';
 import { SettingsStore, settingsRoutes } from './src/crm/routes/settings.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canAssign } from './src/domain/access-contract.js';
-import { createQueuedAssignment } from './src/domain/service-timeline.js';
+import { createQueuedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
+import { createSlaMonitor, receivesSlaAlert, type SlaAlert } from './src/crm/sla-monitor.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
 // usuário do serviço: arquivos 0600 e pastas 0700.
@@ -258,9 +259,11 @@ function saveAssignments() {
     failClosedStores
   );
 }
+// Seção 8A: níveis de alerta atuais de cada conversa (preenchido quando o monitor sobe).
+let slaLevelsOf: (id: string) => Record<string, string> = () => ({});
 function withAssignment(conversation: StoredConversation): StoredConversation {
   const a = assignments.get(conversation.id);
-  return { ...conversation, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue', statusVersion: a?.statusVersion ?? 0, statusChangedAt: a?.statusChangedAt ?? null, observations: a?.observations ?? '' };
+  return { ...conversation, sla: slaLevelsOf(conversation.id), assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue', statusVersion: a?.statusVersion ?? 0, statusChangedAt: a?.statusChangedAt ?? null, observations: a?.observations ?? '' };
 }
 // F1.8 (ADR-002, PR 4): visibilidade pelo contrato de permissões (src/crm/access.ts).
 // Conversa completa = histórico, contato e anexos; prévia da fila = sem texto nem telefone.
@@ -425,6 +428,14 @@ const { processIncomingMessage } = createIncomingHandlers({
     if (assignments.has(conversationId)) return;
     assignments.set(conversationId, createQueuedAssignment(at));
     saveAssignments();
+  },
+  recordCustomerMessage: (conversationId, at) => {
+    // Seção 8A: só o instante da última mensagem do cliente. Sem atribuição (histórico antigo),
+    // não inventa linha do tempo. Falha de gravação não interrompe o recebimento.
+    const record = assignments.get(conversationId);
+    if (!record) return;
+    assignments.set(conversationId, withCustomerMessage(record, at));
+    try { saveAssignments(); } catch { console.error('[CRM][sla] Falha ao gravar o horário da mensagem do cliente.'); }
   }
 });
 
@@ -862,6 +873,32 @@ app.use(auditRoutes({ audit: auditLog }));
 // ADR-002, seção 8A (PR 7a): horário de atendimento e limites dos alertas. Arquivo ilegível impede a partida.
 const settingsStore = new SettingsStore(path.join(DATA_DIR, 'settings.json'));
 app.use(settingsRoutes({ store: settingsStore, audit: auditLog }));
+
+// ADR-002, seção 8A: alertas de tempo. Verifica a cada 30 s (CRM_SLA_CHECK_MS só nos testes),
+// emite `crm:sla-alert` uma vez por conversa e nível e limpa quando resolve. Cada alerta vai ao
+// responsável, ao administrador geral e a quem tem alerts.view_all, e só a quem vê a conversa;
+// quem a vê só em prévia recebe o id da prévia. Nada vai para o cliente.
+const slaMonitor = createSlaMonitor({ conversations, assignments, settings: () => settingsStore.get().settings });
+slaLevelsOf = id => slaMonitor.levelsOf(id);
+function deliverSlaAlerts(alerts: SlaAlert[]) {
+  for (const alert of alerts) {
+    const conversation = conversations.get(alert.conversationId);
+    if (!conversation) continue;
+    const record = assignments.get(conversation.id);
+    for (const client of io.sockets.sockets.values()) {
+      const user = client.data.crmUser as CrmUser | undefined;
+      if (!user || !receivesSlaAlert(user, record)) continue;
+      const level = conversationAccess.access(user, conversation);
+      if (level === 'none') continue;
+      const conversationId = level === 'full' ? conversation.id : conversationAccess.previewIdOf(conversation);
+      client.emit('crm:sla-alert', { conversationId, indicator: alert.indicator, level: alert.level, seconds: alert.seconds });
+    }
+  }
+}
+const slaCheckMs = process.env.NODE_ENV === 'test' && Number(process.env.CRM_SLA_CHECK_MS) > 0 ? Number(process.env.CRM_SLA_CHECK_MS) : 30_000;
+setInterval(() => {
+  try { deliverSlaAlerts(slaMonitor.check()); } catch { console.error('[CRM][sla] Falha na verificação dos tempos.'); }
+}, slaCheckMs).unref();
 // ADR-002, seção 8 (PR 6c): migração assistida do Kanban que ficava no navegador (só o proprietário).
 app.use(kanbanMigrationRoutes({ file: path.join(DATA_DIR, 'kanban-migrations.json'), conversations: () => [...conversations.values()].filter(c => c.id !== 'demo-1').map(withAssignment), audit: auditLog }));
 app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth, sessions: { revoke: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }, unlock: unlockAccount } }));
@@ -888,7 +925,12 @@ app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewCon
 
 const whatsappAccess = { socket: () => sock, connected: () => isConnected };
 app.use(contactRoutes({ whatsapp: whatsappAccess, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases, audit: auditLog }));
-app.use(messageRoutes({ whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog }));
+app.use(messageRoutes({ recordReply: (conversationId, at) => {
+  const record = assignments.get(conversationId);
+  if (!record) return;
+  assignments.set(conversationId, withReply(record, at));
+  saveAssignments();
+}, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog }));
 
 io.use(async (socket, next) => {
   try {

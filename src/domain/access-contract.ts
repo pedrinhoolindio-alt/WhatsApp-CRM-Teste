@@ -375,7 +375,8 @@ export const SOCKET_EVENT_CONTRACT: Readonly<Record<string, EventScope>> = Objec
   'whatsapp:message': { audience: 'conversation', note: 'mensagem' },
   'whatsapp:message-updated': { audience: 'conversation', note: 'atualização de mensagem' },
   'whatsapp:contact-updated': { audience: 'conversation', note: 'dados do contato' },
-  'whatsapp:message-status': { audience: 'conversation', note: 'status de entrega' }
+  'whatsapp:message-status': { audience: 'conversation', note: 'status de entrega' },
+  'crm:sla-alert': { audience: 'per_user', note: 'alerta de tempo (seção 8A): responsável, administrador e alerts.view_all, só quem vê a conversa; prévia recebe o id da prévia' }
 });
 
 /** Deve um socket deste ator receber um evento de conversa? */

@@ -18,7 +18,7 @@ import { actorOf, type ConversationAccessControl, type VisibleConversation } fro
 import type { AssignmentRecord, ConversationStatus, StoredConversation } from '../types.js';
 import type { AuditLog } from '../../ops/audit-log.js';
 import { auditDenied, beginAudit } from '../audited.js';
-import { serviceEventForTransition } from '../../domain/service-timeline.js';
+import { messageMarkersOf, serviceEventForTransition } from '../../domain/service-timeline.js';
 
 export type ConversationRoutesDeps = {
   conversations: Map<string, StoredConversation>;
@@ -72,6 +72,8 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
       ...next,
       // Mudanças de responsável/status não podem apagar as observações internas existentes.
       ...(previous?.observations !== undefined ? { observations: previous.observations } : {}),
+      // Nem os marcos de mensagem usados pelos alertas de tempo (seção 8A).
+      ...messageMarkersOf(previous),
       statusVersion: (previous?.statusVersion ?? 0) + 1,
       statusChangedAt: at,
       ...(previous?.serviceEvents || event
@@ -122,6 +124,7 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
       ...(current?.statusVersion !== undefined ? { statusVersion: current.statusVersion } : {}),
       ...(current?.statusChangedAt !== undefined ? { statusChangedAt: current.statusChangedAt } : {}),
       ...(current?.serviceEvents !== undefined ? { serviceEvents: current.serviceEvents } : {}),
+      ...messageMarkersOf(current),
       observations
     });
     if (!saved(res)) return step.error('save_failed');

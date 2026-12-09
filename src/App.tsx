@@ -6,6 +6,7 @@ import { AccountsAdmin } from './ui/AccountsAdmin';
 import { KANBAN_STAGES, canMoveCard, moveRequestBody, stageChoices, stageOf, type KanbanStage } from './ui/kanban';
 import { KanbanMigration } from './ui/KanbanMigration';
 import { SlaSettings } from './ui/SlaSettings';
+import { applySlaAlert, slaBadge, SLA_BADGE_STYLE, type SlaAlertEvent, type SlaMap } from './ui/sla-alerts';
 import { AuditViewer } from './ui/AuditViewer';
 import { can as canDo, canEditContacts, isGeneralAdmin, moduleAllowed, statusChoices } from './ui/permissions';
 import {
@@ -74,6 +75,8 @@ type Conversation = {
   observations?: string;
   /** F1.8 (PR 4): prévia da fila (sem mensagens nem telefone); o id é opaco (q_...). */
   preview?: boolean;
+  /** Seção 8A: alertas de tempo ativos (indicador → atenção/estourado). */
+  sla?: SlaMap;
 };
 
 const statusLabels = { queue: 'Na fila', in_progress: 'Em atendimento', waiting: 'Aguardando cliente', closed: 'Finalizado' } as const;
@@ -91,6 +94,13 @@ function normalizeConversation(item: any): Conversation {
 // O quadro antigo guardado no navegador ('conversacrm-kanban-v1') não é mais lido nem gravado
 // aqui; a chave fica intacta para a migração assistida (próximo PR).
 const kanbanStages = KANBAN_STAGES;
+
+/** Seção 8A: selo de alerta de tempo na lista e no cartão do Kanban. */
+function SlaBadge({ sla }: { sla?: SlaMap }) {
+  const badge = slaBadge(sla);
+  if (!badge) return null;
+  return <span data-testid="sla-badge" role="status" style={{ ...SLA_BADGE_STYLE[badge.level], display: 'inline-block', marginTop: 4, padding: '1px 8px', borderRadius: 999, fontSize: 11, fontWeight: 600 }}>⏱ {badge.text}</span>;
+}
 
 const initialConversations: Conversation[] = [
   { id: 'demo-1', name: 'Contato de demonstração', phone: '5585999990000', lastMessage: 'As mensagens recebidas aparecerão aqui.', time: 'Agora', unread: 0, messages: [
@@ -403,13 +413,18 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     socket.on('whatsapp:history', (items: any[]) => {
       if (Array.isArray(items)) setConversations(items.map(normalizeConversation));
     });
+    // Seção 8A: alerta de tempo (ou limpeza) para uma conversa que esta conta vê.
+    socket.on('crm:sla-alert', (alert: SlaAlertEvent) => {
+      if (!alert || typeof alert.conversationId !== 'string') return;
+      setConversations(prev => prev.map(c => c.id === alert.conversationId ? { ...c, sla: applySlaAlert(c.sla, alert) } : c));
+    });
     socket.connect();
     return () => {
       socket.off('connect_error', handleSocketConnectError);
       socket.disconnect();
       socket.off('whatsapp:status');
       socket.off('whatsapp:qr'); socket.off('whatsapp:connected'); socket.off('whatsapp:disconnected');
-      socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:message-updated'); socket.off('whatsapp:contact-updated'); socket.off('whatsapp:message-status'); socket.off('whatsapp:history');
+      socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:message-updated'); socket.off('whatsapp:contact-updated'); socket.off('whatsapp:message-status'); socket.off('whatsapp:history'); socket.off('crm:sla-alert');
     };
   }, []);
 
@@ -737,6 +752,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
                       <span className="kanban-card-person"><span className="avatar contact-avatar">{(c.name || '?').slice(0,1).toUpperCase()}</span><span><b>{c.name || c.phone}</b><small>{c.phone}</small></span></span>
                       <span className="kanban-card-preview">{c.lastMessage || 'Sem mensagens'}</span>
                       <span className="kanban-card-meta">{c.unread > 0 ? c.unread + ' não lida(s)' : 'Abrir conversa'} · {c.time}</span>
+                      <SlaBadge sla={c.sla}/>
                     </button>
                     <label className="kanban-move-label">Etapa
                       <select aria-label={'Etapa de ' + c.name} value={stage.id} disabled={kanbanBusy || stageChoices(user, c).length < 2} onChange={e => moveKanbanCard(c.id, e.target.value as KanbanStage)}>
@@ -776,7 +792,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
             <div className="filter-tabs"><button className="active">Todas</button><button onClick={() => setError('Filtro de não lidas será incluído na próxima etapa.')}>Não lidas</button></div>
             <div className="conversation-items">
               {filtered.map(c => <button key={c.id} className={'conversation-item ' + (activeId === c.id ? 'active' : '')} onClick={() => openConversation(c.id)}>
-                <div className="avatar contact-avatar">{c.name.slice(0,1).toUpperCase()}</div><div className="conversation-copy"><div className="conversation-title"><b>{c.name}</b><time>{c.time}</time></div><div className="conversation-preview"><span>{c.lastMessage}</span>{c.unread > 0 && <i>{c.unread}</i>}</div></div>
+                <div className="avatar contact-avatar">{c.name.slice(0,1).toUpperCase()}</div><div className="conversation-copy"><div className="conversation-title"><b>{c.name}</b><time>{c.time}</time></div><div className="conversation-preview"><span>{c.lastMessage}</span>{c.unread > 0 && <i>{c.unread}</i>}</div><SlaBadge sla={c.sla}/></div>
               </button>)}
               {filtered.length === 0 && <div className="empty-list">Nenhuma conversa encontrada.</div>}
             </div>

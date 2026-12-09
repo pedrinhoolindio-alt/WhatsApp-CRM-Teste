@@ -42,6 +42,34 @@ export function serviceEventForTransition(input: {
   return type ? { type, at, actorId, assignedTo: nextAssignee } : null;
 }
 
+/** Marcos de mensagem que uma mudança de status/responsável não pode apagar. */
+export function messageMarkersOf(record: AssignmentRecord | undefined): Pick<AssignmentRecord, 'firstReplyAt' | 'lastCustomerMessageAt' | 'lastReplyAt'> {
+  return {
+    ...(record?.firstReplyAt !== undefined ? { firstReplyAt: record.firstReplyAt } : {}),
+    ...(record?.lastCustomerMessageAt !== undefined ? { lastCustomerMessageAt: record.lastCustomerMessageAt } : {}),
+    ...(record?.lastReplyAt !== undefined ? { lastReplyAt: record.lastReplyAt } : {})
+  };
+}
+
+const later = (a: string | undefined, b: string) => (a && Date.parse(a) >= Date.parse(b) ? a : b);
+
+/** Mensagem do cliente: guarda a mais recente (o WhatsApp pode entregar fora de ordem). */
+export function recordCustomerMessage(record: AssignmentRecord, at: string): AssignmentRecord {
+  if (!Number.isFinite(Date.parse(at))) throw new TypeError('Horário da mensagem inválido.');
+  return { ...record, lastCustomerMessageAt: later(record.lastCustomerMessageAt, at) };
+}
+
+/**
+ * Resposta de um usuário do CRM: atualiza a última resposta e, se ainda não houve resposta no
+ * ciclo atual (depois da última entrada na fila), marca a primeira resposta.
+ */
+export function recordReply(record: AssignmentRecord, at: string): AssignmentRecord {
+  if (!Number.isFinite(Date.parse(at))) throw new TypeError('Horário da resposta inválido.');
+  const cycleStart = [...(record.serviceEvents ?? [])].reverse().find(event => event.type === 'queue_entered')?.at;
+  const answeredThisCycle = record.firstReplyAt !== undefined && (!cycleStart || Date.parse(record.firstReplyAt) >= Date.parse(cycleStart));
+  return { ...record, lastReplyAt: later(record.lastReplyAt, at), ...(answeredThisCycle ? {} : { firstReplyAt: at }) };
+}
+
 export function appendServiceEvent(
   record: AssignmentRecord,
   event: ServiceTimelineEvent
