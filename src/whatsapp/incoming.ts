@@ -28,9 +28,11 @@ export type IncomingDeps = {
   conversationAliases?: ConversationAliases;
   /** Persiste a primeira entrada de uma conversa nova na fila. */
   recordQueueEntry?: (conversationId: string, at: string) => void;
+  /** Registra o instante da mensagem recebida do cliente, sem armazenar seu conteúdo no marco. */
+  recordCustomerMessage?: (conversationId: string, at: string) => void;
 };
 
-export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations, processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases = createConversationAliases(), recordQueueEntry }: IncomingDeps) {
+export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations, processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases = createConversationAliases(), recordQueueEntry, recordCustomerMessage }: IncomingDeps) {
   async function downloadIncomingAttachment(message: any, currentSocket: any): Promise<PublicMediaAttachment | undefined> {
     const descriptor = getIncomingMediaDescriptor(message);
     if (!descriptor) return undefined;
@@ -214,6 +216,7 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
         if (!existingConversation && !message.fromMe) {
           recordQueueEntry?.(chatId, new Date(messageTimestamp).toISOString());
         }
+        if (!message.fromMe) recordCustomerMessage?.(chatId, new Date(messageTimestamp).toISOString());
         conversations.set(chatId, conversation);
 
         // Registra a mensagem imediatamente para preservar a ordem da conversa,

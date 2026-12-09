@@ -52,8 +52,9 @@ import { kanbanMigrationRoutes } from './src/crm/routes/kanban-migration.js';
 import { SettingsStore, settingsRoutes } from './src/crm/routes/settings.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canAssign } from './src/domain/access-contract.js';
-import { createQueuedAssignment } from './src/domain/service-timeline.js';
+import { createQueuedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
 import { calculateSlaAlerts } from './src/domain/sla-engine.js';
+import { visibleSlaAlerts } from './src/crm/sla-audience.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
 // usuário do serviço: arquivos 0600 e pastas 0700.
@@ -426,6 +427,12 @@ const { processIncomingMessage } = createIncomingHandlers({
     if (assignments.has(conversationId)) return;
     assignments.set(conversationId, createQueuedAssignment(at));
     saveAssignments();
+  },
+  recordCustomerMessage: (conversationId, at) => {
+    const record = assignments.get(conversationId) ?? createQueuedAssignment(at);
+    assignments.set(conversationId, withCustomerMessage(record, at));
+    try { saveAssignments(); }
+    catch { console.error('[CRM][sla] Falha ao gravar o horário da mensagem do cliente.'); }
   }
 });
 
@@ -889,7 +896,12 @@ app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewCon
 
 const whatsappAccess = { socket: () => sock, connected: () => isConnected };
 app.use(contactRoutes({ whatsapp: whatsappAccess, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases, audit: auditLog }));
-app.use(messageRoutes({ whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog }));
+app.use(messageRoutes({ recordReply: (conversationId, at) => {
+  const record = assignments.get(conversationId);
+  if (!record) return;
+  assignments.set(conversationId, withReply(record, at));
+  saveAssignments();
+}, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog }));
 
 io.use(async (socket, next) => {
   try {
@@ -919,12 +931,9 @@ function revalidateSockets() {
 setInterval(revalidateSockets, 15_000).unref();
 
 function slaAlertsForUser(user: CrmUser) {
-  const all = calculateSlaAlerts(conversations.values(), assignments, settingsStore.get().settings);
-  const canSeeAll = user.role === 'admin' || (user.kind === 'user' && (user.permissions ?? []).includes('alerts.view_all'));
-  return all.filter(alert => {
-    if (canSeeAll) return true;
-    const conversation = conversations.get(alert.conversationId);
-    return Boolean(conversation && canViewConversation(user, conversation));
+  return visibleSlaAlerts({
+    alerts: calculateSlaAlerts(conversations.values(), assignments, settingsStore.get().settings),
+    user, conversations, assignments, access: conversationAccess
   });
 }
 const lastSlaSnapshotBySocket = new Map<string, string>();
