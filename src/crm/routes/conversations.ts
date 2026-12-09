@@ -96,6 +96,38 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
     res.json(visibleConversations(currentUser(req)));
   });
 
+  // Observações internas: só quem tem acesso completo à conversa pode ler/alterar.
+  // A prévia da fila nunca recebe notas, mesmo que o usuário consiga ver o cartão.
+  router.put('/api/conversations/:id/observations', (req, res) => {
+    const user = currentUser(req);
+    const conversation = access.resolve(String(req.params.id ?? ''));
+    if (!conversation || access.access(user, conversation) !== 'full') {
+      if (conversation) auditDenied(audit, user, 'conversations.observations.update', { type: 'conversation', id: conversation.id }, conversation.id);
+      return res.status(404).json(NOT_FOUND);
+    }
+    if (typeof req.body?.observations !== 'string') return res.status(400).json({ error: 'Informe as observações em texto.' });
+    const observations = req.body.observations.trim();
+    if (observations.length > 2000) return res.status(400).json({ error: 'As observações devem ter no máximo 2.000 caracteres.' });
+    const current = assignments.get(conversation.id);
+    if ((current?.observations ?? '') === observations) return res.json({ ok: true, conversation: withAssignment(conversation) });
+    const step = beginAudit(audit, res, user, { action: 'conversations.observations.update', target: auditTarget(conversation), conversationId: conversation.id, details: { characters: observations.length } });
+    if (!step) return;
+    assignments.set(conversation.id, {
+      assignedTo: current?.assignedTo ?? null,
+      assignedName: current?.assignedName ?? null,
+      assignedAt: current?.assignedAt ?? null,
+      status: current?.status ?? 'queue',
+      ...(current?.statusVersion !== undefined ? { statusVersion: current.statusVersion } : {}),
+      ...(current?.statusChangedAt !== undefined ? { statusChangedAt: current.statusChangedAt } : {}),
+      ...(current?.serviceEvents !== undefined ? { serviceEvents: current.serviceEvents } : {}),
+      observations
+    });
+    if (!saved(res)) return step.error('save_failed');
+    step.ok({ characters: observations.length });
+    emitConversationHistory();
+    return res.json({ ok: true, conversation: withAssignment(conversation) });
+  });
+
   router.post('/api/conversations/:id/claim', (req, res) => {
     const user = currentUser(req);
     const conversation = target(req, 'conversations.claim');
