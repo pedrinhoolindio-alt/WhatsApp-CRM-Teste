@@ -31,7 +31,7 @@ async function withServer(options = {}) {
   app.use(express.json());
   app.use((req, _res, next) => { req.crmUser = user; next(); });
   app.use(copilotRoutes({
-    conversations: new Map([[conversation.id, structuredClone(conversation)]]),
+    conversations: new Map([[(options.conversation ?? conversation).id, structuredClone(options.conversation ?? conversation)]]),
     access: { access: (actor, target) => actor.id === 'agent-1' && target.id === conversation.id ? 'full' : 'none' },
     service,
     getUser: req => req.crmUser
@@ -102,17 +102,18 @@ test('rejeita identificador inválido antes de chamar o serviço', async () => {
 });
 
 test('não chama o serviço quando a conversa não tem mensagens textuais', async () => {
+  const emptyConversation = { ...conversation, messages: [] };
   const fixture = await withServer({
+    conversation: emptyConversation,
     service: { suggest: async () => { throw new Error('não deveria chamar'); } }
   });
   try {
-    // Teste de validação isolado: o fixture possui histórico real, então manda um id que não existe.
     const response = await fetch(fixture.url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ conversationId: 'missing' })
+      body: JSON.stringify({ conversationId: emptyConversation.id })
     });
-    assert.equal(response.status, 404);
+    assert.equal(response.status, 400);
   } finally {
     await fixture.close();
   }
