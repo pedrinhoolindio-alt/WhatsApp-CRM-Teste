@@ -25,7 +25,6 @@ export function serviceEventForTransition(input: {
   previousAssignee: string | null;
   nextAssignee: string | null;
   actorId: string;
-  nextAssignee: string | null;
   at: string;
 }): ServiceTimelineEvent | null {
   const { previousStatus, nextStatus, previousAssignee, nextAssignee, actorId, at } = input;
