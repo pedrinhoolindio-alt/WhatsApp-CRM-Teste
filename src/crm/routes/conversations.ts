@@ -18,6 +18,7 @@ import { actorOf, type ConversationAccessControl, type VisibleConversation } fro
 import type { AssignmentRecord, ConversationStatus, StoredConversation } from '../types.js';
 import type { AuditLog } from '../../ops/audit-log.js';
 import { auditDenied, beginAudit } from '../audited.js';
+import { serviceEventForTransition } from '../../domain/service-timeline.js';
 
 export type ConversationRoutesDeps = {
   conversations: Map<string, StoredConversation>;
@@ -56,9 +57,25 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
    * mudança por estas rotas sobe a versão: o Kanban usa isso para não sobrescrever uma mudança
    * feita por outra pessoa enquanto o quadro estava aberto.
    */
-  function put(id: string, next: Omit<AssignmentRecord, 'statusVersion' | 'statusChangedAt'>) {
+  function put(id: string, next: Omit<AssignmentRecord, 'statusVersion' | 'statusChangedAt' | 'serviceEvents'>, actorId: string) {
     const previous = assignments.get(id);
-    assignments.set(id, { ...next, statusVersion: (previous?.statusVersion ?? 0) + 1, statusChangedAt: new Date().toISOString() });
+    const at = new Date().toISOString();
+    const event = serviceEventForTransition({
+      previousStatus: previous?.status ?? 'queue',
+      nextStatus: next.status,
+      previousAssignee: previous?.assignedTo ?? null,
+      nextAssignee: next.assignedTo,
+      actorId,
+      at
+    });
+    assignments.set(id, {
+      ...next,
+      statusVersion: (previous?.statusVersion ?? 0) + 1,
+      statusChangedAt: at,
+      ...(previous?.serviceEvents || event
+        ? { serviceEvents: [...(previous?.serviceEvents ?? []), ...(event ? [event] : [])] }
+        : {})
+    });
   }
 
   /** Conversa pelo id (ou id da prévia) que este usuário enxerga ao menos como prévia. */
@@ -94,7 +111,7 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
     }
     const step = beginAudit(audit, res, user, { action: 'conversations.claim', target: auditTarget(conversation), conversationId: conversation.id });
     if (!step) return;
-    put(conversation.id, { assignedTo: user.id, assignedName: user.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+    put(conversation.id, { assignedTo: user.id, assignedName: user.name, assignedAt: new Date().toISOString(), status: 'in_progress' }, user.id);
     if (!saved(res)) return step.error('save_failed');
     step.ok({ statusBefore: describe(current).status, statusAfter: 'in_progress', assignedAfter: user.id });
     emitConversationHistory();
@@ -115,8 +132,8 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
     const current = assignments.get(conversation.id);
     const step = beginAudit(audit, res, user, { action: 'conversations.assign', target: auditTarget(conversation), conversationId: conversation.id });
     if (!step) return;
-    if (!destination) put(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
-    else put(conversation.id, { assignedTo: destination.id, assignedName: destination.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+    if (!destination) put(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' }, user.id);
+    else put(conversation.id, { assignedTo: destination.id, assignedName: destination.name, assignedAt: new Date().toISOString(), status: 'in_progress' }, user.id);
     if (!saved(res)) return step.error('save_failed');
     step.ok({ assignedBefore: describe(current).assignedTo, assignedAfter: destination?.id ?? null, statusBefore: describe(current).status, statusAfter: destination ? 'in_progress' : 'queue' });
     emitConversationHistory();
@@ -149,11 +166,11 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
     const step = beginAudit(audit, res, user, { action: 'conversations.status', target: auditTarget(conversation), conversationId: conversation.id, details: { kind: decision.kind } });
     if (!step) return;
     if (decision.kind === 'claim') {
-      put(conversation.id, { assignedTo: user.id, assignedName: user.name, assignedAt: new Date().toISOString(), status: 'in_progress' });
+      put(conversation.id, { assignedTo: user.id, assignedName: user.name, assignedAt: new Date().toISOString(), status: 'in_progress' }, user.id);
     } else if (decision.kind === 'reopen' || decision.kind === 'return') {
-      put(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
+      put(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' }, user.id);
     } else {
-      put(conversation.id, { assignedTo: current?.assignedTo ?? null, assignedName: current?.assignedName ?? null, assignedAt: current?.assignedAt ?? null, status });
+      put(conversation.id, { assignedTo: current?.assignedTo ?? null, assignedName: current?.assignedName ?? null, assignedAt: current?.assignedAt ?? null, status }, user.id);
     }
     if (!saved(res)) return step.error('save_failed');
     const after = assignments.get(conversation.id);
