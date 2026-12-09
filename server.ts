@@ -56,6 +56,7 @@ import { createQueuedAssignment, recordCustomerMessage as withCustomerMessage, r
 import { calculateSlaAlerts } from './src/domain/sla-engine.js';
 import { visibleSlaAlerts } from './src/crm/sla-audience.js';
 import { readAiConfig } from './src/ai/config.js';
+import { isWhatsAppHomologationMode, canStartWhatsApp, canResumeWhatsAppSession } from './src/whatsapp/homologation.js';
 import { createCopilotService } from './src/ai/service.js';
 import { createOllamaProvider } from './src/ai/providers/ollama.js';
 import { createGeminiProvider } from './src/ai/providers/gemini.js';
@@ -117,7 +118,7 @@ app.use('/api', (_req, res, next) => {
 
 // O bypass nunca é inferido de NODE_ENV: exige opt-in explícito e é proibido em produção.
 const AUTH_DISABLED = process.env.NODE_ENV === 'development' && process.env.CRM_DEV_AUTH_BYPASS === 'true';
-const HOMOLOGATION_MODE = process.env.CRM_HOMOLOGATION_MODE === 'true';
+const HOMOLOGATION_MODE = isWhatsAppHomologationMode(process.env);
 if (HOMOLOGATION_MODE && process.env.NODE_ENV !== 'production') {
   console.warn('[CRM] CRM_HOMOLOGATION_MODE ativo: WhatsApp permanece bloqueado e a autenticação real continua obrigatória.');
 }
@@ -494,7 +495,7 @@ function handleCloseForReconnect(statusCode: number | undefined, paired: boolean
 
 async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean }> {
   // Homologação isolada: não adquire sessão, não lê credenciais e nunca conecta ao WhatsApp.
-  if (process.env.CRM_HOMOLOGATION_MODE === 'true') {
+  if (!canStartWhatsApp(process.env)) {
     return { status: 'WhatsApp bloqueado no modo de homologação.' };
   }
   if (sock || isStarting) {
@@ -1054,7 +1055,7 @@ async function startServer() {
     });
     try {
       const credsFile = path.join(AUTH_DIR, 'creds.json');
-      if (process.env.CRM_HOMOLOGATION_MODE !== 'true' && fs.existsSync(credsFile)) {
+      if (canResumeWhatsAppSession(process.env) && fs.existsSync(credsFile)) {
         const saved = JSON.parse(fs.readFileSync(credsFile, 'utf-8'));
         if (saved?.me?.id) {
           console.log('[Baileys] Sessão pareada encontrada em .baileys_auth. Reconectando automaticamente...');
