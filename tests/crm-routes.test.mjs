@@ -100,6 +100,7 @@ describe('rotas de conversas', () => {
 
 
   test('observações: salva para quem vê a conversa completa, oculta prévias e respeita o limite', async () => {
+    state.assignments.set('c1', { assignedTo: 'ag1', assignedName: 'Ana', assignedAt: null, status: 'in_progress' });
     const before = state.counts();
     const save = async (id, user, observations) => fetch(srv.base + '/api/conversations/' + id + '/observations', {
       method: 'PUT', headers: { 'content-type': 'application/json', 'x-user': user }, body: JSON.stringify({ observations })
