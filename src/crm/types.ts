@@ -71,6 +71,8 @@ export type AssignmentRecord = {
   /** F1.8 (ADR-002, seção 8): versão do status (sobe a cada mudança) e quando mudou. Registros antigos não têm (= 0). */
   statusVersion?: number;
   statusChangedAt?: string | null;
+  /** Observações internas do atendimento, sem conteúdo de mensagens do WhatsApp. */
+  observations?: string;
 };
 
 export type StoredContact = {
