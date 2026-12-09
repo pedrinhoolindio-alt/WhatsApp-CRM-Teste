@@ -28,6 +28,8 @@ function normalizeMessages(messages: AiMessage[]): AiMessage[] {
   });
 }
 
+const DEMO_SUGGESTION = 'Olá! Obrigado por entrar em contato. Para que eu possa orientar corretamente, poderia informar qual curso ou serviço deseja conhecer? Assim consigo direcionar seu atendimento com mais precisão.';
+
 export function createCopilotService(input: {
   config: AiConfig;
   providers: { ollama: AiProvider; gemini: AiProvider };
@@ -47,6 +49,19 @@ export function createCopilotService(input: {
   return {
     async suggest(conversation: CopilotInput, signal?: AbortSignal): Promise<CopilotSuggestion> {
       if (!input.config.enabled) throw new AiDisabledError();
+
+      // Modo de demonstração devolve texto fixo e não lê o contexto nem chama qualquer provedor.
+      // É destinado apenas à homologação visual/funcional, não a atendimento real.
+      if (input.config.demoMode) {
+        if (signal?.aborted) throw new Error('Solicitação cancelada.');
+        return {
+          text: DEMO_SUGGESTION,
+          provider: 'demo',
+          model: 'resposta-fixa',
+          createdAt: now().toISOString()
+        };
+      }
+
       const messages = normalizeMessages(conversation.messages);
       const request: AiCompletionRequest = {
         systemInstruction: COPILOT_SYSTEM_INSTRUCTION,
