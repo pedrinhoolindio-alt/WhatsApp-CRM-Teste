@@ -20,11 +20,24 @@ test('modo demo fica desligado por padrão e exige habilitação explícita do C
   assert.equal(demoOnly.demoMode, true);
 });
 
-test('impede ativação do modo demo em produção', () => {
+test('impede ativação do modo demo em produção sem modo de homologação explícito', () => {
   assert.throws(
     () => readAiConfig({ NODE_ENV: 'production', CRM_AI_ENABLED: 'true', CRM_AI_DEMO_MODE: 'true' }),
-    /não pode ser habilitado em produção/
+    /exige CRM_HOMOLOGATION_MODE=true/
   );
+});
+
+test('permite modo demo em produção somente com homologação explícita', () => {
+  const config = readAiConfig({
+    NODE_ENV: 'production',
+    CRM_HOMOLOGATION_MODE: 'true',
+    CRM_AI_ENABLED: 'true',
+    CRM_AI_DEMO_MODE: 'true',
+    CRM_AI_GEMINI_ENABLED: 'false'
+  });
+  assert.equal(config.enabled, true);
+  assert.equal(config.demoMode, true);
+  assert.equal(config.gemini.enabled, false);
 });
 
 test('modo demo retorna texto fixo sem consultar Ollama ou Gemini e sem usar o histórico', async () => {

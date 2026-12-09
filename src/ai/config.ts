@@ -44,8 +44,8 @@ function safeHttpUrl(value: string | undefined, fallback: string): string {
 
 export function readAiConfig(env: Env = process.env): AiConfig {
   const demoMode = isTrue(env.CRM_AI_DEMO_MODE);
-  if (demoMode && env.NODE_ENV === 'production') {
-    throw new Error('CRM_AI_DEMO_MODE não pode ser habilitado em produção.');
+  if (demoMode && env.NODE_ENV === 'production' && env.CRM_HOMOLOGATION_MODE !== 'true') {
+    throw new Error('CRM_AI_DEMO_MODE em produção exige CRM_HOMOLOGATION_MODE=true.');
   }
   const rawMode = (env.CRM_AI_PROVIDER || 'auto').trim().toLowerCase();
   const mode: AiMode = rawMode === 'ollama' || rawMode === 'gemini' ? rawMode : 'auto';

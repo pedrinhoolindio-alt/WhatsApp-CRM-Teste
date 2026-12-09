@@ -51,3 +51,8 @@ Não habilite em produção para atendimento real. A frase fixa não é uma resp
 ## Homologação de IA real (etapa futura)
 
 A ativação de um provedor real exige decisão separada. Ollama depende de instalação e disponibilidade no ambiente que executa o CRM. Gemini exige opt-in explícito, chave e avaliação de privacidade/cota. Nenhum dos dois é necessário para concluir os testes de interface e segurança do modo demo.
+
+
+## Homologação hospedada com autenticação real
+
+Para uma instância isolada de homologação em hospedagem, configure `NODE_ENV=production`, `CRM_HOMOLOGATION_MODE=true`, `CRM_AI_ENABLED=true`, `CRM_AI_DEMO_MODE=true` e `CRM_AI_GEMINI_ENABLED=false`. O modo de homologação bloqueia a inicialização e a reconexão automática do Baileys; credenciais antigas não são carregadas. O login real do proprietário continua obrigatório: configure `CRM_OWNER_EMAIL`, `CRM_OWNER_NAME`, `CRM_OWNER_PASSWORD_HASH` e `CRM_OWNER_TOTP_SECRET`. Nunca use `CRM_DEV_AUTH_BYPASS` em hospedagem pública. O modo demo continua determinístico, sem provedor externo, sem histórico e sem envio automático.
