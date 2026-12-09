@@ -23,6 +23,7 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = Object.free
   'conversations.claim': 'Conversa assumida',
   'conversations.assign': 'Conversa transferida',
   'conversations.status': 'Status alterado',
+  'conversations.observations.update': 'Observações internas atualizadas',
   'messages.send': 'Mensagem enviada',
   'messages.send_media': 'Arquivo enviado',
   'whatsapp.connect': 'WhatsApp conectado',
