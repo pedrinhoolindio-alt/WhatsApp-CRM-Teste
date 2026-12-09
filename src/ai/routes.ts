@@ -67,12 +67,21 @@ export function copilotRoutes(deps: {
 
     try {
       // Revalida o escopo imediatamente antes de chamar o provedor.
-      if (deps.access.access(getUser(req), conversation) !== 'full') {
+      const currentConversation = deps.conversations.get(conversationId);
+      if (!currentConversation || deps.access.access(getUser(req), currentConversation) !== 'full') {
         return res.status(404).json({ error: 'Conversa não encontrada.' });
       }
       const suggestion = await deps.service.suggest({ messages }, controller.signal);
       if (controller.signal.aborted || res.destroyed) return;
-      // Resposta apenas para revisão humana. Esta rota não importa nem chama funções de envio.
+
+      // Permissões podem mudar enquanto o provedor está gerando. Nunca entregar
+      // uma sugestão com base em uma autorização que já foi revogada.
+      const latestConversation = deps.conversations.get(conversationId);
+      if (!latestConversation || deps.access.access(getUser(req), latestConversation) !== 'full') {
+        return res.status(404).json({ error: 'Conversa não encontrada.' });
+      }
+
+      // Resposta apenas para revisão humana. Esta rota nunca envia mensagens ao WhatsApp.
       return res.json({ suggestion });
     } catch (error) {
       if (controller.signal.aborted || res.destroyed) return;
