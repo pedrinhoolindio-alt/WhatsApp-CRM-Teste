@@ -7,6 +7,7 @@ import { KANBAN_STAGES, canMoveCard, moveRequestBody, stageChoices, stageOf, typ
 import { KanbanMigration } from './ui/KanbanMigration';
 import { SlaSettings } from './ui/SlaSettings';
 import { AuditViewer } from './ui/AuditViewer';
+import { CopilotPanel } from './ui/CopilotPanel';
 import { can as canDo, canEditContacts, isGeneralAdmin, moduleAllowed, statusChoices } from './ui/permissions';
 import {
   MessageCircle, Search, Send, Paperclip, MoreVertical, Phone, Video,
@@ -800,6 +801,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
           <div className="chat-panel">
             {active?.preview ? <div className="no-chat"><MessageCircle size={44}/><h3>{active.name}</h3><p>Conversa na fila de espera. As mensagens aparecem depois que alguém assumir o atendimento.</p>{can('queue.claim') && <button className="tag-add" type="button" onClick={claimActiveConversation} disabled={assignmentBusy}>Assumir atendimento</button>}</div> : active ? <>
               <div className="chat-header"><div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div><div className="chat-person"><b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions"><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
+              <CopilotPanel conversationId={active?.id} disabled={!active || Boolean(active.preview)} hasTextMessages={Boolean(active?.messages.some(item => item.text.trim()))} socket={socket} onUseSuggestion={setMessage}/>
               <div className="messages-area">
                 <div className="date-chip">HOJE</div>
                 {active.messages.map(m => <div key={m.id} className={'message-row ' + (m.fromMe ? 'mine' : 'theirs')}>
