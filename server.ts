@@ -927,10 +927,17 @@ function slaAlertsForUser(user: CrmUser) {
     return Boolean(conversation && canViewConversation(user, conversation));
   });
 }
+const lastSlaSnapshotBySocket = new Map<string, string>();
 function emitSlaAlerts(socket: import('socket.io').Socket) {
   const user = socket.data.crmUser as CrmUser | undefined;
   if (!user) return;
-  socket.emit('crm:sla-alerts', slaAlertsForUser(user));
+  const alerts = slaAlertsForUser(user);
+  // A identidade do alerta (conversa + indicador + nível) só é emitida quando entra,
+  // escala ou é resolvida; o snapshot substitui o estado no cliente e remove resolvidos.
+  const signature = alerts.map(a => `${a.conversationId}:${a.indicator}:${a.level}`).sort().join('|');
+  if (lastSlaSnapshotBySocket.get(socket.id) === signature) return;
+  lastSlaSnapshotBySocket.set(socket.id, signature);
+  socket.emit('crm:sla-alerts', alerts);
 }
 function broadcastSlaAlerts() {
   for (const client of io.sockets.sockets.values()) emitSlaAlerts(client);
@@ -945,6 +952,7 @@ io.on('connection', (socket) => {
   if (latestQr && socket.data.crmUser?.role === 'admin') socket.emit('whatsapp:qr', latestQr);
   socket.emit('whatsapp:history', visibleConversations(socket.data.crmUser as CrmUser));
   emitSlaAlerts(socket);
+  socket.on('disconnect', () => lastSlaSnapshotBySocket.delete(socket.id));
 });
 
 // Recalcula os indicadores a cada 30 segundos e envia snapshots filtrados por usuário.
