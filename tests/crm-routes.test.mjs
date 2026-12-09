@@ -91,10 +91,11 @@ describe('rotas de conversas', () => {
     const res = await post(srv.base, '/api/conversations/c1/assign', 'admin', {});
     assert.equal(res.status, 200);
     // ADR-002, seção 8: toda mudança sobe a versão do status e registra quando mudou.
-    const { statusVersion, statusChangedAt, ...rest } = state.assignments.get('c1');
+    const { statusVersion, statusChangedAt, serviceEvents, ...rest } = state.assignments.get('c1');
     assert.deepEqual(rest, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' });
     assert.ok(Number.isSafeInteger(statusVersion) && statusVersion > 0);
     assert.ok(Date.parse(statusChangedAt) > 0);
+    assert.deepEqual(serviceEvents.map(event => event.type), ['claimed', 'waiting_started', 'queue_entered']);
   });
 });
 

@@ -51,6 +51,7 @@ import { auditRoutes } from './src/ops/audit-routes.js';
 import { kanbanMigrationRoutes } from './src/crm/routes/kanban-migration.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canAssign } from './src/domain/access-contract.js';
+import { createQueuedAssignment } from './src/domain/service-timeline.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
 // usuário do serviço: arquivos 0600 e pastas 0700.
@@ -417,7 +418,13 @@ const resolveRecipientJidFromPhone = createRecipientResolver({ socket: () => soc
 
 const { processIncomingMessage } = createIncomingHandlers({
   mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations,
-  processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases
+  processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases,
+  recordQueueEntry: (conversationId, at) => {
+    // Só cria o marco inicial. Histórico antigo sem timestamp não recebe horário inventado.
+    if (assignments.has(conversationId)) return;
+    assignments.set(conversationId, createQueuedAssignment(at));
+    saveAssignments();
+  }
 });
 
 async function getBaileysVersion(): Promise<[number, number, number]> {

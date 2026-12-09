@@ -26,9 +26,11 @@ export type IncomingDeps = {
   outgoingMedia?: OutgoingMediaRegistry;
   /** F1.7: outros endereços (PN/LID) de cada conversa (src/whatsapp/conversation-identity.ts). */
   conversationAliases?: ConversationAliases;
+  /** Persiste a primeira entrada de uma conversa nova na fila. */
+  recordQueueEntry?: (conversationId: string, at: string) => void;
 };
 
-export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations, processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases = createConversationAliases() }: IncomingDeps) {
+export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations, processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases = createConversationAliases(), recordQueueEntry }: IncomingDeps) {
   async function downloadIncomingAttachment(message: any, currentSocket: any): Promise<PublicMediaAttachment | undefined> {
     const descriptor = getIncomingMediaDescriptor(message);
     if (!descriptor) return undefined;
@@ -207,6 +209,11 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
         conversation.time = time;
         if (!message.fromMe) conversation.unread += 1;
         conversation.messages.push(message);
+        // A primeira mensagem recebida inicia o relógio de espera. Mensagens seguintes não
+        // reiniciam o TME; usamos o horário real do WhatsApp já normalizado.
+        if (!existingConversation && !message.fromMe) {
+          recordQueueEntry?.(chatId, new Date(messageTimestamp).toISOString());
+        }
         conversations.set(chatId, conversation);
 
         // Registra a mensagem imediatamente para preservar a ordem da conversa,
