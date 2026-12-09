@@ -85,6 +85,7 @@ export function loadAssignmentsFile(file: string, target: Map<string, Assignment
       || (item.statusVersion !== undefined && !(Number.isSafeInteger(item.statusVersion) && item.statusVersion >= 0))
       || (item.statusChangedAt !== undefined && item.statusChangedAt !== null && typeof item.statusChangedAt !== 'string')
       || (item.observations !== undefined && (typeof item.observations !== 'string' || item.observations.length > 2000))
+      || ['firstReplyAt', 'lastCustomerMessageAt', 'lastReplyAt'].some(key => item[key] !== undefined && (typeof item[key] !== 'string' || !Number.isFinite(Date.parse(item[key]))))
       || (item.serviceEvents !== undefined && (!Array.isArray(item.serviceEvents) || item.serviceEvents.some((event: any) =>
         !event || typeof event !== 'object' || Array.isArray(event)
         || !['queue_entered', 'claimed', 'assigned', 'waiting_started', 'resumed', 'closed'].includes(event.type)
@@ -101,6 +102,9 @@ export function loadAssignmentsFile(file: string, target: Map<string, Assignment
       ...(item.statusVersion !== undefined ? { statusVersion: item.statusVersion } : {}),
       ...(typeof item.statusChangedAt === 'string' ? { statusChangedAt: item.statusChangedAt } : {}),
       ...(typeof item.observations === 'string' ? { observations: item.observations } : {}),
+      ...(typeof item.firstReplyAt === 'string' ? { firstReplyAt: item.firstReplyAt } : {}),
+      ...(typeof item.lastCustomerMessageAt === 'string' ? { lastCustomerMessageAt: item.lastCustomerMessageAt } : {}),
+      ...(typeof item.lastReplyAt === 'string' ? { lastReplyAt: item.lastReplyAt } : {}),
       ...(item.serviceEvents !== undefined ? { serviceEvents: item.serviceEvents } : {})
     });
   }
