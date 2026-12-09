@@ -115,6 +115,14 @@ describe('rotas de conversas', () => {
     assert.equal((await save('c1', 'ag1', 'x'.repeat(2001))).status, 400);
     assert.equal((await save('c1', 'ag1', 123)).status, 400);
     assert.deepEqual(state.counts(), { saves: before.saves + 1, emits: before.emits + 1 });
+
+    // Alterações posteriores de status e responsável devem preservar a nota já salva.
+    const changedStatus = await post(srv.base, '/api/conversations/c1/status', 'ag1', { status: 'waiting' });
+    assert.equal(changedStatus.status, 200);
+    assert.equal(state.assignments.get('c1').observations, 'Retornar ao cliente amanhã.');
+    const reassigned = await post(srv.base, '/api/conversations/c1/assign', 'admin', { userId: 'ag2' });
+    assert.equal(reassigned.status, 200);
+    assert.equal(state.assignments.get('c1').observations, 'Retornar ao cliente amanhã.');
   });
 
 });
