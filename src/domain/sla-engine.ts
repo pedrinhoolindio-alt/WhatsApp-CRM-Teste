@@ -124,7 +124,7 @@ export function calculateConversationSla(
 
   // TPR: primeira mensagem recebida com timestamp real até a primeira resposta do CRM.
   const firstInbound = messages.find(m => !m.fromMe);
-  if (firstInbound) {
+  if (firstInbound && status !== 'closed') {
     const firstReply = messages.find(m => m.fromMe && m.atMs! >= firstInbound.atMs!);
     if (!firstReply) add('tpr', elapsed(firstInbound.atMs!, nowMs, settings));
   }
