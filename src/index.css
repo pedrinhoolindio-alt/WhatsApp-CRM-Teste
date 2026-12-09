@@ -187,3 +187,26 @@ button.module-kpi:hover{border-color:#4c9b73;transform:translateY(-1px)}
 .observation-actions small{color:#81958d;font-size:9px}
 .observation-actions button{border:1px solid #286b50;border-radius:6px;background:#174333;color:#a9e8c9;padding:8px 11px;font-size:10px;cursor:pointer}
 .observation-actions button:disabled{opacity:.45;cursor:not-allowed}
+
+
+/* F1.8 — indicadores de SLA ativos na caixa de entrada e no Kanban. */
+.sla-alert-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid rgba(217, 119, 6, .38);
+  border-radius: 999px;
+  padding: 2px 7px;
+  color: #b45309;
+  background: rgba(245, 158, 11, .12);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.sla-alert-pill.breach {
+  border-color: rgba(220, 38, 38, .42);
+  color: #b91c1c;
+  background: rgba(239, 68, 68, .12);
+}
+.kanban-sla-pill { margin: 0 10px 8px; align-self: flex-start; }
