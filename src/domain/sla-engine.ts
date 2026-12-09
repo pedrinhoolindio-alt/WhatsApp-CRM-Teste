@@ -122,7 +122,7 @@ export function calculateConversationSla(
   // naquele ciclo. Não inferimos resposta por `fromMe`: ela também pode ter vindo do celular.
   const lastQueue = [...events].reverse().find(e => e.type === 'queue_entered');
   const firstReplyAt = validAt(assignment?.firstReplyAt);
-  if (lastQueue && status !== 'closed' && (firstReplyAt === null || firstReplyAt < Date.parse(lastQueue.at))) {
+  if (lastQueue && status !== 'closed' && (firstReplyAt === null || firstReplyAt < Date.parse(lastQueue.at) || firstReplyAt > nowMs)) {
     add('tpr', elapsed(Date.parse(lastQueue.at), nowMs, settings));
   }
 
@@ -147,7 +147,7 @@ export function calculateConversationSla(
   if (status === 'in_progress' || status === 'waiting') {
     const lastCustomerAt = validAt(assignment?.lastCustomerMessageAt);
     const lastReplyAt = validAt(assignment?.lastReplyAt);
-    if (lastCustomerAt !== null && lastCustomerAt <= nowMs && (lastReplyAt === null || lastReplyAt < lastCustomerAt)) {
+    if (lastCustomerAt !== null && lastCustomerAt <= nowMs && (lastReplyAt === null || lastReplyAt < lastCustomerAt || lastReplyAt > nowMs)) {
       add('noReply', elapsed(lastCustomerAt, nowMs, settings));
     }
   }
