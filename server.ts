@@ -991,7 +991,10 @@ io.on('connection', (socket) => {
   if (latestQr && socket.data.crmUser?.role === 'admin') socket.emit('whatsapp:qr', latestQr);
   socket.emit('whatsapp:history', visibleConversations(socket.data.crmUser as CrmUser));
   emitSlaAlerts(socket);
-  socket.on('disconnect', () => lastSlaSnapshotBySocket.delete(socket.id));
+  socket.on('disconnect', () => {
+    lastSlaSnapshotBySocket.delete(socket.id);
+    liveCopilot?.disconnect(socket);
+  });
 });
 
 // Recalcula os indicadores a cada 30 segundos e envia snapshots filtrados por usuário.
@@ -1037,7 +1040,10 @@ async function startServer() {
     });
     // Libera a trava do espelho ao sair; se o processo morrer sem isso, a próxima partida
     // detecta que o dono da trava não existe mais.
-    process.once('exit', () => storage.mirror?.stop());
+    process.once('exit', () => {
+      liveCopilot?.dispose();
+      storage.mirror?.stop();
+    });
     try {
       const credsFile = path.join(AUTH_DIR, 'creds.json');
       if (fs.existsSync(credsFile)) {
