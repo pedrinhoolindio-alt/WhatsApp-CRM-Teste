@@ -1,4 +1,6 @@
 import { readAiConfig } from '../src/ai/config.ts';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
@@ -86,7 +88,7 @@ function printReport(report) {
   console.log('Geração de IA executada: NÃO');
 }
 
-if (import.meta.url === new URL(process.argv[1], 'file:').href) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const report = await runCopilotDiagnostics();
   printReport(report);
   if (!report.ollama.reachable || !report.ollama.modelInstalled) process.exitCode = 1;
