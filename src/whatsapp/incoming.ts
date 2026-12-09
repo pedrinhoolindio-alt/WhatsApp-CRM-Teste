@@ -30,9 +30,11 @@ export type IncomingDeps = {
   recordQueueEntry?: (conversationId: string, at: string) => void;
   /** Registra o instante da mensagem recebida do cliente, sem armazenar seu conteúdo no marco. */
   recordCustomerMessage?: (conversationId: string, at: string) => void;
+  /** Encaminha somente texto novo recebido do cliente para o Copiloto, se habilitado. */
+  onCustomerText?: (conversationId: string, text: string) => void;
 };
 
-export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations, processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases = createConversationAliases(), recordQueueEntry, recordCustomerMessage }: IncomingDeps) {
+export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations, processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases = createConversationAliases(), recordQueueEntry, recordCustomerMessage, onCustomerText }: IncomingDeps) {
   async function downloadIncomingAttachment(message: any, currentSocket: any): Promise<PublicMediaAttachment | undefined> {
     const descriptor = getIncomingMediaDescriptor(message);
     if (!descriptor) return undefined;
@@ -221,6 +223,10 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
 
         // Registra a mensagem imediatamente para preservar a ordem da conversa,
         // mesmo quando o download do anexo demorar.
+        if (!message.fromMe && !mediaDescriptor && !viewOnce && !ephemeral && text.trim()) {
+          onCustomerText?.(chatId, text.trim().slice(0, 4000));
+        }
+
         emitConversationEvent('whatsapp:message', {
           chatId,
           phone: conversation.phone,

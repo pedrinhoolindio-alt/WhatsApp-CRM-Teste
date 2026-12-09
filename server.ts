@@ -60,6 +60,7 @@ import { createCopilotService } from './src/ai/service.js';
 import { createOllamaProvider } from './src/ai/providers/ollama.js';
 import { createGeminiProvider } from './src/ai/providers/gemini.js';
 import { copilotRoutes } from './src/ai/routes.js';
+import { createLiveCopilot } from './src/ai/live.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
 // usuário do serviço: arquivos 0600 e pastas 0700.
@@ -424,6 +425,7 @@ function emitStatus() {
 
 const resolveRecipientJidFromPhone = createRecipientResolver({ socket: () => sock, connected: () => isConnected });
 
+let liveCopilot: ReturnType<typeof createLiveCopilot> | null = null;
 const { processIncomingMessage } = createIncomingHandlers({
   mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations,
   processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases,
@@ -433,6 +435,7 @@ const { processIncomingMessage } = createIncomingHandlers({
     assignments.set(conversationId, createQueuedAssignment(at));
     saveAssignments();
   },
+  onCustomerText: (conversationId, text) => { liveCopilot?.push(conversationId, text); },
   recordCustomerMessage: (conversationId, at) => {
     const record = assignments.get(conversationId) ?? createQueuedAssignment(at);
     assignments.set(conversationId, withCustomerMessage(record, at));
@@ -909,6 +912,16 @@ const copilotService = createCopilotService({
 // Endpoint autenticado: o histórico e as permissões são resolvidos no servidor.
 // O Copiloto permanece inativo por padrão e esta rota nunca envia mensagens ao WhatsApp.
 app.use(copilotRoutes({ conversations, access: conversationAccess, service: copilotService }));
+liveCopilot = createLiveCopilot({
+  enabled: aiConfig.enabled,
+  waitMs: aiConfig.debounce.waitMs,
+  maxWaitMs: aiConfig.debounce.maxWaitMs,
+  conversations,
+  access: conversationAccess,
+  service: copilotService,
+  sockets: () => io.sockets.sockets.values()
+});
+
 app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation, audit: auditLog }));
 
 const whatsappAccess = { socket: () => sock, connected: () => isConnected };
@@ -978,7 +991,10 @@ io.on('connection', (socket) => {
   if (latestQr && socket.data.crmUser?.role === 'admin') socket.emit('whatsapp:qr', latestQr);
   socket.emit('whatsapp:history', visibleConversations(socket.data.crmUser as CrmUser));
   emitSlaAlerts(socket);
-  socket.on('disconnect', () => lastSlaSnapshotBySocket.delete(socket.id));
+  socket.on('disconnect', () => {
+    lastSlaSnapshotBySocket.delete(socket.id);
+    liveCopilot?.disconnect(socket);
+  });
 });
 
 // Recalcula os indicadores a cada 30 segundos e envia snapshots filtrados por usuário.
@@ -1024,7 +1040,10 @@ async function startServer() {
     });
     // Libera a trava do espelho ao sair; se o processo morrer sem isso, a próxima partida
     // detecta que o dono da trava não existe mais.
-    process.once('exit', () => storage.mirror?.stop());
+    process.once('exit', () => {
+      liveCopilot?.dispose();
+      storage.mirror?.stop();
+    });
     try {
       const credsFile = path.join(AUTH_DIR, 'creds.json');
       if (fs.existsSync(credsFile)) {
