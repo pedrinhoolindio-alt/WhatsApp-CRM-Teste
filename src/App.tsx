@@ -70,6 +70,7 @@ type Conversation = {
   status?: 'queue' | 'in_progress' | 'waiting' | 'closed';
   /** F1.8 (ADR-002, seção 8): versão do status no servidor (o Kanban manda a que viu). */
   statusVersion?: number;
+  observations?: string;
   /** F1.8 (PR 4): prévia da fila (sem mensagens nem telefone); o id é opaco (q_...). */
   preview?: boolean;
 };
@@ -150,6 +151,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [newContactPhone, setNewContactPhone] = useState('');
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [messageStatusById, setMessageStatusById] = useState<Record<string, { status: MessageDeliveryStatus; errorCode?: string }>>({});
+  const [observationDraft, setObservationDraft] = useState('');
+  const [savingObservation, setSavingObservation] = useState(false);
 
   /** Relê a lista do servidor. true quando releu (a migração do Kanban antigo depende disso). */
   async function reloadConversations(): Promise<boolean> {
@@ -202,6 +205,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 
   const active = conversations.find(c => c.id === activeId);
 
+  useEffect(() => { setObservationDraft(active?.observations || ''); }, [activeId, active?.observations]);
+
   useEffect(() => {
     if (can('conversations.assign')) {
       apiFetch('/api/users').then(async response => response.ok ? (await response.json()).users : [])
@@ -239,6 +244,24 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
       setConversations(prev => prev.map(item => item.id === active.id ? { ...item, ...data.conversation } : item));
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao transferir atendimento.'); }
     finally { setAssignmentBusy(false); }
+  }
+
+  async function saveActiveObservation() {
+    if (!active || active.preview || savingObservation) return;
+    const observations = observationDraft.trim();
+    if (observations.length > 2000) { setError('As observações devem ter no máximo 2.000 caracteres.'); return; }
+    setSavingObservation(true); setError('');
+    try {
+      const response = await apiFetch('/api/conversations/' + encodeURIComponent(active.id) + '/observations', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ observations })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Não foi possível salvar as observações.');
+      const saved = typeof data.conversation?.observations === 'string' ? data.conversation.observations : observations;
+      setConversations(prev => prev.map(item => item.id === active.id ? { ...item, observations: saved } : item));
+      setObservationDraft(saved);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao salvar observações.'); }
+    finally { setSavingObservation(false); }
   }
 
   async function changeConversationStatus(status: string) {
@@ -708,8 +731,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
               return <div className={"kanban-column " + (kanbanDropTarget === stage.id && dropAllowed ? "kanban-column-drop-active" : "")} key={stage.id} onDragOver={e => { if (!dropAllowed) return; e.preventDefault(); setKanbanDropTarget(stage.id); }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setKanbanDropTarget(null); }} onDrop={e => { e.preventDefault(); handleKanbanDrop(stage.id); }}>
                 <div className="kanban-column-title"><strong>{stage.label}</strong><span>{cards.length}</span></div>
                 <div className="kanban-column-cards">
-                  {cards.map(c => <div className={"kanban-card " + (draggedKanbanId === c.id ? "kanban-card-dragging" : "")} key={c.id} draggable={!kanbanBusy && stageChoices(user, c).length > 1} onDragStart={e => { setDraggedKanbanId(c.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.id); }} onDragEnd={() => { setDraggedKanbanId(""); setKanbanDropTarget(null); }}>
-                    <button type="button" className="kanban-card-open" onClick={() => openFromKanban(c.id)} title={'Abrir conversa com ' + c.name}>
+                  {cards.map(c => <div className={"kanban-card " + (draggedKanbanId === c.id ? "kanban-card-dragging" : "")} key={c.id} title={c.observations?.trim() ? 'Observações: ' + c.observations.trim() : undefined} draggable={!kanbanBusy && stageChoices(user, c).length > 1} onDragStart={e => { setDraggedKanbanId(c.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.id); }} onDragEnd={() => { setDraggedKanbanId(""); setKanbanDropTarget(null); }}>
+                    <button type="button" className="kanban-card-open" onClick={() => openFromKanban(c.id)} aria-label={c.observations?.trim() ? 'Abrir conversa com ' + c.name + '. Observações: ' + c.observations.trim() : 'Abrir conversa com ' + c.name}>
                       <span className="kanban-card-person"><span className="avatar contact-avatar">{(c.name || '?').slice(0,1).toUpperCase()}</span><span><b>{c.name || c.phone}</b><small>{c.phone}</small></span></span>
                       <span className="kanban-card-preview">{c.lastMessage || 'Sem mensagens'}</span>
                       <span className="kanban-card-meta">{c.unread > 0 ? c.unread + ' não lida(s)' : 'Abrir conversa'} · {c.time}</span>
@@ -809,7 +832,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
             </> : <div className="no-chat"><MessageCircle size={44}/><h3>Selecione uma conversa</h3><p>Escolha uma conversa na lista para visualizar as mensagens.</p></div>}
           </div>
 
-          <aside className="details-panel"><div className="details-title"><b>Detalhes</b><button title="Sair" onClick={onLogout} style={{background:'transparent',border:0,color:'inherit',cursor:'pointer',marginLeft:'auto'}}><LogOut size={18}/></button></div><div className="details-empty"><div className="details-symbol"><UserRound size={23}/></div><b>{active?.name || active?.phone || 'Nenhum contato'}</b><small>{active?.phone || 'Selecione uma conversa'}</small></div><div className="detail-section"><span>CADASTRO DO CLIENTE</span>{editContacts && <button className="tag-add" type="button" onClick={() => active && beginEditContact(active)} disabled={!active || Boolean(active.preview)}><UserRound size={14}/> Editar contato</button>}<p><small>Nome do contato</small><b>{active?.name || 'Nome não identificado'}</b></p><p><small>Telefone</small><b>{active?.phone || 'Não identificado pelo WhatsApp'}</b></p><p><small>Origem</small><b>WhatsApp</b></p></div><div className="detail-section"><span>GESTÃO DO ATENDIMENTO</span><p><small>Responsável</small><b>{active?.assignedName || 'Na fila — sem responsável'}</b></p>{active && !active.assignedTo && (active.status ?? 'queue') === 'queue' && can('queue.claim') && <button className="tag-add" type="button" onClick={claimActiveConversation} disabled={assignmentBusy}>Assumir atendimento</button>}{can('conversations.assign') && !active?.preview && <><small style={{display:'block',margin:'10px 0 6px'}}>Transferir para atendente</small><select value={active?.assignedTo || ''} disabled={assignmentBusy} onChange={e => assignActiveConversation(e.target.value)} style={{width:'100%',padding:9,borderRadius:8,background:'var(--panel, #fff)',color:'inherit',border:'1px solid #64748b'}}><option value="">Deixar na fila</option>{teamMembers.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}</select></>}<small style={{display:'block',margin:'12px 0 6px'}}>Status</small><select value={active?.status || 'queue'} disabled={assignmentBusy || !active || statusChoices(user, active).length < 2} onChange={e => changeConversationStatus(e.target.value)} style={{width:'100%',padding:9,borderRadius:8,background:'var(--panel, #fff)',color:'inherit',border:'1px solid #64748b'}}>{(active ? statusChoices(user, active) : ['queue' as const]).map(status => <option key={status} value={status}>{statusLabels[status]}</option>)}</select></div><div className="detail-section"><span>ETIQUETAS</span><button className="tag-add" onClick={() => setError('Etiquetas serão adicionadas em uma próxima etapa.')}><Plus size={14}/> Adicionar etiqueta</button></div></aside>
+          <aside className="details-panel"><div className="details-title"><b>Detalhes</b><button title="Sair" onClick={onLogout} style={{background:'transparent',border:0,color:'inherit',cursor:'pointer',marginLeft:'auto'}}><LogOut size={18}/></button></div><div className="details-empty"><div className="details-symbol"><UserRound size={23}/></div><b>{active?.name || active?.phone || 'Nenhum contato'}</b><small>{active?.phone || 'Selecione uma conversa'}</small></div><div className="detail-section"><span>CADASTRO DO CLIENTE</span>{editContacts && <button className="tag-add" type="button" onClick={() => active && beginEditContact(active)} disabled={!active || Boolean(active.preview)}><UserRound size={14}/> Editar contato</button>}<p><small>Nome do contato</small><b>{active?.name || 'Nome não identificado'}</b></p><p><small>Telefone</small><b>{active?.phone || 'Não identificado pelo WhatsApp'}</b></p><p><small>Origem</small><b>WhatsApp</b></p></div><div className="detail-section"><span>GESTÃO DO ATENDIMENTO</span><p><small>Responsável</small><b>{active?.assignedName || 'Na fila — sem responsável'}</b></p>{active && !active.assignedTo && (active.status ?? 'queue') === 'queue' && can('queue.claim') && <button className="tag-add" type="button" onClick={claimActiveConversation} disabled={assignmentBusy}>Assumir atendimento</button>}{can('conversations.assign') && !active?.preview && <><small style={{display:'block',margin:'10px 0 6px'}}>Transferir para atendente</small><select value={active?.assignedTo || ''} disabled={assignmentBusy} onChange={e => assignActiveConversation(e.target.value)} style={{width:'100%',padding:9,borderRadius:8,background:'var(--panel, #fff)',color:'inherit',border:'1px solid #64748b'}}><option value="">Deixar na fila</option>{teamMembers.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}</select></>}<small style={{display:'block',margin:'12px 0 6px'}}>Status</small><select value={active?.status || 'queue'} disabled={assignmentBusy || !active || statusChoices(user, active).length < 2} onChange={e => changeConversationStatus(e.target.value)} style={{width:'100%',padding:9,borderRadius:8,background:'var(--panel, #fff)',color:'inherit',border:'1px solid #64748b'}}>{(active ? statusChoices(user, active) : ['queue' as const]).map(status => <option key={status} value={status}>{statusLabels[status]}</option>)}</select></div><div className="detail-section"><span>OBSERVAÇÕES INTERNAS</span><small className="observation-hint">Anotações da equipe sobre este atendimento. Não são enviadas ao WhatsApp.</small><textarea className="observation-input" value={observationDraft} onChange={e => setObservationDraft(e.target.value)} maxLength={2000} rows={5} disabled={!active || Boolean(active.preview)} placeholder="Registre aqui informações importantes sobre o atendimento..."/><div className="observation-actions"><small>{observationDraft.length}/2000</small><button type="button" onClick={saveActiveObservation} disabled={!active || Boolean(active.preview) || savingObservation || observationDraft.trim() === (active?.observations || '').trim()}>{savingObservation ? 'Salvando...' : 'Salvar observações'}</button></div></div><div className="detail-section"><span>ETIQUETAS</span><button className="tag-add" onClick={() => setError('Etiquetas serão adicionadas em uma próxima etapa.')}><Plus size={14}/> Adicionar etiqueta</button></div></aside>
         </section>}
         <footer className="app-footer"><span><span className="dot green"></span> MVP 0.1 · Ambiente de testes</span><span><Wifi size={13}/> Conexão protegida por sessão local</span></footer>
       </main>

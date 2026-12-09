@@ -39,6 +39,7 @@ export const AUDIT_ACTIONS = [
   'conversations.claim',
   'conversations.assign',
   'conversations.status',
+  'conversations.observations.update',
   'messages.send',
   'messages.send_media',
   'whatsapp.connect',
@@ -52,7 +53,7 @@ export const AUDIT_ACTIONS = [
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 /** Campos de detalhe permitidos. Qualquer outro é descartado antes de gravar. */
-const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched']);
+const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched', 'characters']);
 
 export type AuditEvent = {
   id: string;

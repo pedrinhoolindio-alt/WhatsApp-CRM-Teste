@@ -176,3 +176,14 @@ button.module-kpi:hover{border-color:#4c9b73;transform:translateY(-1px)}
 .kanban-column-drop-active{border-color:#64c995;box-shadow:inset 0 0 0 2px #397b58;background:#14291f}
 .kanban-column-drop-active .kanban-column-title{color:#9ce0b8}
 .kanban-column-cards{transition:background .15s ease}
+
+
+/* Observações internas do atendimento */
+.observation-hint{display:block;margin-top:7px;color:#81958d;font-size:9px;line-height:1.5}
+.observation-input{display:block;width:100%;min-height:104px;resize:vertical;margin-top:10px;padding:10px;border:1px solid #385248;border-radius:7px;background:#0e1715;color:#e8eeeb;font:inherit;font-size:10px;line-height:1.55;outline:none}
+.observation-input:focus{border-color:#2ec99a;box-shadow:0 0 0 2px #2ec99a22}
+.observation-input:disabled{opacity:.55;cursor:not-allowed}
+.observation-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
+.observation-actions small{color:#81958d;font-size:9px}
+.observation-actions button{border:1px solid #286b50;border-radius:6px;background:#174333;color:#a9e8c9;padding:8px 11px;font-size:10px;cursor:pointer}
+.observation-actions button:disabled{opacity:.45;cursor:not-allowed}

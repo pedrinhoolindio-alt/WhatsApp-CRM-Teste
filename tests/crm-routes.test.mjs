@@ -25,7 +25,7 @@ function makeState() {
   ]);
   const assignments = new Map();
   let saves = 0; let emits = 0;
-  const withAssignment = c => { const a = assignments.get(c.id); return { ...c, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue' }; };
+  const withAssignment = c => { const a = assignments.get(c.id); return { ...c, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue', observations: a?.observations ?? '' }; };
   const access = createConversationAccess({ conversations, assignments, withAssignment });
   const canViewConversation = (user, c) => access.canView(user, c);
   const visibleConversations = user => access.visible(user);
@@ -97,6 +97,34 @@ describe('rotas de conversas', () => {
     assert.ok(Date.parse(statusChangedAt) > 0);
     assert.deepEqual(serviceEvents.map(event => event.type), ['claimed', 'waiting_started', 'queue_entered']);
   });
+
+
+  test('observações: salva para quem vê a conversa completa, oculta prévias e respeita o limite', async () => {
+    state.assignments.set('c1', { assignedTo: 'ag1', assignedName: 'Ana', assignedAt: null, status: 'in_progress' });
+    const before = state.counts();
+    const save = async (id, user, observations) => fetch(srv.base + '/api/conversations/' + id + '/observations', {
+      method: 'PUT', headers: { 'content-type': 'application/json', 'x-user': user }, body: JSON.stringify({ observations })
+    });
+    const saved = await save('c1', 'ag1', 'Retornar ao cliente amanhã.');
+    assert.equal(saved.status, 200);
+    const body = await saved.json();
+    assert.equal(body.conversation.observations, 'Retornar ao cliente amanhã.');
+    assert.equal(state.assignments.get('c1').observations, 'Retornar ao cliente amanhã.');
+    assert.equal((await save('c1', 'ag2', 'Não deve acessar.')).status, 404);
+    assert.equal((await save('c2', 'ag1', 'Prévia não pode editar.')).status, 404);
+    assert.equal((await save('c1', 'ag1', 'x'.repeat(2001))).status, 400);
+    assert.equal((await save('c1', 'ag1', 123)).status, 400);
+    assert.deepEqual(state.counts(), { saves: before.saves + 1, emits: before.emits + 1 });
+
+    // Alterações posteriores de status e responsável devem preservar a nota já salva.
+    const changedStatus = await post(srv.base, '/api/conversations/c1/status', 'ag1', { status: 'waiting' });
+    assert.equal(changedStatus.status, 200);
+    assert.equal(state.assignments.get('c1').observations, 'Retornar ao cliente amanhã.');
+    const reassigned = await post(srv.base, '/api/conversations/c1/assign', 'admin', { userId: 'ag2' });
+    assert.equal(reassigned.status, 200);
+    assert.equal(state.assignments.get('c1').observations, 'Retornar ao cliente amanhã.');
+  });
+
 });
 
 describe('rota de anexos', () => {

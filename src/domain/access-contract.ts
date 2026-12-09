@@ -339,6 +339,7 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/conversations/:id/claim': { access: 'scoped', rule: 'canClaim; atômico (409 ao segundo)' },
   'POST /api/conversations/:id/assign': { access: 'scoped', rule: 'canAssign; destino = usuário ativo ou fila' },
   'POST /api/conversations/:id/status': { access: 'scoped', rule: 'decideTransition (409 transição inválida)' },
+  'PUT /api/conversations/:id/observations': { access: 'scoped', rule: 'conversationAccess full; só quem vê a conversa completa pode ler ou alterar observações' },
   'GET /api/media/:id': { access: 'scoped', rule: 'conversationAccess full da conversa do anexo, senão 404' },
   'GET /api/contacts': { access: 'scoped', rule: 'canViewAllContacts, senão só contatos de conversas com acesso full' },
   'POST /api/contacts/start': { access: 'scoped', rule: 'conversa nova entra na fila; conversa existente segue conversationAccess' },
