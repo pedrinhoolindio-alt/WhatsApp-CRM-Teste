@@ -55,7 +55,7 @@ test('TMA inclui waiting e soma ciclos separados por devolução à fila', () =>
   const alerts = calculateConversationSla(c, a, settings(), new Date(at(9, 5)));
   const tma = alerts.find(x => x.indicator === 'tma');
   assert.ok(tma);
-  assert.equal(tma.elapsedSeconds, 1500, '10 min primeiro ciclo + 25 min ciclo atual');
+  assert.equal(tma.elapsedSeconds, 3300, '30 min primeiro ciclo + 25 min ciclo atual, incluindo waiting');
 });
 
 test('cliente sem resposta considera a última mensagem recebida e limpa após resposta', () => {
