@@ -1,0 +1,95 @@
+import express from 'express';
+import { currentUser, type CrmUser } from '../auth.js';
+import type { StoredConversation } from '../crm/types.js';
+import type { CopilotSuggestion } from './contracts.js';
+import { AiDisabledError, AiUnavailableError } from './service.js';
+
+type AccessControl = {
+  access(user: CrmUser, conversation: StoredConversation): 'full' | 'preview' | 'none';
+};
+
+type CopilotService = {
+  suggest(input: { messages: Array<{ role: 'user' | 'assistant'; content: string }> }, signal?: AbortSignal): Promise<CopilotSuggestion>;
+};
+
+export function copilotRoutes(deps: {
+  conversations: Map<string, StoredConversation>;
+  access: AccessControl;
+  service: CopilotService;
+  getUser?: (req: express.Request) => CrmUser;
+}) {
+  const router = express.Router();
+  const activeByConversation = new Set<string>();
+  const activeByUser = new Map<string, number>();
+  const getUser = deps.getUser ?? currentUser;
+  const maxActivePerUser = 2;
+
+  router.post('/api/ai/suggest', async (req, res) => {
+    const conversationId = typeof req.body?.conversationId === 'string' ? req.body.conversationId.trim() : '';
+    if (!conversationId || conversationId.length > 200) {
+      return res.status(400).json({ error: 'Informe uma conversa válida.' });
+    }
+
+    const user = getUser(req);
+    const conversation = deps.conversations.get(conversationId);
+    // 404 uniforme: não revela se existe conversa fora do escopo do usuário.
+    if (!conversation || deps.access.access(user, conversation) !== 'full') {
+      return res.status(404).json({ error: 'Conversa não encontrada.' });
+    }
+
+    // Conteúdo, papel e histórico vêm exclusivamente do armazenamento em memória do servidor.
+    // O cliente só pode indicar qual conversa quer usar; mensagens enviadas no body são ignoradas.
+    const messages = conversation.messages
+      .slice(-20)
+      .filter(message => typeof message.text === 'string' && message.text.trim().length > 0)
+      .map(message => ({
+        role: message.fromMe ? 'assistant' as const : 'user' as const,
+        content: message.text.trim().slice(0, 4000)
+      }));
+
+    if (messages.length === 0) return res.status(400).json({ error: 'A conversa não possui mensagens de texto para analisar.' });
+
+    const userId = user.id;
+    const activeForUser = activeByUser.get(userId) ?? 0;
+    if (activeByConversation.has(conversationId)) {
+      return res.status(409).json({ error: 'Já existe uma sugestão em andamento para esta conversa.' });
+    }
+    if (activeForUser >= maxActivePerUser) {
+      return res.status(429).json({ error: 'Limite de solicitações simultâneas atingido. Tente novamente.' });
+    }
+
+    activeByConversation.add(conversationId);
+    activeByUser.set(userId, activeForUser + 1);
+    const controller = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+
+    try {
+      // Revalida o escopo imediatamente antes de chamar o provedor.
+      if (deps.access.access(getUser(req), conversation) !== 'full') {
+        return res.status(404).json({ error: 'Conversa não encontrada.' });
+      }
+      const suggestion = await deps.service.suggest({ messages }, controller.signal);
+      if (controller.signal.aborted || res.destroyed) return;
+      // Resposta apenas para revisão humana. Esta rota não importa nem chama funções de envio.
+      return res.json({ suggestion });
+    } catch (error) {
+      if (controller.signal.aborted || res.destroyed) return;
+      if (error instanceof AiDisabledError) {
+        return res.status(503).json({ error: 'O Copiloto está desativado neste ambiente.' });
+      }
+      if (error instanceof AiUnavailableError) {
+        return res.status(503).json({ error: 'O serviço de sugestões está indisponível no momento.' });
+      }
+      return res.status(502).json({ error: 'Não foi possível gerar uma sugestão. Tente novamente.' });
+    } finally {
+      activeByConversation.delete(conversationId);
+      const remaining = (activeByUser.get(userId) ?? 1) - 1;
+      if (remaining > 0) activeByUser.set(userId, remaining);
+      else activeByUser.delete(userId);
+    }
+  });
+
+  return router;
+}
