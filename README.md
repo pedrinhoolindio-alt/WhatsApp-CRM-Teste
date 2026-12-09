@@ -47,7 +47,7 @@ Há dois tipos de acesso:
 1. **Administrador geral:** é único e corresponde ao proprietário configurado por variáveis de ambiente. Tem acesso total, administra as contas e permissões, configura os alertas e consulta a auditoria. O TOTP é obrigatório em produção.
 2. **Atendentes:** contas criadas pelo administrador geral. Cada conta recebe permissões marcadas individualmente; os modelos "Atendente" e "Supervisor" apenas pré-marcam caixas e não são papéis fixos.
 
-O administrador geral configura `CRM_OWNER_EMAIL`, `CRM_OWNER_PASSWORD_HASH` e `CRM_OWNER_TOTP_SECRET`. Gere o hash e o segredo com:
+O administrador geral configura `CRM_OWNER_EMAIL`, `CRM_OWNER_PASSWORD_HASH` e `CRM_OWNER_TOTP_SECRET`. Em produção, o servidor não inicia sem esses valores válidos. Gere o hash e o segredo com:
 
 ```bash
 npm run owner:hash
@@ -57,6 +57,8 @@ npm run owner:totp
 As contas de atendentes são geridas na tela de Configurações ou pelas rotas administrativas. O primeiro acesso usa senha temporária de uso único, válida por 24 horas, e exige troca. Atendentes não usam TOTP nesta versão. A senha deve ter no mínimo 12 caracteres e passar pela política local de senhas comuns. As sessões duram no máximo 8 horas e terminam após 30 minutos sem atividade; o administrador pode revogar sessões e desativar contas. O limite é de 20 contas de atendentes nesta implementação.
 
 As permissões incluem acesso à fila, assumir conversas, ver/responder em conversas de outros atendentes, atribuir/transferir, reabrir, consultar/editar contatos, ver relatórios e ver alertas de todos. O servidor aplica as permissões nas rotas e na entrega dos eventos Socket.IO; esconder botões na interface não é a barreira de segurança.
+
+A sessão do administrador geral dura 12 horas e fica em memória; reiniciar o servidor exige novo login, e um login novo encerra a sessão anterior. Para o administrador, cinco falhas da mesma origem iniciam espera crescente só para aquela origem (IPv6 agrupado por /64). Para atendentes, a sessão dura no máximo 8 horas e termina após 30 minutos sem atividade; há também limite de tentativas por conta. O administrador geral usa TOTP obrigatório em produção; atendentes usam senha forte e não usam TOTP nesta versão.
 
 ## Atendimento e indicadores
 
@@ -89,14 +91,21 @@ npm run data:restore -- /caminho/backup /caminho/data-vazia
 
 O backup inclui os arquivos de contas, configurações, auditoria e anexos dentro de `CRM_DATA_DIR`, mas exclui a sessão do WhatsApp, temporários e travas. A restauração não sobrescreve dados existentes. Consulte [Backup e restauração](docs/operacao/backup-restauracao.md) e ensaie sempre com uma cópia, nunca com dados de produção.
 
-## Operação e segurança
+## Limitações conhecidas e operação
 
-- Em produção, use HTTPS e configure `CRM_ALLOWED_ORIGINS` e `CRM_TRUST_PROXY` somente conforme a topologia real.
-- `CRM_DATA_DIR` e `WHATSAPP_AUTH_DIR` precisam de armazenamento persistente; nunca compartilhe a sessão Baileys.
-- A sessão do WhatsApp é exclusiva de uma instância por vez, protegida por trava local.
-- Não coloque dados reais, segredos, QR Codes, cookies, tokens ou arquivos de sessão em commits, issues ou logs.
-- Baileys é uma biblioteca não oficial e pode sofrer mudanças externas ou restrições do WhatsApp.
-- O fluxo de campanhas/disparos não é ativado implicitamente por esta versão.
+- Apenas uma sessão/aparelho WhatsApp por instância.
+- Conversas e mensagens ficam em memória. Sem o espelho OneDrive/Excel habilitado e sincronizado, o histórico pode ser perdido ao reiniciar.
+- O espelho é assíncrono, limitado a 5.000 linhas por tabela e não substitui banco transacional nem backup testado.
+- O MVP recebe anexos em conversas individuais; mensagens de grupos não são processadas.
+- Conteúdos de visualização única ou mídia temporária/desaparecida não são baixados nem armazenados.
+- Formatos reconhecidos são pré-visualizados; formatos não suportados aparecem como arquivo para download.
+- As rotas `/api` e o Socket.IO exigem sessão autenticada; `/api/health` permanece público.
+- O `postinstall` aplica uma correção local no stream de download do Baileys `7.0.0-rc14`; ao atualizar o Baileys, revise esse patch.
+- O QR Code e a sessão dependem do tempo de vida do servidor.
+
+Em produção, use HTTPS e configure `CRM_ALLOWED_ORIGINS` e `CRM_TRUST_PROXY` somente conforme a topologia real. `CRM_DATA_DIR` e `WHATSAPP_AUTH_DIR` precisam de armazenamento persistente; nunca compartilhe a sessão Baileys. A sessão do WhatsApp é exclusiva de uma instância por vez, protegida por trava local.
+
+Baileys é uma biblioteca não oficial que se conecta ao WhatsApp Web e pode sofrer mudanças externas ou restrições do WhatsApp. Use apenas um número de teste e respeite os termos aplicáveis. Não coloque dados reais, segredos, QR Codes, cookies, tokens, arquivos de sessão ou anexos de clientes em commits, issues ou logs. O fluxo de campanhas/disparos não é ativado implicitamente por esta versão.
 
 ## Google AI Studio e ambientes de preview
 
