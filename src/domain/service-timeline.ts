@@ -15,7 +15,7 @@ export function createQueuedAssignment(at: string): AssignmentRecord {
     status: 'queue',
     statusVersion: 0,
     statusChangedAt: at,
-    serviceEvents: [{ type: 'queue_entered', at, actorId: null }]
+    serviceEvents: [{ type: 'queue_entered', at, actorId: null, assignedTo: null }]
   };
 }
 
@@ -25,6 +25,7 @@ export function serviceEventForTransition(input: {
   previousAssignee: string | null;
   nextAssignee: string | null;
   actorId: string;
+  nextAssignee: string | null;
   at: string;
 }): ServiceTimelineEvent | null {
   const { previousStatus, nextStatus, previousAssignee, nextAssignee, actorId, at } = input;
@@ -38,7 +39,7 @@ export function serviceEventForTransition(input: {
   else if (nextStatus === 'closed' && previousStatus !== 'closed') type = 'closed';
   else if (previousStatus === 'in_progress' && nextStatus === 'in_progress' && previousAssignee !== nextAssignee) type = 'assigned';
 
-  return type ? { type, at, actorId } : null;
+  return type ? { type, at, actorId, assignedTo: nextAssignee } : null;
 }
 
 export function appendServiceEvent(
@@ -46,7 +47,8 @@ export function appendServiceEvent(
   event: ServiceTimelineEvent
 ): AssignmentRecord {
   if (!EVENT_TYPES.has(event.type) || !Number.isFinite(Date.parse(event.at))
-    || (event.actorId !== null && typeof event.actorId !== 'string')) {
+    || (event.actorId !== null && typeof event.actorId !== 'string')
+    || (event.assignedTo !== null && typeof event.assignedTo !== 'string')) {
     throw new TypeError('Evento de atendimento inválido.');
   }
   return { ...record, serviceEvents: [...(record.serviceEvents ?? []), event] };
