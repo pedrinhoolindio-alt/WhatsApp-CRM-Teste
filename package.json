@@ -18,7 +18,8 @@
     "user:admin": "node --import tsx scripts/user-admin.mjs",
     "data:backup": "node --import tsx scripts/data-backup.mjs backup",
     "data:verify": "node --import tsx scripts/data-backup.mjs verify",
-    "data:restore": "node --import tsx scripts/data-backup.mjs restore"
+    "data:restore": "node --import tsx scripts/data-backup.mjs restore",
+    "copilot:diagnose": "node --import tsx scripts/copilot-diagnostics.mjs"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.1",
