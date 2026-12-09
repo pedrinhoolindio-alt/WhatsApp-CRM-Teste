@@ -26,11 +26,11 @@ test('expediente respeita dia, hora local e feriado em Fortaleza', () => {
   assert.equal(businessSecondsBetween(at(16), at(18), withoutHoliday), 3600, 'conta só até 17h');
 });
 
-test('TME só alerta para ciclo de fila atual', () => {
+test('TME e TPR alertam somente para o ciclo de fila atual', () => {
   const c = conversation([], 'queue');
   const a = assignment('queue', [{ type: 'queue_entered', at: at(8), actorId: null, assignedTo: null }]);
   const alerts = calculateConversationSla(c, a, settings(), new Date(at(8, 16)));
-  assert.deepEqual(alerts.map(x => [x.indicator, x.level]), [['tme', 'breach']]);
+  assert.deepEqual(alerts.map(x => [x.indicator, x.level]), [['tme', 'breach'], ['tpr', 'breach']]);
 });
 
 test('TPR encerra apenas com resposta confirmada pelo CRM no ciclo atual', () => {
