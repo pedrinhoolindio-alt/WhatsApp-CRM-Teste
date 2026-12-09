@@ -4,6 +4,7 @@ import { io, Socket } from 'socket.io-client';
 import { loginCodeField, loginRequestBody, type CodeMode } from './ui/login-form';
 import { AccountsAdmin } from './ui/AccountsAdmin';
 import { KANBAN_STAGES, canMoveCard, moveRequestBody, stageChoices, stageOf, type KanbanStage } from './ui/kanban';
+import { KanbanMigration } from './ui/KanbanMigration';
 import { AuditViewer } from './ui/AuditViewer';
 import { can as canDo, canEditContacts, isGeneralAdmin, moduleAllowed, statusChoices } from './ui/permissions';
 import {
@@ -150,15 +151,18 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [messageStatusById, setMessageStatusById] = useState<Record<string, { status: MessageDeliveryStatus; errorCode?: string }>>({});
 
-  async function reloadConversations() {
+  /** Relê a lista do servidor. true quando releu (a migração do Kanban antigo depende disso). */
+  async function reloadConversations(): Promise<boolean> {
     const response = await apiFetch('/api/conversations');
-    if (!response.ok) return;
+    if (!response.ok) return false;
     const rows = await response.json();
-    if (Array.isArray(rows)) setConversations(prev => {
+    if (!Array.isArray(rows)) return false;
+    setConversations(prev => {
       const fresh = rows.map(normalizeConversation);
       // Mantém as mensagens já carregadas; status, responsável e versão vêm do servidor.
       return fresh.map(item => { const old = prev.find(p => p.id === item.id); return old && !item.preview ? { ...old, ...item, messages: item.messages?.length ? item.messages : old.messages } : item; });
     });
+    return true;
   }
   // Mover um cartão = mudar o status no servidor, com a versão vista. Nada é guardado no navegador.
   async function moveKanbanCard(conversationId: string, stage: KanbanStage) {
@@ -695,6 +699,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
           <div className="module-section"><div><h3>Atendimentos recentes</h3><p>Clique em um contato para abrir diretamente a conversa.</p></div><div className="module-recent">{conversations.filter(c => c.id !== 'demo-1').slice(0,6).map(c => <button key={c.id} onClick={() => openFromKanban(c.id)}><span><b>{c.name}</b><small>{c.phone}</small></span><span>{c.lastMessage}</span><ChevronRight size={16}/></button>)}</div></div>
         </section> : activeModule === 'tasks' ? <section className="module-page"><div className="module-section"><h2>Tarefas</h2><p>As tarefas vinculadas aos atendimentos serão organizadas aqui.</p><div className="module-empty"><ListTodo size={28}/><b>Central de tarefas</b><span>Próxima etapa: criação de tarefas, responsáveis, prazos e vínculo com clientes e negócios.</span></div></div></section> : activeModule === 'reports' && showReports ? <section className="module-page"><div className="module-section"><h2>Relatórios</h2><p>Visão gerencial da operação.</p><div className="module-kpi-grid"><div className="module-kpi"><small>Total de conversas carregadas</small><strong>{conversations.length}</strong></div><div className="module-kpi"><small>Não lidas</small><strong>{conversations.reduce((sum,c)=>sum+c.unread,0)}</strong></div><div className="module-kpi"><small>Contatos cadastrados</small><strong>{contactsList.length}</strong></div><div className="module-kpi"><small>WhatsApp</small><strong>{connected ? 'Online' : 'Offline'}</strong></div></div><div className="module-empty"><ChartNoAxesCombined size={28}/><b>Relatórios analíticos</b><span>Os indicadores apresentados nesta fase usam apenas os dados carregados no CRM.</span></div></div></section> : activeModule === 'settings' ? <section className="module-page"><div className="module-section"><h2>Configurações</h2><p>Preferências e conexão do ConversaCRM.</p><div className="module-setting-row"><span><b>Conexão WhatsApp</b><small>Estado atual da sessão</small></span><strong>{connected ? 'Conectado' : 'Desconectado'}</strong>{isAdmin && <button onClick={connected ? disconnect : connect}>{connected ? 'Desconectar' : 'Conectar'}</button>}</div>{isAdmin && <div className="module-section" style={{marginTop:24}}><h2>Equipe de atendimento</h2><p>Cadastre os atendentes e marque o que cada um pode fazer. Cada alteração fica registrada na auditoria.</p><AccountsAdmin/></div>}{isAdmin && <div className="module-section" style={{marginTop:24}}><h2>Auditoria</h2><p>Quem fez o quê no CRM: contas, logins, atendimentos, envios e recusas de acesso. Nunca guarda o texto das mensagens.</p><AuditViewer/></div>}</div></section> : activeModule === 'kanban' || activeModule === 'businesses' ? <section className="kanban-page">
           <div className="kanban-heading"><div><h2>Kanban de atendimentos</h2><p>Arraste os cartões entre as etapas. Clique no cartão para abrir a conversa.</p></div><span>{conversations.filter(c => c.id !== 'demo-1').length} atendimentos</span></div>
+          <KanbanMigration user={user} onReload={reloadConversations}/>
           <div className="kanban-board">
             {kanbanStages.map(stage => {
               const cards = conversations.filter(c => c.id !== 'demo-1' && stageOf(c) === stage.id);

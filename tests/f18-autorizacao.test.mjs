@@ -59,7 +59,9 @@ const ROUTES = [
   ['POST', '/api/admin/users/:id/reactivate', 'admin'],
   ['POST', '/api/admin/users/:id/reset-password', 'admin'],
   ['POST', '/api/admin/users/:id/revoke-sessions', 'admin'],
-  ['POST', '/api/admin/users/:id/unlock', 'admin']
+  ['POST', '/api/admin/users/:id/unlock', 'admin'],
+  ['POST', '/api/kanban-migration/preview', 'admin'],
+  ['POST', '/api/kanban-migration/confirm', 'admin']
 ];
 const PUBLIC = new Set(ROUTES.filter(([, , access]) => access === 'publica').map(([m, p]) => `${m} ${p}`));
 

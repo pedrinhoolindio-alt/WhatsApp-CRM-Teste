@@ -28,7 +28,8 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = Object.free
   'whatsapp.connect': 'WhatsApp conectado',
   'whatsapp.disconnect': 'WhatsApp desconectado',
   'access.denied': 'Acesso recusado',
-  'audit.view': 'Consulta à auditoria'
+  'audit.view': 'Consulta à auditoria',
+  'kanban.migrate': 'Kanban antigo migrado'
 });
 
 export const AUDIT_RESULT_LABELS: Readonly<Record<string, string>> = Object.freeze({
@@ -55,6 +56,7 @@ export function detailsText(row: AuditRow, names: Record<string, string>): strin
   if (typeof d.active === 'boolean') parts.push(d.active ? 'ativa' : 'inativa');
   if (typeof d.kind === 'string' && row.action === 'messages.send_media') parts.push(`tipo ${d.kind}`);
   if (typeof d.route === 'string') parts.push(`rota ${d.route}`);
+  if (typeof d.cardsSuggestion === 'number') parts.push(`cartões: ${d.cardsSame ?? 0} iguais, ${d.cardsSuggestion} sugestões, ${d.cardsUnmatched ?? 0} sem par`);
   if (typeof d.code === 'string') parts.push(`código ${d.code}`);
   if (typeof d.messageId === 'string') parts.push(`mensagem ${d.messageId}`);
   return parts.join(' · ');

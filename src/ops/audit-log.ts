@@ -45,12 +45,14 @@ export const AUDIT_ACTIONS = [
   'whatsapp.disconnect',
   'access.denied',
   // Consulta da auditoria por quem não é o administrador geral (só recusa).
-  'audit.view'
+  'audit.view',
+  // PR 6c: registro da migração assistida do Kanban antigo (só o administrador geral).
+  'kanban.migrate'
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 /** Campos de detalhe permitidos. Qualquer outro é descartado antes de gravar. */
-const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route']);
+const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched']);
 
 export type AuditEvent = {
   id: string;

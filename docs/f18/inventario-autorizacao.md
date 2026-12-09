@@ -62,6 +62,8 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/admin/users/:id/reset-password | admin + confirmação; auditada | src/accounts/routes.ts |
 | POST | /api/admin/users/:id/revoke-sessions | admin (sem confirmação, corta acesso); auditada (PR 3) | src/accounts/routes.ts |
 | POST | /api/admin/users/:id/unlock | admin + confirmação (zera a espera de tentativas); auditada (PR 3) | src/accounts/routes.ts |
+| POST | /api/kanban-migration/preview | admin (compara o Kanban antigo do navegador; não grava) | src/crm/routes/kanban-migration.ts |
+| POST | /api/kanban-migration/confirm | admin (registra a migração; idempotente); auditada (PR 6c) | src/crm/routes/kanban-migration.ts |
 
 O teste "inventário" lê `server.ts`, `src/accounts/routes.ts` e `src/crm/routes/*.ts` e falha se aparecer rota `/api` que não esteja nesta tabela.
 
@@ -120,6 +122,17 @@ O servidor **não recebe** eventos do cliente: só emite.
   `data/conversation-assignments.json` e responde 409 (`stale_version`, sem gravar) se outra pessoa
   mudou o atendimento depois. A tela não lê nem grava mais `conversacrm-kanban-v1`; a chave fica
   intacta para a migração assistida (PR seguinte).
+- **Migração assistida (ADR-002, seção 8, PR 6c):** só o administrador geral vê o aviso no Kanban
+  quando o navegador ainda tem `conversacrm-kanban-v1`. `POST /api/kanban-migration/preview`
+  compara o quadro com o servidor (telefone normalizado, exatamente uma conversa) sem gravar nada;
+  sem par (sem telefone, ambíguo, sem conversa) fica numa lista para decisão manual. O quadro
+  antigo nunca guardou `movedAt`, então, pela seção 8, **todo cartão é só sugestão**: nada é
+  aplicado sozinho; o proprietário marca as que quer e cada uma vai pela rota de status com a
+  versão vista (regras, 409 e auditoria de sempre). `POST /api/kanban-migration/confirm` grava em
+  `data/kanban-migrations.json` (hash do quadro, data, quem, contagens; sem telefones; schema
+  versionado, 0600, falha fechada) e audita `kanban.migrate`. Repetir com o mesmo quadro devolve o
+  registro sem gravar de novo. A chave local só é apagada depois da confirmação e da releitura da
+  lista. Conta de atendente recebe 403 e uma linha `access.denied`.
 
 ## 6A. Auditoria das operações (ADR-002, PR 5)
 
