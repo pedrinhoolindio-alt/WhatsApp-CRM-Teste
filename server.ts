@@ -259,7 +259,7 @@ function saveAssignments() {
 }
 function withAssignment(conversation: StoredConversation): StoredConversation {
   const a = assignments.get(conversation.id);
-  return { ...conversation, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue', statusVersion: a?.statusVersion ?? 0, statusChangedAt: a?.statusChangedAt ?? null };
+  return { ...conversation, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue', statusVersion: a?.statusVersion ?? 0, statusChangedAt: a?.statusChangedAt ?? null, observations: a?.observations ?? '' };
 }
 // F1.8 (ADR-002, PR 4): visibilidade pelo contrato de permissões (src/crm/access.ts).
 // Conversa completa = histórico, contato e anexos; prévia da fila = sem texto nem telefone.
