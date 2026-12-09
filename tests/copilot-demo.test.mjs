@@ -20,6 +20,13 @@ test('modo demo fica desligado por padrão e exige habilitação explícita do C
   assert.equal(demoOnly.demoMode, true);
 });
 
+test('impede ativação do modo demo em produção', () => {
+  assert.throws(
+    () => readAiConfig({ NODE_ENV: 'production', CRM_AI_ENABLED: 'true', CRM_AI_DEMO_MODE: 'true' }),
+    /não pode ser habilitado em produção/
+  );
+});
+
 test('modo demo retorna texto fixo sem consultar Ollama ou Gemini e sem usar o histórico', async () => {
   const config = readAiConfig({
     CRM_AI_ENABLED: 'true',
