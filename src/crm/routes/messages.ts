@@ -19,6 +19,8 @@ import type { AuditLog } from '../../ops/audit-log.js';
 import { auditDenied, beginAudit, type AuditedStep } from '../audited.js';
 
 export type MessageRoutesDeps = {
+  /** Registra o instante de uma resposta confirmada pelo WhatsApp, sem guardar o conteúdo. */
+  recordReply?: (conversationId: string, at: string) => void;
   whatsapp: WhatsAppAccess;
   mediaDir: string;
   mediaFiles: Map<string, StoredMediaAttachment>;
@@ -37,8 +39,13 @@ export type MessageRoutesDeps = {
   audit?: AuditLog;
 };
 
-export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry(), conversationAliases = createConversationAliases(), audit }: MessageRoutesDeps) {
+export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry(), conversationAliases = createConversationAliases(), audit }: MessageRoutesDeps) {
   const router = express.Router();
+  // O envio já foi confirmado pelo WhatsApp: falha ao persistir o marco não desfaz a mensagem.
+  const noteReply = (conversationId: string) => {
+    try { recordReply?.(conversationId, new Date().toISOString()); }
+    catch { console.error('[CRM][sla] Falha ao registrar o horário da resposta.'); }
+  };
   const sendOnce = idempotent(idempotency, 'send', req => fingerprintOf(req.body?.jid, req.body?.to, req.body?.text));
   /**
    * F1.8 (D3): `jid` e `to` precisam apontar para a mesma conversa. Antes, `jid` de uma
@@ -115,6 +122,7 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
         if (sent) cacheMessageForRetry(sent);
         if (!sent?.key?.id) throw new Error('O WhatsApp não confirmou o envio do arquivo.');
         step.ok({ messageId: sent.key.id, kind });
+        noteReply(linkedConversation.id);
         return res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp', attachment: toPublicMediaAttachment(stored) });
       } catch (error) {
         unregister();
@@ -190,6 +198,7 @@ export function messageRoutes({ whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conve
         return res.status(502).json({ error: 'O WhatsApp não confirmou o envio da mensagem.' });
       }
       step.ok({ messageId: sent.key.id });
+      noteReply(linkedConversation.id);
       res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp' });
     } catch (error) {
       step?.error('send_failed');
