@@ -20,19 +20,22 @@ const conversation = {
 async function withServer(options = {}) {
   const user = options.user ?? { id: 'agent-1', role: 'admin', active: true };
   const seen = [];
-  let release;
+  let releaseSuggestion;
+  let resolveStarted;
+  const started = new Promise(resolve => { resolveStarted = resolve; });
   const service = options.service ?? {
     suggest: async (input, signal) => {
       seen.push({ input, signal });
       return { text: 'Sugestão para revisão.', provider: 'ollama', model: 'llama3.2:3b', createdAt: '2026-12-09T00:00:00.000Z' };
     }
   };
+  let accessAllowed = true;
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => { req.crmUser = user; next(); });
   app.use(copilotRoutes({
     conversations: new Map([[(options.conversation ?? conversation).id, structuredClone(options.conversation ?? conversation)]]),
-    access: { access: (actor, target) => actor.id === 'agent-1' && target.id === conversation.id ? 'full' : 'none' },
+    access: { access: (actor, target) => accessAllowed && actor.id === 'agent-1' && target.id === conversation.id ? 'full' : 'none' },
     service,
     getUser: req => req.crmUser
   }));
@@ -41,7 +44,11 @@ async function withServer(options = {}) {
   const address = server.address();
   return {
     seen,
+    started,
     url: `http://127.0.0.1:${address.port}/api/ai/suggest`,
+    revokeAccess: () => { accessAllowed = false; },
+    setReleaseSuggestion: callback => { releaseSuggestion = callback; },
+    releaseSuggestion: value => releaseSuggestion?.(value),
     close: () => new Promise(resolve => server.close(resolve))
   };
 }
@@ -114,6 +121,37 @@ test('não chama o serviço quando a conversa não tem mensagens textuais', asyn
       body: JSON.stringify({ conversationId: emptyConversation.id })
     });
     assert.equal(response.status, 400);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('não entrega sugestão se o acesso for revogado durante a geração', async () => {
+  let resolveGeneration;
+  const generation = new Promise(resolve => { resolveGeneration = resolve; });
+  const fixture = await withServer({
+    service: {
+      suggest: async () => {
+        fixtureStarted();
+        return generation;
+      }
+    }
+  });
+  let signalStarted;
+  const waitStarted = new Promise(resolve => { signalStarted = resolve; });
+  function fixtureStarted() { signalStarted(); }
+  try {
+    const responsePromise = fetch(fixture.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ conversationId: conversation.id })
+    });
+    await waitStarted;
+    fixture.revokeAccess();
+    resolveGeneration({ text: 'Não deve ser entregue.', provider: 'ollama', model: 'test', createdAt: new Date().toISOString() });
+    const response = await responsePromise;
+    assert.equal(response.status, 404);
+    assert.deepEqual(await response.json(), { error: 'Conversa não encontrada.' });
   } finally {
     await fixture.close();
   }
