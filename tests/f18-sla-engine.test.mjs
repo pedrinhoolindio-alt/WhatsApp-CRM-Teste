@@ -70,3 +70,9 @@ test('cliente sem resposta considera a última mensagem recebida e limpa após r
   c.messages.push({ id: 'm3', fromMe: true, text: 'Resolvido', time: '08:23', at: at(8, 23) });
   assert.equal(calculateConversationSla(c, a, settings(), new Date(at(9))).some(x => x.indicator === 'noReply'), false);
 });
+
+test('TPR não mantém alerta em conversa finalizada', () => {
+  const c = conversation([{ id: 'm1', fromMe: false, text: 'Oi', time: '08:00', at: at(8) }], 'closed');
+  const a = assignment('closed', [{ type: 'queue_entered', at: at(7), actorId: null, assignedTo: null }, { type: 'closed', at: at(8, 2), actorId: 'a', assignedTo: null }]);
+  assert.equal(calculateConversationSla(c, a, settings(), new Date(at(9))).some(x => x.indicator === 'tpr'), false);
+});
