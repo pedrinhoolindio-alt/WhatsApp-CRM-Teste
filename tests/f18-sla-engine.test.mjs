@@ -80,6 +80,21 @@ test('cliente sem resposta usa os marcos do CRM, não mensagens enviadas pelo ce
   assert.equal(calculateConversationSla(c, replied, settings(), new Date(at(9))).some(x => x.indicator === 'noReply'), false);
 });
 
+test('marcos de resposta no futuro não encerram TPR nem cliente sem resposta', () => {
+  const c = conversation([], 'in_progress');
+  const a = assignment('in_progress', [
+    { type: 'queue_entered', at: at(8), actorId: null, assignedTo: null },
+    { type: 'claimed', at: at(8, 1), actorId: 'agent', assignedTo: 'agent' }
+  ], {
+    firstReplyAt: at(9, 30),
+    lastCustomerMessageAt: at(8),
+    lastReplyAt: at(9, 30)
+  });
+  const alerts = calculateConversationSla(c, a, settings(), new Date(at(9)));
+  assert.ok(alerts.some(x => x.indicator === 'tpr'), 'resposta futura não pode encerrar o TPR');
+  assert.ok(alerts.some(x => x.indicator === 'noReply'), 'resposta futura não pode encerrar cliente sem resposta');
+});
+
 test('TPR não mantém alerta em conversa finalizada', () => {
   const c = conversation([{ id: 'm1', fromMe: false, text: 'Oi', time: '08:00', at: at(8) }], 'closed');
   const a = assignment('closed', [{ type: 'queue_entered', at: at(7), actorId: null, assignedTo: null }, { type: 'closed', at: at(8, 2), actorId: 'a', assignedTo: null }]);
