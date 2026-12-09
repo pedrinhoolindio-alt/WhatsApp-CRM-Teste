@@ -47,6 +47,7 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/conversations/:id/claim | sessão | routes/conversations.ts |
 | POST | /api/conversations/:id/assign | sessão; agent 403; destino precisa ser agent ativo ou `''` | routes/conversations.ts |
 | POST | /api/conversations/:id/status | sessão; status em lista fechada | routes/conversations.ts |
+| PUT | /api/conversations/:id/observations | sessão; somente acesso completo à conversa; até 2.000 caracteres | routes/conversations.ts |
 | GET | /api/media/:id | sessão; id precisa ser UUID (400) e conhecido (404) | routes/media.ts |
 | GET | /api/contacts | sessão | routes/contacts.ts |
 | POST | /api/contacts/start | sessão | routes/contacts.ts |
