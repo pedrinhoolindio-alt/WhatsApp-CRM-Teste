@@ -1,0 +1,171 @@
+// F1.8 — ADR-002, seção 8A (PR 7b): cálculo puro dos indicadores e alertas SLA.
+import type { AssignmentRecord, ServiceTimelineEvent, StoredConversation } from '../crm/types.js';
+import type { SlaSettings, SlaIndicator } from './sla-settings.js';
+
+export type SlaAlert = {
+  conversationId: string;
+  indicator: SlaIndicator;
+  level: 'attention' | 'breach';
+  elapsedSeconds: number;
+  thresholdSeconds: number;
+};
+
+type LocalParts = { year: number; month: number; day: number; hour: number; minute: number; second: number };
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function partsAt(epochMs: number, timezone: string): LocalParts {
+  let formatter = formatters.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-GB', {
+      timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+    });
+    formatters.set(timezone, formatter);
+  }
+  const values = Object.fromEntries(formatter.formatToParts(new Date(epochMs)).filter(p => p.type !== 'literal').map(p => [p.type, Number(p.value)]));
+  return { year: values.year, month: values.month, day: values.day, hour: values.hour, minute: values.minute, second: values.second };
+}
+const dateKey = (p: LocalParts) => `${String(p.year).padStart(4,'0')}-${String(p.month).padStart(2,'0')}-${String(p.day).padStart(2,'0')}`;
+function parseDateKey(key: string) {
+  const [year, month, day] = key.split('-').map(Number);
+  return { year, month, day };
+}
+function addDate(key: string, days: number) {
+  const p = parseDateKey(key);
+  const d = new Date(Date.UTC(p.year, p.month - 1, p.day + days));
+  return dateKey({ year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), hour: 0, minute: 0, second: 0 });
+}
+function localDateTimeToEpoch(date: string, time: string, timezone: string): number {
+  const { year, month, day } = parseDateKey(date);
+  const [hour, minute] = time.split(':').map(Number);
+  const target = Date.UTC(year, month - 1, day, hour, minute, 0);
+  let guess = target;
+  // Resolve local wall time to UTC using the IANA timezone offset; converges in at most a few passes.
+  for (let i = 0; i < 4; i++) {
+    const p = partsAt(guess, timezone);
+    const represented = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+    const delta = target - represented;
+    if (!delta) break;
+    guess += delta;
+  }
+  return guess;
+}
+
+/** Segundos efetivos dentro do expediente. Com expediente null, conta 24x7. */
+export function businessSecondsBetween(start: string | number, end: string | number, settings: SlaSettings): number {
+  const from = typeof start === 'number' ? start : Date.parse(start);
+  const to = typeof end === 'number' ? end : Date.parse(end);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return 0;
+  if (settings.businessHours === null) return Math.floor((to - from) / 1000);
+  const holidays = new Set(settings.businessHours.holidays);
+  let day = dateKey(partsAt(from, settings.timezone));
+  const lastDay = dateKey(partsAt(to, settings.timezone));
+  let totalMs = 0;
+  // Limite defensivo: datas válidas em dados operacionais não devem exigir iteração ilimitada.
+  for (let guard = 0; day <= lastDay && guard < 36600; guard++, day = addDate(day, 1)) {
+    if (holidays.has(day)) continue;
+    const { year, month, day: dayOfMonth } = parseDateKey(day);
+    const weekday = new Date(Date.UTC(year, month - 1, dayOfMonth)).getUTCDay();
+    const schedule = settings.businessHours.days.find(item => item.day === weekday);
+    if (!schedule) continue;
+    const open = localDateTimeToEpoch(day, schedule.start, settings.timezone);
+    const close = localDateTimeToEpoch(day, schedule.end, settings.timezone);
+    totalMs += Math.max(0, Math.min(to, close) - Math.max(from, open));
+  }
+  return Math.floor(totalMs / 1000);
+}
+
+const validAt = (value: unknown): number | null => {
+  if (typeof value !== 'string') return null;
+  const n = Date.parse(value);
+  return Number.isFinite(n) ? n : null;
+};
+function orderedEvents(record?: AssignmentRecord): ServiceTimelineEvent[] {
+  return [...(record?.serviceEvents ?? [])].filter(e => validAt(e.at) !== null).sort((a,b) => Date.parse(a.at) - Date.parse(b.at));
+}
+function elapsed(start: number, now: number, settings: SlaSettings) {
+  return businessSecondsBetween(start, now, settings);
+}
+function levelFor(indicator: SlaIndicator, seconds: number, settings: SlaSettings): SlaAlert['level'] | null {
+  const limits = settings.thresholds[indicator];
+  if (seconds >= limits.breach * 60) return 'breach';
+  if (seconds >= limits.attention * 60) return 'attention';
+  return null;
+}
+
+export function calculateConversationSla(
+  conversation: StoredConversation,
+  assignment: AssignmentRecord | undefined,
+  settings: SlaSettings,
+  now: number | Date = Date.now()
+): SlaAlert[] {
+  const nowMs = now instanceof Date ? now.getTime() : now;
+  if (!Number.isFinite(nowMs)) return [];
+  const events = orderedEvents(assignment);
+  const messages = [...(conversation.messages ?? [])]
+    .map(m => ({ ...m, atMs: validAt(m.at) }))
+    .filter(m => m.atMs !== null)
+    .sort((a,b) => a.atMs! - b.atMs!);
+  const status = assignment?.status ?? conversation.status ?? 'queue';
+  const alerts: SlaAlert[] = [];
+  const add = (indicator: SlaIndicator, seconds: number) => {
+    const level = levelFor(indicator, seconds, settings);
+    if (!level) return;
+    alerts.push({
+      conversationId: conversation.id, indicator, level, elapsedSeconds: seconds,
+      thresholdSeconds: settings.thresholds[indicator][level] * 60
+    });
+  };
+
+  // TME: somente a espera atualmente aberta. Retornos à fila iniciam novo ciclo.
+  if (status === 'queue') {
+    const lastQueue = [...events].reverse().find(e => e.type === 'queue_entered');
+    if (lastQueue) add('tme', elapsed(Date.parse(lastQueue.at), nowMs, settings));
+  }
+
+  // TPR: primeira mensagem recebida com timestamp real até a primeira resposta do CRM.
+  const firstInbound = messages.find(m => !m.fromMe);
+  if (firstInbound && status !== 'closed') {
+    const firstReply = messages.find(m => m.fromMe && m.atMs! >= firstInbound.atMs!);
+    if (!firstReply) add('tpr', elapsed(firstInbound.atMs!, nowMs, settings));
+  }
+
+  // TMA: soma dos intervalos de atendimento. Waiting continua dentro do intervalo.
+  let activeStart: number | null = null;
+  let closedSeconds = 0;
+  for (const event of events) {
+    const at = Date.parse(event.at);
+    if (event.type === 'claimed' && activeStart === null) activeStart = at;
+    else if (event.type === 'assigned' && activeStart === null) activeStart = at;
+    else if ((event.type === 'queue_entered' || event.type === 'closed') && activeStart !== null) {
+      closedSeconds += elapsed(activeStart, at, settings);
+      activeStart = null;
+    }
+  }
+  if (activeStart !== null && (status === 'in_progress' || status === 'waiting')) {
+    add('tma', closedSeconds + elapsed(activeStart, nowMs, settings));
+  }
+
+  // Cliente sem resposta: última mensagem recebida posterior à última resposta enviada.
+  if (status === 'in_progress' || status === 'waiting') {
+    const lastInbound = [...messages].reverse().find(m => !m.fromMe);
+    const lastOutbound = [...messages].reverse().find(m => m.fromMe);
+    if (lastInbound && (!lastOutbound || lastInbound.atMs! > lastOutbound.atMs!)) {
+      add('noReply', elapsed(lastInbound.atMs!, nowMs, settings));
+    }
+  }
+  return alerts;
+}
+
+export function calculateSlaAlerts(
+  conversations: Iterable<StoredConversation>,
+  assignments: Map<string, AssignmentRecord>,
+  settings: SlaSettings,
+  now: number | Date = Date.now()
+): SlaAlert[] {
+  const out: SlaAlert[] = [];
+  for (const conversation of conversations) {
+    if (conversation.id === 'demo-1') continue;
+    out.push(...calculateConversationSla(conversation, assignments.get(conversation.id), settings, now));
+  }
+  return out;
+}

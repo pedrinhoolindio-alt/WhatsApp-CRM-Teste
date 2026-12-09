@@ -53,6 +53,7 @@ import { SettingsStore, settingsRoutes } from './src/crm/routes/settings.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canAssign } from './src/domain/access-contract.js';
 import { createQueuedAssignment } from './src/domain/service-timeline.js';
+import { calculateSlaAlerts } from './src/domain/sla-engine.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
 // usuário do serviço: arquivos 0600 e pastas 0700.
@@ -917,6 +918,30 @@ function revalidateSockets() {
 }
 setInterval(revalidateSockets, 15_000).unref();
 
+function slaAlertsForUser(user: CrmUser) {
+  const all = calculateSlaAlerts(conversations.values(), assignments, settingsStore.get().settings);
+  const canSeeAll = user.role === 'admin' || (user.kind === 'user' && (user.permissions ?? []).includes('alerts.view_all'));
+  return all.filter(alert => {
+    if (canSeeAll) return true;
+    const conversation = conversations.get(alert.conversationId);
+    return Boolean(conversation && canViewConversation(user, conversation));
+  });
+}
+const lastSlaSnapshotBySocket = new Map<string, string>();
+function emitSlaAlerts(socket: import('socket.io').Socket) {
+  const user = socket.data.crmUser as CrmUser | undefined;
+  if (!user) return;
+  const alerts = slaAlertsForUser(user);
+  // A identidade do alerta (conversa + indicador + nível) só é emitida quando entra,
+  // escala ou é resolvida; o snapshot substitui o estado no cliente e remove resolvidos.
+  const signature = alerts.map(a => `${a.conversationId}:${a.indicator}:${a.level}`).sort().join('|');
+  if (lastSlaSnapshotBySocket.get(socket.id) === signature) return;
+  lastSlaSnapshotBySocket.set(socket.id, signature);
+  socket.emit('crm:sla-alerts', alerts);
+}
+function broadcastSlaAlerts() {
+  for (const client of io.sockets.sockets.values()) emitSlaAlerts(client);
+}
 io.on('connection', (socket) => {
   socket.emit('whatsapp:status', {
     connected: isConnected,
@@ -926,7 +951,12 @@ io.on('connection', (socket) => {
 
   if (latestQr && socket.data.crmUser?.role === 'admin') socket.emit('whatsapp:qr', latestQr);
   socket.emit('whatsapp:history', visibleConversations(socket.data.crmUser as CrmUser));
+  emitSlaAlerts(socket);
+  socket.on('disconnect', () => lastSlaSnapshotBySocket.delete(socket.id));
 });
+
+// Recalcula os indicadores a cada 30 segundos e envia snapshots filtrados por usuário.
+setInterval(broadcastSlaAlerts, 30_000).unref();
 
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
