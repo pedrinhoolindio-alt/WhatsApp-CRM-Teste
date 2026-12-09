@@ -17,7 +17,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export type AuditActor = { id: string; kind: 'admin' | 'user' };
-export type AuditTarget = { type: 'account' | 'conversation' | 'whatsapp' | 'session' | 'media' | 'contact'; id: string };
+export type AuditTarget = { type: 'account' | 'conversation' | 'whatsapp' | 'session' | 'media' | 'contact' | 'settings'; id: string };
 export type AuditResult = 'pending' | 'ok' | 'denied' | 'error' | 'unknown';
 
 /** Ações conhecidas. Ação fora da lista é erro de programação. */
@@ -48,12 +48,14 @@ export const AUDIT_ACTIONS = [
   // Consulta da auditoria por quem não é o administrador geral (só recusa).
   'audit.view',
   // PR 6c: registro da migração assistida do Kanban antigo (só o administrador geral).
-  'kanban.migrate'
+  'kanban.migrate',
+  // PR 7a: horário de atendimento e limites dos alertas (só o administrador geral).
+  'settings.update'
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 /** Campos de detalhe permitidos. Qualquer outro é descartado antes de gravar. */
-const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched', 'characters']);
+const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched', 'characters', 'changed']);
 
 export type AuditEvent = {
   id: string;

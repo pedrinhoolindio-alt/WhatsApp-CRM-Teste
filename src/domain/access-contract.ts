@@ -356,7 +356,10 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/admin/users/:id/revoke-sessions': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/admin/users/:id/unlock': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/kanban-migration/preview': { access: 'admin', capability: 'kanban.migrate' },
-  'POST /api/kanban-migration/confirm': { access: 'admin', capability: 'kanban.migrate' }
+  'POST /api/kanban-migration/confirm': { access: 'admin', capability: 'kanban.migrate' },
+  'GET /api/admin/audit': { access: 'admin', capability: 'audit.view' },
+  'GET /api/admin/settings': { access: 'admin', capability: 'settings.manage' },
+  'PUT /api/admin/settings': { access: 'admin', capability: 'settings.manage' }
 });
 
 /** all: todo socket autenticado. admin: só o administrador. conversation: quem tem acesso full. */

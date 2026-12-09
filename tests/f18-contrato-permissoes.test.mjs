@@ -326,7 +326,7 @@ describe('prévia da fila', () => {
 
 describe('o contrato cobre o código', () => {
   test('toda rota /api registrada está no contrato, e vice-versa', () => {
-    const files = ['server.ts', 'src/accounts/routes.ts', ...fs.readdirSync('src/crm/routes').map(f => path.join('src/crm/routes', f))];
+    const files = ['server.ts', 'src/accounts/routes.ts', 'src/ops/audit-routes.ts', ...fs.readdirSync('src/crm/routes').map(f => path.join('src/crm/routes', f))];
     const found = new Set();
     for (const file of files) {
       const source = fs.readFileSync(file, 'utf8');
