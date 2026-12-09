@@ -54,8 +54,18 @@ export type StoredConversation = {
 
 export type ConversationStatus = 'queue' | 'in_progress' | 'waiting' | 'closed';
 
+export type ServiceTimelineEvent = {
+  type: 'queue_entered' | 'claimed' | 'assigned' | 'waiting_started' | 'resumed' | 'closed';
+  /** Instante UTC em que o servidor confirmou a transição. */
+  at: string;
+  /** Identificador interno do ator; null para entrada automática na fila. */
+  actorId: string | null;
+};
+
 export type AssignmentRecord = {
   assignedTo: string | null; assignedName: string | null; assignedAt: string | null; status: ConversationStatus;
+  /** Histórico operacional mínimo, persistido localmente para calcular tempos após reinício. */
+  serviceEvents?: ServiceTimelineEvent[];
   /** F1.8 (ADR-002, seção 8): versão do status (sobe a cada mudança) e quando mudou. Registros antigos não têm (= 0). */
   statusVersion?: number;
   statusChangedAt?: string | null;
