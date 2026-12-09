@@ -43,6 +43,10 @@ function safeHttpUrl(value: string | undefined, fallback: string): string {
 }
 
 export function readAiConfig(env: Env = process.env): AiConfig {
+  const demoMode = isTrue(env.CRM_AI_DEMO_MODE);
+  if (demoMode && env.NODE_ENV === 'production') {
+    throw new Error('CRM_AI_DEMO_MODE não pode ser habilitado em produção.');
+  }
   const rawMode = (env.CRM_AI_PROVIDER || 'auto').trim().toLowerCase();
   const mode: AiMode = rawMode === 'ollama' || rawMode === 'gemini' ? rawMode : 'auto';
   const apiKey = (env.GEMINI_API_KEY || '').trim() || null;
@@ -51,7 +55,7 @@ export function readAiConfig(env: Env = process.env): AiConfig {
 
   return {
     enabled: isTrue(env.CRM_AI_ENABLED),
-    demoMode: isTrue(env.CRM_AI_DEMO_MODE),
+    demoMode,
     mode,
     ollama: {
       baseUrl: safeHttpUrl(env.CRM_AI_OLLAMA_URL, 'http://127.0.0.1:11434'),
