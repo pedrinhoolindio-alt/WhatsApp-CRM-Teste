@@ -42,6 +42,30 @@ export function serviceEventForTransition(input: {
   return type ? { type, at, actorId, assignedTo: nextAssignee } : null;
 }
 
+export function messageMarkersOf(record: AssignmentRecord | undefined): Pick<AssignmentRecord, 'firstReplyAt' | 'lastCustomerMessageAt' | 'lastReplyAt'> {
+  return {
+    ...(record?.firstReplyAt !== undefined ? { firstReplyAt: record.firstReplyAt } : {}),
+    ...(record?.lastCustomerMessageAt !== undefined ? { lastCustomerMessageAt: record.lastCustomerMessageAt } : {}),
+    ...(record?.lastReplyAt !== undefined ? { lastReplyAt: record.lastReplyAt } : {})
+  };
+}
+
+const later = (previous: string | undefined, next: string) => previous && Date.parse(previous) >= Date.parse(next) ? previous : next;
+
+/** Registra somente o instante mais recente recebido do cliente, mesmo com eventos fora de ordem. */
+export function recordCustomerMessage(record: AssignmentRecord, at: string): AssignmentRecord {
+  if (!Number.isFinite(Date.parse(at))) throw new TypeError('Horário da mensagem inválido.');
+  return { ...record, lastCustomerMessageAt: later(record.lastCustomerMessageAt, at) };
+}
+
+/** Registra resposta confirmada pelo WhatsApp pelo CRM, nunca mensagens enviadas pelo celular. */
+export function recordReply(record: AssignmentRecord, at: string): AssignmentRecord {
+  if (!Number.isFinite(Date.parse(at))) throw new TypeError('Horário da resposta inválido.');
+  const cycleStart = [...(record.serviceEvents ?? [])].reverse().find(event => event.type === 'queue_entered')?.at;
+  const answeredThisCycle = record.firstReplyAt !== undefined && (!cycleStart || Date.parse(record.firstReplyAt) >= Date.parse(cycleStart));
+  return { ...record, lastReplyAt: later(record.lastReplyAt, at), ...(answeredThisCycle ? {} : { firstReplyAt: at }) };
+}
+
 export function appendServiceEvent(
   record: AssignmentRecord,
   event: ServiceTimelineEvent
