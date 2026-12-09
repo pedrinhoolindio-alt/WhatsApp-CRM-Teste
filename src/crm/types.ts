@@ -50,6 +50,8 @@ export type StoredConversation = {
   /** F1.8 (ADR-002, seção 8): sobe a cada mudança de status ou responsável. */
   statusVersion?: number;
   statusChangedAt?: string | null;
+  /** Observações internas: incluídas somente em conversas com acesso completo. */
+  observations?: string;
 };
 
 export type ConversationStatus = 'queue' | 'in_progress' | 'waiting' | 'closed';
