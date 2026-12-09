@@ -75,6 +75,10 @@ export type AssignmentRecord = {
   statusChangedAt?: string | null;
   /** Observações internas do atendimento, sem conteúdo de mensagens do WhatsApp. */
   observations?: string;
+  /** Marcos SLA: somente instantes UTC; nunca conteúdo de mensagens. */
+  firstReplyAt?: string;
+  lastCustomerMessageAt?: string;
+  lastReplyAt?: string;
 };
 
 export type StoredContact = {
