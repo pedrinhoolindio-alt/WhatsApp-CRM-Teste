@@ -95,6 +95,12 @@ test('F1.9: backup e restauração preservam dados F1.8 que os stores conseguem 
     assert.equal(auditQuery.events[0].result, 'ok');
     assert.equal(auditQuery.events[1].result, 'pending');
 
+    // Confere também os demais arquivos restaurados, não apenas sua presença no manifest.
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(restored, 'owner-totp.json'), 'utf8')), { lastStep: 123456 });
+    assert.equal(fs.readFileSync(path.join(restored, 'contacts.json'), 'utf8'), '[]');
+    assert.equal(fs.readFileSync(path.join(restored, 'conversation-assignments.json'), 'utf8'), '{}');
+    assert.equal(fs.readFileSync(path.join(restored, 'media-index.json'), 'utf8'), '[]');
+    assert.equal(fs.readFileSync(path.join(restored, 'planilhas-espelho.json'), 'utf8'), '{}');
     assert.equal(fs.readFileSync(path.join(restored, 'media/anexo-sintetico.txt'), 'utf8'), 'anexo de teste');
     assert.equal(fs.existsSync(path.join(restored, '.baileys_auth')), false);
   } finally {
