@@ -65,6 +65,9 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/admin/users/:id/unlock | admin + confirmação (zera a espera de tentativas); auditada (PR 3) | src/accounts/routes.ts |
 | POST | /api/kanban-migration/preview | admin (compara o Kanban antigo do navegador; não grava) | src/crm/routes/kanban-migration.ts |
 | POST | /api/kanban-migration/confirm | admin (registra a migração; idempotente); auditada (PR 6c) | src/crm/routes/kanban-migration.ts |
+| GET | /api/admin/audit | admin (consulta paginada da auditoria; recusa vira `audit.view` denied) | src/ops/audit-routes.ts |
+| GET | /api/admin/settings | admin (horário de atendimento e limites dos alertas) | src/crm/routes/settings.ts |
+| PUT | /api/admin/settings | admin; validação no servidor (400 sem gravar); auditada `settings.update` (PR 7a) | src/crm/routes/settings.ts |
 
 O teste "inventário" lê `server.ts`, `src/accounts/routes.ts` e `src/crm/routes/*.ts` e falha se aparecer rota `/api` que não esteja nesta tabela.
 

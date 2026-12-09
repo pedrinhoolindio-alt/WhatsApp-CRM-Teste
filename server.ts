@@ -49,6 +49,7 @@ import { AuditLog } from './src/ops/audit-log.js';
 import { auditDenied, beginAudit } from './src/crm/audited.js';
 import { auditRoutes } from './src/ops/audit-routes.js';
 import { kanbanMigrationRoutes } from './src/crm/routes/kanban-migration.js';
+import { SettingsStore, settingsRoutes } from './src/crm/routes/settings.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canAssign } from './src/domain/access-contract.js';
 import { createQueuedAssignment } from './src/domain/service-timeline.js';
@@ -858,6 +859,9 @@ try {
   console.error('[CRM][audit] Falha na reconciliação da partida:', error);
 }
 app.use(auditRoutes({ audit: auditLog }));
+// ADR-002, seção 8A (PR 7a): horário de atendimento e limites dos alertas. Arquivo ilegível impede a partida.
+const settingsStore = new SettingsStore(path.join(DATA_DIR, 'settings.json'));
+app.use(settingsRoutes({ store: settingsStore, audit: auditLog }));
 // ADR-002, seção 8 (PR 6c): migração assistida do Kanban que ficava no navegador (só o proprietário).
 app.use(kanbanMigrationRoutes({ file: path.join(DATA_DIR, 'kanban-migrations.json'), conversations: () => [...conversations.values()].filter(c => c.id !== 'demo-1').map(withAssignment), audit: auditLog }));
 app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth, sessions: { revoke: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }, unlock: unlockAccount } }));

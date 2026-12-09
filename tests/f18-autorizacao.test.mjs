@@ -62,13 +62,16 @@ const ROUTES = [
   ['POST', '/api/admin/users/:id/revoke-sessions', 'admin'],
   ['POST', '/api/admin/users/:id/unlock', 'admin'],
   ['POST', '/api/kanban-migration/preview', 'admin'],
-  ['POST', '/api/kanban-migration/confirm', 'admin']
+  ['POST', '/api/kanban-migration/confirm', 'admin'],
+  ['GET', '/api/admin/audit', 'admin'],
+  ['GET', '/api/admin/settings', 'admin'],
+  ['PUT', '/api/admin/settings', 'admin']
 ];
 const PUBLIC = new Set(ROUTES.filter(([, , access]) => access === 'publica').map(([m, p]) => `${m} ${p}`));
 
 describe('F1.8 — inventário de rotas confere com o código', () => {
   test('toda rota /api registrada no servidor está no inventário, e vice-versa', () => {
-    const files = ['server.ts', 'src/accounts/routes.ts', ...fs.readdirSync('src/crm/routes').map(f => path.join('src/crm/routes', f))];
+    const files = ['server.ts', 'src/accounts/routes.ts', 'src/ops/audit-routes.ts', ...fs.readdirSync('src/crm/routes').map(f => path.join('src/crm/routes', f))];
     const found = new Set();
     for (const file of files) {
       const source = fs.readFileSync(file, 'utf8');
