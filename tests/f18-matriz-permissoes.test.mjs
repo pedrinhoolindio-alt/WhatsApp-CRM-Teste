@@ -141,6 +141,16 @@ describe('F1.8 PR 4 — caixas de permissão aplicadas (servidor real)', () => {
     assert.deepEqual((await list('sol')).map(c => c.id).sort(), [PN(PHONE_A), PN(PHONE_B)].sort());
   });
 
+  test('primeira mensagem recebida grava a entrada na fila no arquivo local', () => {
+    const file = path.join(srv.dataDir, 'conversation-assignments.json');
+    const rows = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const phone of [PHONE_A, PHONE_B]) {
+      assert.deepEqual(rows[PN(phone)].serviceEvents?.map(event => event.type), ['queue_entered']);
+      assert.equal(rows[PN(phone)].serviceEvents[0].actorId, null);
+      assert.ok(Number.isFinite(Date.parse(rows[PN(phone)].serviceEvents[0].at)));
+    }
+  });
+
   test('assumir pela prévia; depois a conversa some para os outros atendentes (404)', async () => {
     const preview = (await list('ana')).find(item => item.displayName.includes('••') && item.displayName.endsWith('11'));
     assert.ok(preview, 'prévia com telefone mascarado');
