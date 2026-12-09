@@ -97,6 +97,25 @@ describe('rotas de conversas', () => {
     assert.ok(Date.parse(statusChangedAt) > 0);
     assert.deepEqual(serviceEvents.map(event => event.type), ['claimed', 'waiting_started', 'queue_entered']);
   });
+
+
+  test('observações: salva para quem vê a conversa completa, oculta prévias e respeita o limite', async () => {
+    const before = state.counts();
+    const save = async (id, user, observations) => fetch(srv.base + '/api/conversations/' + id + '/observations', {
+      method: 'PUT', headers: { 'content-type': 'application/json', 'x-user': user }, body: JSON.stringify({ observations })
+    });
+    const saved = await save('c1', 'ag1', 'Retornar ao cliente amanhã.');
+    assert.equal(saved.status, 200);
+    const body = await saved.json();
+    assert.equal(body.conversation.observations, 'Retornar ao cliente amanhã.');
+    assert.equal(state.assignments.get('c1').observations, 'Retornar ao cliente amanhã.');
+    assert.equal((await save('c1', 'ag2', 'Não deve acessar.')).status, 404);
+    assert.equal((await save('c2', 'ag1', 'Prévia não pode editar.')).status, 404);
+    assert.equal((await save('c1', 'ag1', 'x'.repeat(2001))).status, 400);
+    assert.equal((await save('c1', 'ag1', 123)).status, 400);
+    assert.deepEqual(state.counts(), { saves: before.saves + 1, emits: before.emits + 1 });
+  });
+
 });
 
 describe('rota de anexos', () => {
