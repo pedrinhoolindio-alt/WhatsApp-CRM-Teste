@@ -2,12 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { businessSecondsBetween, calculateConversationSla } from '../src/domain/sla-engine.ts';
 import { DEFAULT_SLA_SETTINGS } from '../src/domain/sla-settings.ts';
+import { recordCustomerMessage, recordReply } from '../src/domain/service-timeline.ts';
 
 const settings = (businessHours = null) => ({ ...structuredClone(DEFAULT_SLA_SETTINGS), businessHours });
 const conversation = (messages = [], status = 'in_progress') => ({
   id: 'chat-1', name: 'Cliente', phone: '5585999999999', lastMessage: '', time: '', unread: 0, messages, status
 });
-const assignment = (status, serviceEvents) => ({ assignedTo: null, assignedName: null, assignedAt: null, status, serviceEvents });
+const assignment = (status, serviceEvents, markers = {}) => ({ assignedTo: null, assignedName: null, assignedAt: null, status, serviceEvents, ...markers });
 const at = (hour, minute = 0) => new Date(Date.UTC(2026, 11, 9, hour + 3, minute)).toISOString(); // Fortaleza UTC-3
 
 test('24x7 conta todos os segundos', () => {
@@ -32,17 +33,23 @@ test('TME só alerta para ciclo de fila atual', () => {
   assert.deepEqual(alerts.map(x => [x.indicator, x.level]), [['tme', 'breach']]);
 });
 
-test('TPR encerra na primeira resposta; não inventa timestamp para mensagens antigas', () => {
+test('TPR encerra apenas com resposta confirmada pelo CRM no ciclo atual', () => {
   const c = conversation([{ id: 'm1', fromMe: false, text: 'Oi', time: '08:00', at: at(8) }]);
-  const a = assignment('in_progress', [{ type: 'claimed', at: at(8), actorId: 'agent', assignedTo: 'agent' }]);
+  const events = [
+    { type: 'queue_entered', at: at(8), actorId: null, assignedTo: null },
+    { type: 'claimed', at: at(8, 1), actorId: 'agent', assignedTo: 'agent' }
+  ];
+  const a = assignment('in_progress', events, { lastCustomerMessageAt: at(8) });
   const beforeReply = calculateConversationSla(c, a, settings(), new Date(at(8, 6)));
   assert.ok(beforeReply.some(x => x.indicator === 'tpr'));
   assert.ok(beforeReply.some(x => x.indicator === 'noReply'));
-  c.messages.push({ id: 'm2', fromMe: true, text: 'Olá', time: '08:07', at: at(8, 7) });
-  assert.equal(calculateConversationSla(c, a, settings(), new Date(at(8, 20))).some(x => x.indicator === 'tpr'), false);
-  assert.equal(calculateConversationSla(c, a, settings(), new Date(at(8, 20))).some(x => x.indicator === 'noReply'), false);
-  c.messages[0].at = undefined;
-  assert.equal(calculateConversationSla(c, a, settings(), new Date(at(8, 20))).some(x => x.indicator === 'tpr'), false);
+  // Uma mensagem fromMe isolada não é prova de envio pelo CRM.
+  c.messages.push({ id: 'm2', fromMe: true, text: 'Resposta pelo celular', time: '08:07', at: at(8, 7) });
+  assert.ok(calculateConversationSla(c, a, settings(), new Date(at(8, 20))).some(x => x.indicator === 'tpr'));
+  const answered = { ...a, firstReplyAt: at(8, 7), lastReplyAt: at(8, 7) };
+  const afterReply = calculateConversationSla(c, answered, settings(), new Date(at(8, 20)));
+  assert.equal(afterReply.some(x => x.indicator === 'tpr'), false);
+  assert.equal(afterReply.some(x => x.indicator === 'noReply'), false);
 });
 
 test('TMA inclui waiting e soma ciclos separados por devolução à fila', () => {
@@ -60,19 +67,37 @@ test('TMA inclui waiting e soma ciclos separados por devolução à fila', () =>
   assert.equal(tma.elapsedSeconds, 3300, '30 min primeiro ciclo + 25 min ciclo atual, incluindo waiting');
 });
 
-test('cliente sem resposta considera a última mensagem recebida e limpa após resposta', () => {
+test('cliente sem resposta usa os marcos do CRM, não mensagens enviadas pelo celular', () => {
   const c = conversation([
     { id: 'm1', fromMe: true, text: 'Olá', time: '08:00', at: at(8) },
     { id: 'm2', fromMe: false, text: 'Preciso de ajuda', time: '08:06', at: at(8, 6) }
   ]);
-  const a = assignment('waiting', [{ type: 'claimed', at: at(8), actorId: 'a', assignedTo: 'a' }]);
+  const a = assignment('waiting', [{ type: 'claimed', at: at(8), actorId: 'a', assignedTo: 'a' }], { lastCustomerMessageAt: at(8, 6) });
   assert.ok(calculateConversationSla(c, a, settings(), new Date(at(8, 22))).some(x => x.indicator === 'noReply'));
-  c.messages.push({ id: 'm3', fromMe: true, text: 'Resolvido', time: '08:23', at: at(8, 23) });
-  assert.equal(calculateConversationSla(c, a, settings(), new Date(at(9))).some(x => x.indicator === 'noReply'), false);
+  c.messages.push({ id: 'm3', fromMe: true, text: 'Resolvido pelo celular', time: '08:23', at: at(8, 23) });
+  assert.ok(calculateConversationSla(c, a, settings(), new Date(at(9))).some(x => x.indicator === 'noReply'));
+  const replied = { ...a, lastReplyAt: at(8, 23) };
+  assert.equal(calculateConversationSla(c, replied, settings(), new Date(at(9))).some(x => x.indicator === 'noReply'), false);
 });
 
 test('TPR não mantém alerta em conversa finalizada', () => {
   const c = conversation([{ id: 'm1', fromMe: false, text: 'Oi', time: '08:00', at: at(8) }], 'closed');
   const a = assignment('closed', [{ type: 'queue_entered', at: at(7), actorId: null, assignedTo: null }, { type: 'closed', at: at(8, 2), actorId: 'a', assignedTo: null }]);
   assert.equal(calculateConversationSla(c, a, settings(), new Date(at(9))).some(x => x.indicator === 'tpr'), false);
+});
+
+
+test('marcos de mensagem ignoram eventos fora de ordem e reiniciam a primeira resposta por ciclo', () => {
+  const initial = assignment('in_progress', [
+    { type: 'queue_entered', at: at(8), actorId: null, assignedTo: null }
+  ]);
+  const latest = recordCustomerMessage(recordCustomerMessage(initial, at(8, 9)), at(8, 4));
+  assert.equal(latest.lastCustomerMessageAt, at(8, 9));
+  const answered = recordReply(latest, at(8, 10));
+  assert.equal(answered.firstReplyAt, at(8, 10));
+  assert.equal(answered.lastReplyAt, at(8, 10));
+  const nextCycle = { ...answered, serviceEvents: [...answered.serviceEvents, { type: 'queue_entered', at: at(9), actorId: 'agent', assignedTo: null }] };
+  const secondReply = recordReply(nextCycle, at(9, 3));
+  assert.equal(secondReply.firstReplyAt, at(9, 3));
+  assert.equal(secondReply.lastReplyAt, at(9, 3));
 });
