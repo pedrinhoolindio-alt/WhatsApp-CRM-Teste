@@ -36,9 +36,11 @@ test('TPR encerra na primeira resposta; não inventa timestamp para mensagens an
   const c = conversation([{ id: 'm1', fromMe: false, text: 'Oi', time: '08:00', at: at(8) }]);
   const a = assignment('in_progress', [{ type: 'claimed', at: at(8), actorId: 'agent', assignedTo: 'agent' }]);
   const beforeReply = calculateConversationSla(c, a, settings(), new Date(at(8, 6)));
-  assert.deepEqual(beforeReply.map(x => x.indicator), ['tpr']);
+  assert.ok(beforeReply.some(x => x.indicator === 'tpr'));
+  assert.ok(beforeReply.some(x => x.indicator === 'noReply'));
   c.messages.push({ id: 'm2', fromMe: true, text: 'Olá', time: '08:07', at: at(8, 7) });
   assert.equal(calculateConversationSla(c, a, settings(), new Date(at(8, 20))).some(x => x.indicator === 'tpr'), false);
+  assert.equal(calculateConversationSla(c, a, settings(), new Date(at(8, 20))).some(x => x.indicator === 'noReply'), false);
   c.messages[0].at = undefined;
   assert.equal(calculateConversationSla(c, a, settings(), new Date(at(8, 20))).some(x => x.indicator === 'tpr'), false);
 });
