@@ -14,7 +14,7 @@ test('entrada inicial na fila é registrada com o horário original e sem ator h
   assert.deepEqual(record.serviceEvents, [{
     type: 'queue_entered', at: at(0), actorId: null, assignedTo: null
   }]);
-  assert.equal(record.statusChangedAt, at(0));
+  assert.equal(record.statusChangedAt, undefined, 'entrada na fila não é mudança de status feita por usuário');
 });
 
 test('transições geram marcos mínimos para TME, TMA e tempo em aguardando', () => {
