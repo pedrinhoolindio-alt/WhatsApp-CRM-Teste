@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import { Copy, RefreshCw, Sparkles, X } from 'lucide-react';
 
@@ -9,8 +9,10 @@ export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const activeConversationRef = useRef(conversationId);
 
   useEffect(() => {
+    activeConversationRef.current = conversationId;
     setSuggestion(null);
     setError('');
     if (!conversationId) return;
@@ -26,21 +28,22 @@ export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket
 
   async function generate() {
     if (!conversationId || disabled || busy) return;
+    const requestedConversationId = conversationId;
     setBusy(true);
     setError('');
     try {
       const response = await fetch('/api/ai/suggest', {
         method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversationId })
+        body: JSON.stringify({ conversationId: requestedConversationId })
       });
       const data = await response.json().catch(() => ({}));
       if (response.status === 401) window.dispatchEvent(new Event('crm:session-expired'));
       if (!response.ok) throw new Error(data.error || 'Não foi possível gerar uma sugestão.');
       if (!data.suggestion || typeof data.suggestion.text !== 'string') throw new Error('O serviço retornou uma sugestão inválida.');
-      setSuggestion(data.suggestion as Suggestion);
+      if (activeConversationRef.current === requestedConversationId) setSuggestion(data.suggestion as Suggestion);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Falha ao solicitar sugestão.');
+      if (activeConversationRef.current === requestedConversationId) setError(cause instanceof Error ? cause.message : 'Falha ao solicitar sugestão.');
     } finally { setBusy(false); }
   }
 
