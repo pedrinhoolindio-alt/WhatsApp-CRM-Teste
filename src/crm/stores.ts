@@ -88,7 +88,8 @@ export function loadAssignmentsFile(file: string, target: Map<string, Assignment
         !event || typeof event !== 'object' || Array.isArray(event)
         || !['queue_entered', 'claimed', 'assigned', 'waiting_started', 'resumed', 'closed'].includes(event.type)
         || typeof event.at !== 'string' || !Number.isFinite(Date.parse(event.at))
-        || (event.actorId !== null && typeof event.actorId !== 'string'))))) {
+        || (event.actorId !== null && typeof event.actorId !== 'string')
+        || (event.assignedTo !== null && typeof event.assignedTo !== 'string'))))) {
       throw new LocalStoreReadError(file, 'corrompido');
     }
     target.set(id, {
