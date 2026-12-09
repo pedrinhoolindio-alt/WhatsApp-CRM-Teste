@@ -1,0 +1,75 @@
+import type { AiConfig } from './config.js';
+import type { AiCompletionRequest, AiMessage, AiProvider, CopilotInput, CopilotSuggestion } from './contracts.js';
+import { COPILOT_SYSTEM_INSTRUCTION } from './prompt.js';
+
+export class AiDisabledError extends Error {
+  constructor() {
+    super('O Copiloto está desativado.');
+    this.name = 'AiDisabledError';
+  }
+}
+
+export class AiUnavailableError extends Error {
+  constructor() {
+    super('Nenhum provedor de IA está disponível ou configurado.');
+    this.name = 'AiUnavailableError';
+  }
+}
+
+function normalizeMessages(messages: AiMessage[]): AiMessage[] {
+  if (!Array.isArray(messages) || messages.length === 0) throw new Error('A conversa não possui mensagens para analisar.');
+  return messages.slice(-20).map(message => {
+    if (!message || (message.role !== 'user' && message.role !== 'assistant') || typeof message.content !== 'string') {
+      throw new Error('Contexto de conversa inválido.');
+    }
+    const content = message.content.trim().slice(0, 4000);
+    if (!content) throw new Error('Contexto de conversa inválido.');
+    return { role: message.role, content };
+  });
+}
+
+export function createCopilotService(input: {
+  config: AiConfig;
+  providers: { ollama: AiProvider; gemini: AiProvider };
+  now?: () => Date;
+}) {
+  const now = input.now ?? (() => new Date());
+
+  function candidates(): AiProvider[] {
+    if (input.config.mode === 'ollama') return [input.providers.ollama];
+    if (input.config.mode === 'gemini') return input.config.gemini.enabled ? [input.providers.gemini] : [];
+    return [
+      input.providers.ollama,
+      ...(input.config.gemini.enabled ? [input.providers.gemini] : [])
+    ];
+  }
+
+  return {
+    async suggest(conversation: CopilotInput, signal?: AbortSignal): Promise<CopilotSuggestion> {
+      if (!input.config.enabled) throw new AiDisabledError();
+      const messages = normalizeMessages(conversation.messages);
+      const request: AiCompletionRequest = {
+        systemInstruction: COPILOT_SYSTEM_INSTRUCTION,
+        messages,
+        maxOutputTokens: 300
+      };
+
+      for (const provider of candidates()) {
+        try {
+          if (!await provider.isAvailable(signal)) continue;
+          const text = await provider.generate(request, signal);
+          if (!text.trim()) continue;
+          return {
+            text: text.trim().slice(0, 4000),
+            provider: provider.name,
+            model: provider.model,
+            createdAt: now().toISOString()
+          };
+        } catch {
+          // Não registrar conteúdo, credenciais ou mensagens; no modo automático tenta o próximo provedor habilitado.
+        }
+      }
+      throw new AiUnavailableError();
+    }
+  };
+}
