@@ -14,7 +14,8 @@ export function createQueuedAssignment(at: string): AssignmentRecord {
     assignedAt: null,
     status: 'queue',
     statusVersion: 0,
-    statusChangedAt: at,
+    // Entrada na fila inicia o TME, mas não é uma mudança de status feita por usuário.
+    // O statusChangedAt permanece nulo até a primeira transição operacional.
     serviceEvents: [{ type: 'queue_entered', at, actorId: null, assignedTo: null }]
   };
 }
