@@ -20,7 +20,7 @@ export interface AiProvider {
 
 export type CopilotSuggestion = {
   text: string;
-  provider: AiProvider['name'];
+  provider: AiProvider['name'] | 'demo';
   model: string;
   createdAt: string;
 };

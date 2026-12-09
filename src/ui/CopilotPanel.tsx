@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import { Copy, RefreshCw, Sparkles, X } from 'lucide-react';
 
-type Suggestion = { text: string; provider: 'ollama' | 'gemini'; model: string; createdAt: string };
+type Suggestion = { text: string; provider: 'ollama' | 'gemini' | 'demo'; model: string; createdAt: string };
 type Props = { conversationId?: string; disabled: boolean; hasTextMessages: boolean; socket: Socket; onUseSuggestion: (text: string) => void };
 
 export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket, onUseSuggestion }: Props) {
@@ -53,6 +53,10 @@ export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket
     catch { setError('Não foi possível copiar automaticamente.'); }
   }
 
+  const providerLabel = suggestion?.provider === 'demo'
+    ? 'Demonstração (sem IA)'
+    : suggestion?.provider === 'gemini' ? 'Gemini' : 'Modelo local';
+
   return (
     <div className="detail-section" style={{ background: '#14271f', border: '1px solid #315341', borderRadius: 10, padding: 13 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -62,7 +66,7 @@ export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket
       <p style={{ color: '#91a69a', fontSize: 9, lineHeight: 1.5, margin: '9px 0 12px' }}>Sugestões de resposta para apoiar o atendimento. Nada é enviado automaticamente.</p>
       {suggestion ? <div style={{ border: '1px solid #365c47', borderRadius: 8, background: '#0e1c16', padding: 10 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#8fc8a4', fontSize: 8 }}>
-          <span>{suggestion.provider === 'gemini' ? 'Gemini' : 'Modelo local'} · {suggestion.model}</span>
+          <span>{providerLabel} · {suggestion.model}</span>
           <button type="button" onClick={() => { setSuggestion(null); setError(''); }} aria-label="Descartar sugestão" title="Descartar sugestão" style={{ border: 0, background: 'transparent', color: '#9eb4a7', cursor: 'pointer' }}><X size={14}/></button>
         </div>
         <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: '#e0eee5', fontSize: 10, lineHeight: 1.6, margin: '9px 0 12px' }}>{suggestion.text}</p>

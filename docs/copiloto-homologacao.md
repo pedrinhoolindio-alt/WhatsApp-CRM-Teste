@@ -2,77 +2,52 @@
 
 ## Objetivo
 
-Validar a disponibilidade do Ollama local e o fluxo do Copiloto antes de liberar o piloto. Esta etapa não faz deploy, não chama Gemini e não envia mensagens ao WhatsApp.
+Validar interface, autenticação, permissões, troca de conversas e revisão humana sem instalar modelo local, usar serviço de IA externo ou enviar mensagens automaticamente.
 
-## Segurança padrão
+## Modo de demonstração sem IA
 
-- `CRM_AI_ENABLED=false`: o Copiloto permanece desligado.
-- `CRM_AI_PROVIDER=ollama`: o provedor local é o único selecionado.
-- `CRM_AI_GEMINI_ENABLED=false`: nenhuma chamada à nuvem.
-- O diagnóstico consulta somente `GET /api/tags`; não chama `/api/chat` e não gera conteúdo.
-- URLs fora do loopback são bloqueadas por padrão. Não exponha a porta 11434 à internet.
-- Não habilite o Copiloto em produção durante a homologação.
+O modo demo retorna uma frase fixa e identificada na interface como **Demonstração (sem IA)**. Ele não consulta Ollama, não chama Gemini e não usa o conteúdo da conversa para compor a resposta. O endpoint continua exigindo autenticação e acesso completo à conversa.
 
-## 1. Preparar o computador que executa o servidor do CRM
-
-O Ollama precisa estar acessível **a partir do mesmo ambiente em que o processo Node do CRM roda**. Se o CRM estiver no Google AI Studio/Codespaces/remoto, `127.0.0.1` aponta para esse ambiente remoto, não para o Windows local.
-
-No Windows, caso o Ollama já esteja instalado:
-
-```powershell
-ollama --version
-ollama list
-```
-
-Se o modelo ainda não estiver instalado, a obtenção é manual e ocupa espaço em disco:
-
-```powershell
-ollama pull llama3.2:3b
-```
-
-Deixe o serviço Ollama em execução. Não é necessário instalar nada adicional se ele já estiver funcionando.
-
-## 2. Executar o diagnóstico no ambiente do CRM
-
-Com as dependências do projeto instaladas:
-
-```bash
-npm run copilot:diagnose
-```
-
-O comando informa:
-- se o Ollama responde;
-- se o modelo configurado está instalado;
-- se o Copiloto e o Gemini continuam desligados;
-- se a infraestrutura está pronta para o piloto.
-
-Código de saída diferente de zero indica que o servidor/modelo local não está pronto. O comando não altera variáveis de ambiente.
-
-## 3. Habilitação controlada (somente depois de aprovada a homologação)
-
-Em ambiente local de desenvolvimento, e somente com autorização operacional:
+Ative somente em ambiente de desenvolvimento/homologação controlado:
 
 ```bash
 CRM_AI_ENABLED=true
-CRM_AI_PROVIDER=ollama
+CRM_AI_DEMO_MODE=true
 CRM_AI_GEMINI_ENABLED=false
+CRM_AI_PROVIDER=ollama
 ```
 
-Mantenha essas variáveis apenas no ambiente de desenvolvimento. Não grave segredos em arquivos versionados e não altere o padrão seguro do projeto.
+O modo demo tem precedência sobre qualquer provedor: mesmo que Ollama ou Gemini estejam configurados, eles não são chamados. Para desligar:
 
-## 4. Roteiro funcional
+```bash
+CRM_AI_ENABLED=false
+CRM_AI_DEMO_MODE=false
+```
 
-1. Receber mensagem de texto nova em uma conversa autorizada: aguardar o debounce e verificar a sugestão em tempo real.
-2. Solicitar sugestão manual: confirmar retorno do endpoint autenticado.
-3. Alternar rapidamente entre duas conversas: confirmar que uma sugestão atrasada não aparece na conversa errada.
-4. Testar usuário sem acesso completo e conversa de prévia: confirmar que não recebem sugestões.
-5. Usar a sugestão no campo de mensagem: revisar e editar; confirmar que nada é enviado até o atendente acionar o envio normal.
+Não habilite em produção para atendimento real. A frase fixa não é uma resposta inteligente e não deve ser enviada a clientes.
 
-## 5. Critérios de aceite
+## Roteiro de teste
 
-- Ollama acessível e modelo configurado instalado.
-- Testes automatizados de configuração, provedor, endpoint e fluxo em tempo real aprovados.
-- Sem chamada ao Gemini.
-- Sem envio automático.
-- Sem exposição de histórico a usuário sem permissão.
-- Ativação permanece desligada por padrão até a aprovação explícita do piloto.
+1. Inicie o CRM no ambiente de desenvolvimento com as variáveis acima.
+2. Entre com uma conta autorizada e abra uma conversa de teste, preferencialmente sem dados pessoais reais.
+3. Clique em **Gerar sugestão**. Deve aparecer a resposta fixa com o rótulo **Demonstração (sem IA)**.
+4. Clique em **Copiar** e confirme a cópia.
+5. Clique em **Revisar no campo de mensagem**. O texto deve ir ao composer, sem ser enviado.
+6. Edite ou apague o texto. Só o botão normal de envio do atendente pode enviar mensagem.
+7. Descarte a sugestão e gere novamente.
+8. Troque para outra conversa: a sugestão anterior não pode permanecer visível.
+9. Abra uma conversa de prévia/fila ou uma conversa sem texto: a geração deve ficar indisponível.
+10. Teste uma conta sem acesso à conversa: o servidor deve responder 404 e não gerar sugestão.
+
+## Segurança e limites
+
+- O modo demo não é IA, não interpreta contexto e não deve ser avaliado como qualidade de resposta.
+- Nenhum conteúdo de mensagem é transmitido para terceiros pelo modo demo.
+- Nenhuma chamada a Ollama ou Gemini ocorre durante a geração demo.
+- Nenhuma mensagem é enviada automaticamente.
+- O endpoint mantém autorização no servidor e limite de solicitações.
+- O modo demo é opt-in e não altera os padrões seguros do projeto.
+
+## Homologação de IA real (etapa futura)
+
+A ativação de um provedor real exige decisão separada. Ollama depende de instalação e disponibilidade no ambiente que executa o CRM. Gemini exige opt-in explícito, chave e avaliação de privacidade/cota. Nenhum dos dois é necessário para concluir os testes de interface e segurança do modo demo.
