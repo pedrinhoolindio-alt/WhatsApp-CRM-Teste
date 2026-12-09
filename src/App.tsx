@@ -30,6 +30,7 @@ type Message = {
   fromMe: boolean;
   text: string;
   time: string;
+  at?: string;
   deliveryStatus?: MessageDeliveryStatus;
   deliveryErrorCode?: string;
   attachment?: MessageAttachment;
@@ -76,6 +77,11 @@ type Conversation = {
   preview?: boolean;
 };
 
+type SlaAlert = { conversationId: string; indicator: 'tme' | 'tpr' | 'tma' | 'noReply'; level: 'attention' | 'breach'; elapsedSeconds: number; thresholdSeconds: number };
+const SLA_NAMES: Record<SlaAlert['indicator'], string> = { tme: 'TME', tpr: 'TPR', tma: 'TMA', noReply: 'Cliente sem resposta' };
+function slaAlertTitle(items: SlaAlert[]) {
+  return items.map(item => `${SLA_NAMES[item.indicator]}: ${item.level === 'breach' ? 'estourado' : 'atenção'}`).join(' · ');
+}
 const statusLabels = { queue: 'Na fila', in_progress: 'Em atendimento', waiting: 'Aguardando cliente', closed: 'Finalizado' } as const;
 const previewTypeLabel: Record<string, string> = { text: 'Mensagem de texto', image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', none: 'Sem mensagens' };
 
@@ -152,6 +158,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [newContactPhone, setNewContactPhone] = useState('');
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [messageStatusById, setMessageStatusById] = useState<Record<string, { status: MessageDeliveryStatus; errorCode?: string }>>({});
+  const [slaAlertsByConversation, setSlaAlertsByConversation] = useState<Record<string, SlaAlert[]>>({});
   const [observationDraft, setObservationDraft] = useState('');
   const [savingObservation, setSavingObservation] = useState(false);
 
@@ -319,6 +326,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
           fromMe: incoming.fromMe,
           text: incoming.text || '[Mensagem não textual]',
           time: incoming.time,
+          at: incoming.at,
           attachment: incoming.attachment,
           attachmentError: incoming.attachmentError
         };
@@ -403,13 +411,20 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     socket.on('whatsapp:history', (items: any[]) => {
       if (Array.isArray(items)) setConversations(items.map(normalizeConversation));
     });
+    socket.on('crm:sla-alerts', (items: SlaAlert[]) => {
+      const next: Record<string, SlaAlert[]> = {};
+      if (Array.isArray(items)) for (const item of items) {
+        if (item?.conversationId) (next[item.conversationId] ||= []).push(item);
+      }
+      setSlaAlertsByConversation(next);
+    });
     socket.connect();
     return () => {
       socket.off('connect_error', handleSocketConnectError);
       socket.disconnect();
       socket.off('whatsapp:status');
       socket.off('whatsapp:qr'); socket.off('whatsapp:connected'); socket.off('whatsapp:disconnected');
-      socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:message-updated'); socket.off('whatsapp:contact-updated'); socket.off('whatsapp:message-status'); socket.off('whatsapp:history');
+      socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:message-updated'); socket.off('whatsapp:contact-updated'); socket.off('whatsapp:message-status'); socket.off('whatsapp:history'); socket.off('crm:sla-alerts');
     };
   }, []);
 
@@ -736,7 +751,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
                     <button type="button" className="kanban-card-open" onClick={() => openFromKanban(c.id)} aria-label={c.observations?.trim() ? 'Abrir conversa com ' + c.name + '. Observações: ' + c.observations.trim() : 'Abrir conversa com ' + c.name}>
                       <span className="kanban-card-person"><span className="avatar contact-avatar">{(c.name || '?').slice(0,1).toUpperCase()}</span><span><b>{c.name || c.phone}</b><small>{c.phone}</small></span></span>
                       <span className="kanban-card-preview">{c.lastMessage || 'Sem mensagens'}</span>
-                      <span className="kanban-card-meta">{c.unread > 0 ? c.unread + ' não lida(s)' : 'Abrir conversa'} · {c.time}</span>
+                      <span className="kanban-card-meta">{c.unread > 0 ? c.unread + ' não lida(s)' : 'Abrir conversa'} · {c.time}</span>{Boolean(slaAlertsByConversation[c.id]?.length) && <span className={'sla-alert-pill kanban-sla-pill ' + (slaAlertsByConversation[c.id].some(a => a.level === 'breach') ? 'breach' : '')} title={slaAlertTitle(slaAlertsByConversation[c.id])}>SLA · {slaAlertsByConversation[c.id].length}</span>}
                     </button>
                     <label className="kanban-move-label">Etapa
                       <select aria-label={'Etapa de ' + c.name} value={stage.id} disabled={kanbanBusy || stageChoices(user, c).length < 2} onChange={e => moveKanbanCard(c.id, e.target.value as KanbanStage)}>
@@ -776,7 +791,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
             <div className="filter-tabs"><button className="active">Todas</button><button onClick={() => setError('Filtro de não lidas será incluído na próxima etapa.')}>Não lidas</button></div>
             <div className="conversation-items">
               {filtered.map(c => <button key={c.id} className={'conversation-item ' + (activeId === c.id ? 'active' : '')} onClick={() => openConversation(c.id)}>
-                <div className="avatar contact-avatar">{c.name.slice(0,1).toUpperCase()}</div><div className="conversation-copy"><div className="conversation-title"><b>{c.name}</b><time>{c.time}</time></div><div className="conversation-preview"><span>{c.lastMessage}</span>{c.unread > 0 && <i>{c.unread}</i>}</div></div>
+                <div className="avatar contact-avatar">{c.name.slice(0,1).toUpperCase()}</div><div className="conversation-copy"><div className="conversation-title"><b>{c.name}</b><time>{c.time}</time></div><div className="conversation-preview"><span>{c.lastMessage}</span>{c.unread > 0 && <i>{c.unread}</i>}{Boolean(slaAlertsByConversation[c.id]?.length) && <span className={'sla-alert-pill ' + (slaAlertsByConversation[c.id].some(a => a.level === 'breach') ? 'breach' : '')} title={slaAlertTitle(slaAlertsByConversation[c.id])}>SLA</span>}</div></div>
               </button>)}
               {filtered.length === 0 && <div className="empty-list">Nenhuma conversa encontrada.</div>}
             </div>
