@@ -117,6 +117,10 @@ app.use('/api', (_req, res, next) => {
 
 // O bypass nunca é inferido de NODE_ENV: exige opt-in explícito e é proibido em produção.
 const AUTH_DISABLED = process.env.NODE_ENV === 'development' && process.env.CRM_DEV_AUTH_BYPASS === 'true';
+const HOMOLOGATION_MODE = process.env.CRM_HOMOLOGATION_MODE === 'true';
+if (HOMOLOGATION_MODE && process.env.NODE_ENV !== 'production') {
+  console.warn('[CRM] CRM_HOMOLOGATION_MODE ativo: WhatsApp permanece bloqueado e a autenticação real continua obrigatória.');
+}
 if (process.env.CRM_DEV_AUTH_BYPASS === 'true' && process.env.NODE_ENV === 'production') {
   throw new Error('CRM_DEV_AUTH_BYPASS=true não é permitido com NODE_ENV=production.');
 }
@@ -489,6 +493,10 @@ function handleCloseForReconnect(statusCode: number | undefined, paired: boolean
 }
 
 async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean }> {
+  // Homologação isolada: não adquire sessão, não lê credenciais e nunca conecta ao WhatsApp.
+  if (process.env.CRM_HOMOLOGATION_MODE === 'true') {
+    return { status: 'WhatsApp bloqueado no modo de homologação.' };
+  }
   if (sock || isStarting) {
     if (latestQr) {
       emitAdminEvent('whatsapp:qr', latestQr);
@@ -1046,7 +1054,7 @@ async function startServer() {
     });
     try {
       const credsFile = path.join(AUTH_DIR, 'creds.json');
-      if (fs.existsSync(credsFile)) {
+      if (process.env.CRM_HOMOLOGATION_MODE !== 'true' && fs.existsSync(credsFile)) {
         const saved = JSON.parse(fs.readFileSync(credsFile, 'utf-8'));
         if (saved?.me?.id) {
           console.log('[Baileys] Sessão pareada encontrada em .baileys_auth. Reconectando automaticamente...');
