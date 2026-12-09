@@ -55,6 +55,11 @@ import { canAssign } from './src/domain/access-contract.js';
 import { createQueuedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
 import { calculateSlaAlerts } from './src/domain/sla-engine.js';
 import { visibleSlaAlerts } from './src/crm/sla-audience.js';
+import { readAiConfig } from './src/ai/config.js';
+import { createCopilotService } from './src/ai/service.js';
+import { createOllamaProvider } from './src/ai/providers/ollama.js';
+import { createGeminiProvider } from './src/ai/providers/gemini.js';
+import { copilotRoutes } from './src/ai/routes.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
 // usuário do serviço: arquivos 0600 e pastas 0700.
@@ -892,6 +897,18 @@ app.get('/api/users', requireAuth, (req, res) => {
   return res.json({ users: owner ? [{ id: owner.id, name: owner.name }, ...accounts] : accounts });
 });
 app.use(conversationRoutes({ conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access: conversationAccess, assignableUser, audit: auditLog }));
+
+const aiConfig = readAiConfig(process.env);
+const copilotService = createCopilotService({
+  config: aiConfig,
+  providers: {
+    ollama: createOllamaProvider(aiConfig.ollama),
+    gemini: createGeminiProvider(aiConfig.gemini)
+  }
+});
+// Endpoint autenticado: o histórico e as permissões são resolvidos no servidor.
+// O Copiloto permanece inativo por padrão e esta rota nunca envia mensagens ao WhatsApp.
+app.use(copilotRoutes({ conversations, access: conversationAccess, service: copilotService }));
 app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation, audit: auditLog }));
 
 const whatsappAccess = { socket: () => sock, connected: () => isConnected };
