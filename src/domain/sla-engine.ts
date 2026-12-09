@@ -101,10 +101,6 @@ export function calculateConversationSla(
   const nowMs = now instanceof Date ? now.getTime() : now;
   if (!Number.isFinite(nowMs)) return [];
   const events = orderedEvents(assignment);
-  const messages = [...(conversation.messages ?? [])]
-    .map(m => ({ ...m, atMs: validAt(m.at) }))
-    .filter(m => m.atMs !== null)
-    .sort((a,b) => a.atMs! - b.atMs!);
   const status = assignment?.status ?? conversation.status ?? 'queue';
   const alerts: SlaAlert[] = [];
   const add = (indicator: SlaIndicator, seconds: number) => {
@@ -122,11 +118,12 @@ export function calculateConversationSla(
     if (lastQueue) add('tme', elapsed(Date.parse(lastQueue.at), nowMs, settings));
   }
 
-  // TPR: primeira mensagem recebida com timestamp real até a primeira resposta do CRM.
-  const firstInbound = messages.find(m => !m.fromMe);
-  if (firstInbound && status !== 'closed') {
-    const firstReply = messages.find(m => m.fromMe && m.atMs! >= firstInbound.atMs!);
-    if (!firstReply) add('tpr', elapsed(firstInbound.atMs!, nowMs, settings));
+  // TPR: começa na última entrada na fila e termina na primeira resposta confirmada pelo CRM
+  // naquele ciclo. Não inferimos resposta por `fromMe`: ela também pode ter vindo do celular.
+  const lastQueue = [...events].reverse().find(e => e.type === 'queue_entered');
+  const firstReplyAt = validAt(assignment?.firstReplyAt);
+  if (lastQueue && status !== 'closed' && (firstReplyAt === null || firstReplyAt < Date.parse(lastQueue.at))) {
+    add('tpr', elapsed(Date.parse(lastQueue.at), nowMs, settings));
   }
 
   // TMA: soma dos intervalos de atendimento. Waiting continua dentro do intervalo.
@@ -145,12 +142,13 @@ export function calculateConversationSla(
     add('tma', closedSeconds + elapsed(activeStart, nowMs, settings));
   }
 
-  // Cliente sem resposta: última mensagem recebida posterior à última resposta enviada.
+  // Cliente sem resposta: usa marcos explícitos. Mensagens enviadas pelo celular não contam
+  // como resposta do CRM; timestamps ausentes em registros antigos não são inventados.
   if (status === 'in_progress' || status === 'waiting') {
-    const lastInbound = [...messages].reverse().find(m => !m.fromMe);
-    const lastOutbound = [...messages].reverse().find(m => m.fromMe);
-    if (lastInbound && (!lastOutbound || lastInbound.atMs! > lastOutbound.atMs!)) {
-      add('noReply', elapsed(lastInbound.atMs!, nowMs, settings));
+    const lastCustomerAt = validAt(assignment?.lastCustomerMessageAt);
+    const lastReplyAt = validAt(assignment?.lastReplyAt);
+    if (lastCustomerAt !== null && lastCustomerAt <= nowMs && (lastReplyAt === null || lastReplyAt < lastCustomerAt)) {
+      add('noReply', elapsed(lastCustomerAt, nowMs, settings));
     }
   }
   return alerts;
