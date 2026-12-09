@@ -25,7 +25,7 @@ function makeState() {
   ]);
   const assignments = new Map();
   let saves = 0; let emits = 0;
-  const withAssignment = c => { const a = assignments.get(c.id); return { ...c, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue' }; };
+  const withAssignment = c => { const a = assignments.get(c.id); return { ...c, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue', observations: a?.observations ?? '' }; };
   const access = createConversationAccess({ conversations, assignments, withAssignment });
   const canViewConversation = (user, c) => access.canView(user, c);
   const visibleConversations = user => access.visible(user);
