@@ -2,6 +2,7 @@ export type AiMode = 'auto' | 'ollama' | 'gemini';
 
 export type AiConfig = {
   enabled: boolean;
+  demoMode: boolean;
   mode: AiMode;
   ollama: {
     baseUrl: string;
@@ -28,7 +29,7 @@ function isTrue(value: string | undefined, fallback = false): boolean {
 }
 
 function boundedInteger(value: string | undefined, fallback: number, min: number, max: number): number {
-  if (!value || !/^\d+$/.test(value.trim())) return fallback;
+  if (!value || !/^\\d+$/.test(value.trim())) return fallback;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : fallback;
 }
@@ -38,7 +39,7 @@ function safeHttpUrl(value: string | undefined, fallback: string): string {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
     throw new Error('CRM_AI_OLLAMA_URL deve ser uma URL HTTP(S) sem credenciais, query ou fragmento.');
   }
-  return url.toString().replace(/\/+$/, '');
+  return url.toString().replace(/\\/+$/, '');
 }
 
 export function readAiConfig(env: Env = process.env): AiConfig {
@@ -50,6 +51,7 @@ export function readAiConfig(env: Env = process.env): AiConfig {
 
   return {
     enabled: isTrue(env.CRM_AI_ENABLED),
+    demoMode: isTrue(env.CRM_AI_DEMO_MODE),
     mode,
     ollama: {
       baseUrl: safeHttpUrl(env.CRM_AI_OLLAMA_URL, 'http://127.0.0.1:11434'),
