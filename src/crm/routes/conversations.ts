@@ -70,6 +70,8 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
     });
     assignments.set(id, {
       ...next,
+      // Mudanças de responsável/status não podem apagar as observações internas existentes.
+      ...(previous?.observations !== undefined ? { observations: previous.observations } : {}),
       statusVersion: (previous?.statusVersion ?? 0) + 1,
       statusChangedAt: at,
       ...(previous?.serviceEvents || event
