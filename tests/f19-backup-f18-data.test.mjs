@@ -89,8 +89,11 @@ test('F1.9: backup e restauração preservam dados F1.8 que os stores conseguem 
 
     const auditAfter = new AuditLog(path.join(restored, 'audit'));
     const auditQuery = auditAfter.query({ month: '2026-12', action: 'accounts.create' });
-    assert.equal(auditQuery.total, 1);
+    // A auditoria registra intenção e resultado como dois eventos correlacionados.
+    assert.equal(auditQuery.total, 2);
+    assert.deepEqual(auditQuery.events.map(event => event.phase), ['outcome', 'intent']);
     assert.equal(auditQuery.events[0].result, 'ok');
+    assert.equal(auditQuery.events[1].result, 'pending');
 
     assert.equal(fs.readFileSync(path.join(restored, 'media/anexo-sintetico.txt'), 'utf8'), 'anexo de teste');
     assert.equal(fs.existsSync(path.join(restored, '.baileys_auth')), false);
