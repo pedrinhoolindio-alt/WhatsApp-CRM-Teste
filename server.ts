@@ -54,6 +54,7 @@ import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canAssign } from './src/domain/access-contract.js';
 import { createQueuedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
 import { calculateSlaAlerts } from './src/domain/sla-engine.js';
+import { visibleSlaAlerts } from './src/crm/sla-audience.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
 // usuário do serviço: arquivos 0600 e pastas 0700.
@@ -428,8 +429,7 @@ const { processIncomingMessage } = createIncomingHandlers({
     saveAssignments();
   },
   recordCustomerMessage: (conversationId, at) => {
-    const record = assignments.get(conversationId);
-    if (!record) return;
+    const record = assignments.get(conversationId) ?? createQueuedAssignment(at);
     assignments.set(conversationId, withCustomerMessage(record, at));
     try { saveAssignments(); }
     catch { console.error('[CRM][sla] Falha ao gravar o horário da mensagem do cliente.'); }
@@ -931,12 +931,9 @@ function revalidateSockets() {
 setInterval(revalidateSockets, 15_000).unref();
 
 function slaAlertsForUser(user: CrmUser) {
-  const all = calculateSlaAlerts(conversations.values(), assignments, settingsStore.get().settings);
-  const canSeeAll = user.role === 'admin' || (user.kind === 'user' && (user.permissions ?? []).includes('alerts.view_all'));
-  return all.filter(alert => {
-    if (canSeeAll) return true;
-    const conversation = conversations.get(alert.conversationId);
-    return Boolean(conversation && canViewConversation(user, conversation));
+  return visibleSlaAlerts({
+    alerts: calculateSlaAlerts(conversations.values(), assignments, settingsStore.get().settings),
+    user, conversations, assignments, access: conversationAccess
   });
 }
 const lastSlaSnapshotBySocket = new Map<string, string>();
