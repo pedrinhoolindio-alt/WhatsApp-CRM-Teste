@@ -83,7 +83,12 @@ export function loadAssignmentsFile(file: string, target: Map<string, Assignment
     if (!item || typeof item !== 'object' || Array.isArray(item) || !ASSIGNMENT_STATUSES.includes(item.status)
       || nullableStrings.some(key => item[key] !== undefined && item[key] !== null && typeof item[key] !== 'string')
       || (item.statusVersion !== undefined && !(Number.isSafeInteger(item.statusVersion) && item.statusVersion >= 0))
-      || (item.statusChangedAt !== undefined && item.statusChangedAt !== null && typeof item.statusChangedAt !== 'string')) {
+      || (item.statusChangedAt !== undefined && item.statusChangedAt !== null && typeof item.statusChangedAt !== 'string')
+      || (item.serviceEvents !== undefined && (!Array.isArray(item.serviceEvents) || item.serviceEvents.some((event: any) =>
+        !event || typeof event !== 'object' || Array.isArray(event)
+        || !['queue_entered', 'claimed', 'assigned', 'waiting_started', 'resumed', 'closed'].includes(event.type)
+        || typeof event.at !== 'string' || !Number.isFinite(Date.parse(event.at))
+        || (event.actorId !== null && typeof event.actorId !== 'string'))))) {
       throw new LocalStoreReadError(file, 'corrompido');
     }
     target.set(id, {
@@ -92,7 +97,8 @@ export function loadAssignmentsFile(file: string, target: Map<string, Assignment
       assignedAt: typeof item.assignedAt === 'string' ? item.assignedAt : null,
       status: item.status,
       ...(item.statusVersion !== undefined ? { statusVersion: item.statusVersion } : {}),
-      ...(typeof item.statusChangedAt === 'string' ? { statusChangedAt: item.statusChangedAt } : {})
+      ...(typeof item.statusChangedAt === 'string' ? { statusChangedAt: item.statusChangedAt } : {}),
+      ...(item.serviceEvents !== undefined ? { serviceEvents: item.serviceEvents } : {})
     });
   }
 }
