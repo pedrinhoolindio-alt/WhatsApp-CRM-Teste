@@ -438,3 +438,84 @@ button.module-kpi:hover{border-color:var(--primary);transform:translateY(-1px)}
 .pulse-brand-mark{display:none;width:42px;height:42px;object-fit:contain}
 .sidebar-collapsed .pulse-brand-full{display:none}
 .sidebar-collapsed .pulse-brand-mark{display:block}
+
+
+/* PULSE CRM — identidade premium escura, grafite, aço e cobre */
+:root{
+  color-scheme:dark;
+  --navy:#080d16;--navy-2:#0d1420;--navy-line:#283548;--navy-text:#c5cfdd;--navy-muted:#8290a4;
+  --bg:#0b111b;--surface:#111b29;--surface-2:#172334;--line:#263448;--line-strong:#3a4b61;
+  --ink:#edf2f8;--ink-2:#c8d2df;--muted:#94a3b8;--faint:#718096;
+  --primary:#e8752b;--primary-hover:#ff9148;--primary-soft:rgba(232,117,43,.15);--primary-ink:#ffb27e;
+  --success:#22c58b;--success-soft:rgba(34,197,139,.14);--warning:#f2ae4b;--warning-soft:rgba(242,174,75,.14);--danger:#f06b69;--danger-soft:rgba(240,107,105,.14);
+  --radius:15px;--radius-sm:10px;--shadow:0 10px 28px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.035);
+  background:var(--bg);color:var(--ink)
+}
+body,.app-shell{background:radial-gradient(ellipse at 78% -18%,rgba(30,75,115,.2),transparent 42%),var(--bg);color:var(--ink)}
+.sidebar{background:linear-gradient(165deg,#111d2c 0%,#080e18 62%,#111925 100%);border-right:1px solid #26364a;box-shadow:8px 0 28px rgba(0,0,0,.22)}
+.brand{padding:0 3px 26px;position:relative}
+.pulse-brand-lockup{height:58px;display:flex;align-items:center;gap:10px;min-width:0}
+.pulse-brand-emblem{width:42px;height:42px;display:grid;place-items:center;border-radius:13px;font:italic 900 30px/1 Manrope,sans-serif;color:#fff;background:linear-gradient(145deg,#ffad55 0%,#e8752b 44%,#783c1c 100%);border:1px solid rgba(255,197,139,.65);box-shadow:inset 0 2px 2px rgba(255,255,255,.55),inset 0 -5px 8px rgba(79,30,5,.5),0 5px 15px rgba(232,117,43,.25);text-shadow:0 2px 3px rgba(0,0,0,.45);transform:skew(-5deg)}
+.pulse-brand-word{display:flex;align-items:baseline;gap:5px;white-space:nowrap;font:italic 900 22px/1 Manrope,sans-serif;letter-spacing:-1px;background:linear-gradient(180deg,#fff 5%,#dce3eb 38%,#8897a8 72%,#f8fafc 100%);background-clip:text;-webkit-background-clip:text;color:transparent;filter:drop-shadow(0 2px 2px rgba(0,0,0,.55))}
+.pulse-brand-word small{font:800 12px/1 Manrope,sans-serif;letter-spacing:1px;color:#ff9b50;-webkit-text-fill-color:#ff9b50}
+.sidebar .brand .sidebar-toggle{background:rgba(255,255,255,.04);border:1px solid #2b3b50;color:#aebdce}
+.sidebar .brand .sidebar-toggle:hover{background:#1d2b3c;color:#fff;border-color:#e8752b}
+.sidebar-collapsed .pulse-brand-lockup{justify-content:center}
+.sidebar-collapsed .pulse-brand-word{display:none}
+.sidebar-collapsed .pulse-brand-emblem{width:42px;height:42px}
+.nav-item{color:#b4c1d1;border:1px solid transparent;transition:all .18s ease}
+.nav-item:hover{background:linear-gradient(100deg,rgba(255,255,255,.075),rgba(255,255,255,.025));border-color:#34465d;color:#fff;transform:translateX(2px)}
+.nav-item.selected{background:linear-gradient(180deg,#ff9b50 0%,#e8752b 48%,#a94717 100%);border:1px solid #ffb477;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -3px 6px rgba(89,34,8,.4),0 5px 16px rgba(232,117,43,.27);text-shadow:0 1px 2px rgba(0,0,0,.28)}
+.nav-item.selected .nav-count{background:rgba(43,20,8,.35);color:#fff}
+.connection-card{background:linear-gradient(145deg,rgba(31,48,68,.85),rgba(12,19,30,.92));border-color:#34475d;box-shadow:inset 0 1px 0 rgba(255,255,255,.06),var(--shadow)}
+.main-panel{background:transparent}
+.topbar{border-bottom:1px solid rgba(68,88,112,.28)}
+.top-search,.top-status,.top-icon,.top-user{background:linear-gradient(180deg,#1a2738,#111b29);border-color:#35475d;color:#d7e0eb;box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 4px 12px rgba(0,0,0,.18)}
+.top-search input{color:#f2f5f9}
+.top-search input::placeholder{color:#7f8ea2}
+.top-icon:hover{background:linear-gradient(180deg,#283a50,#172436);border-color:#e8752b;color:#fff}
+.top-user{border-left-color:#334358}
+.top-user b,.top-user small{color:#e2e8f0}
+.page-head h1,h1,h2,h3{color:#f1f5f9}
+.page-head p,.breadcrumb,.muted{color:#96a6ba}
+.module-page,.module-section,.inbox,.contacts-page,.kanban-page,.lead-queue-page,.lead-queue-table-wrap{background:transparent;color:var(--ink)}
+.module-section,.module-kpi,.module-empty,.contacts-table,.inbox,.conversation-list,.chat-panel,.lead-queue-table-wrap,.kanban-column{background:linear-gradient(155deg,#172334,#101a28);border-color:#2a3b50;color:var(--ink);box-shadow:var(--shadow)}
+.module-kpi{border:1px solid #34475d;border-radius:15px;box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 7px 20px rgba(0,0,0,.22)}
+.module-kpi strong{color:#fff}
+.module-kpi small,.module-kpi span,.module-section p{color:#a2b0c2}
+.conversation-item{border-bottom-color:#26364a;color:#e5ebf3}
+.conversation-item:hover,.conversation-item.active{background:rgba(232,117,43,.1)}
+.chat-header,.list-head,.filter-tabs{border-color:#2b3c51}
+.messages-area{background:radial-gradient(ellipse at 50% 0%,rgba(40,71,103,.18),transparent 65%),#0c1420}
+.message-bubble{background:linear-gradient(145deg,#202e40,#172334);border-color:#34465b;color:#eaf0f7;box-shadow:0 3px 10px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.05)}
+.mine .message-bubble{background:linear-gradient(145deg,#f28b42,#b9501c);border-color:#ffad70;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 4px 12px rgba(190,78,24,.24)}
+.composer,.search-box,.top-search{background:linear-gradient(180deg,#1b293b,#111c2a);border-color:#35485f}
+.composer input,.search-box input{color:#f1f5f9}
+input,select,textarea{background-color:#111c2a;color:#edf2f8;border-color:#35475c}
+input::placeholder,textarea::placeholder{color:#7f8da1}
+.icon-button,.chat-actions button,.attach{background:linear-gradient(180deg,#25364a,#172436);border:1px solid #3b5068;color:#d5deea;box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 3px 8px rgba(0,0,0,.2)}
+.icon-button:hover,.chat-actions button:hover,.attach:hover{color:#fff;border-color:#e8752b;background:linear-gradient(180deg,#344b64,#1c2b40)}
+/* Controles premium: superfícies chanfradas, brilho superior e sombra profunda */
+button:not(.nav-item):not(.conversation-item):not(.kanban-card-open):not(.top-user>button):not(.sidebar-toggle):not(.filter-tabs button):not(.lead-queue-tabs button){
+  transition:transform .16s ease,filter .16s ease,box-shadow .16s ease
+}
+button:not(.nav-item):not(.conversation-item):not(.kanban-card-open):not(.top-user>button):not(.sidebar-toggle):not(.filter-tabs button):not(.lead-queue-tabs button):not(.top-icon){
+  border-radius:10px
+}
+.connect-btn,.lead-claim-button,.module-section button,.module-shortcuts button,.contacts-page-head button,.contact-chat-button,.lead-queue-toolbar>button,.module-kpi button{
+  background:linear-gradient(180deg,#ffb36f 0%,#f28a42 24%,#d96625 62%,#9f431b 100%);border:1px solid #ffbd88!important;color:#fff!important;font-weight:800!important;text-shadow:0 1px 2px rgba(79,31,7,.55);box-shadow:inset 0 2px 1px rgba(255,255,255,.55),inset 0 -3px 5px rgba(89,32,7,.55),0 5px 0 #713014,0 8px 16px rgba(0,0,0,.32),0 0 14px rgba(232,117,43,.13)
+}
+.connect-btn:hover,.lead-claim-button:hover,.module-section button:hover,.module-shortcuts button:hover,.contacts-page-head button:hover,.contact-chat-button:hover,.lead-queue-toolbar>button:hover{filter:brightness(1.12);transform:translateY(-2px);box-shadow:inset 0 2px 1px rgba(255,255,255,.6),inset 0 -3px 5px rgba(89,32,7,.55),0 7px 0 #713014,0 12px 22px rgba(0,0,0,.35),0 0 20px rgba(232,117,43,.2)}
+.connect-btn:active,.lead-claim-button:active,.module-section button:active,.module-shortcuts button:active,.contacts-page-head button:active,.contact-chat-button:active,.lead-queue-toolbar>button:active{transform:translateY(3px);box-shadow:inset 0 2px 5px rgba(70,25,5,.45),0 2px 0 #713014,0 4px 8px rgba(0,0,0,.28)}
+button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
+.lead-queue-tabs button.active,.filter-tabs button.active{color:#ffad70;border-bottom-color:#e8752b}
+.lead-queue-table{color:#e6edf5}
+.lead-queue-table th{background:linear-gradient(180deg,#25364a,#172436);color:#dce6f2;border-bottom:1px solid #3a4d64}
+.lead-queue-table td{border-bottom:1px solid #28394e;color:#d4deea}
+.lead-queue-table tbody tr:hover{background:rgba(232,117,43,.07)}
+.lead-queue-empty,.empty-list,.kanban-empty,.contacts-empty{color:#93a3b7}
+.contact-avatar,.top-avatar{background:linear-gradient(145deg,#344b65,#1b2b40);color:#f3a56c;border:1px solid #52677f;box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+.module-live{color:#a8b7ca}
+.error-banner{background:rgba(240,107,105,.13);border-color:rgba(240,107,105,.3);color:#ffb4b0}
+.app-footer{color:#718198}
+@media(max-width:800px){.main-panel{padding-left:14px;padding-right:14px}.pulse-brand-word{font-size:19px}}
