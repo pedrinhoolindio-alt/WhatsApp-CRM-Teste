@@ -5,17 +5,19 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, BriefcaseBusiness, CalendarClock, History, MessageCircle, Phone, RefreshCw } from 'lucide-react';
 import { labelOf, nextStepText, ownerLabel, type UiDeal, type UiDealOrigin, type UiDealStage } from './deals-view';
 import { clientName, clientTimeline, dealsOfClient, formatWhen, furthestStage, nextClientStep, type UiClient } from './client-view';
+import { ActivitiesPanel } from './ActivitiesPanel';
 
 type Props = {
   client: UiClient;
   user: { id: string };
+  members?: Array<{id:string;name:string}>;
   onBack: () => void;
   onChat?: () => void;
   chatDisabled?: boolean;
   onOpenPipeline: () => void;
 };
 
-export function ClientDetail({ client, user, onBack, onChat, chatDisabled, onOpenPipeline }: Props) {
+export function ClientDetail({ client, user, members = [], onBack, onChat, chatDisabled, onOpenPipeline }: Props) {
   const [deals, setDeals] = useState<UiDeal[]>([]);
   const [stages, setStages] = useState<UiDealStage[]>([]);
   const [origins, setOrigins] = useState<UiDealOrigin[]>([]);
@@ -48,6 +50,7 @@ export function ClientDetail({ client, user, onBack, onChat, chatDisabled, onOpe
   const stage = useMemo(() => furthestStage(mine, stages), [mine, stages]);
   const name = clientName(client);
   const email = mine.find(deal => deal.email)?.email;
+  const clientKey = client.phone?.replace(/\\D/g, '') || client.jid || client.id;
 
   return <section className="client-page">
     <div className="client-page-head">
