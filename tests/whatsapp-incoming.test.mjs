@@ -13,7 +13,7 @@ import { upsertContactIn } from '../src/crm/stores.ts';
 const JID = '5585999990001@s.whatsapp.net';
 const now = () => Math.floor(Date.now() / 1000);
 
-function makeEnv({ chunks = [Buffer.from('jpeg')], maxBytes = 1024, failPersist = false } = {}) {
+function makeEnv({ chunks = [Buffer.from('jpeg')], maxBytes = 1024, failPersist = false, failWrite = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-incoming-'));
   const conversations = new Map(); const contacts = new Map(); const mediaFiles = new Map();
   const events = []; let downloads = 0;
@@ -23,7 +23,7 @@ function makeEnv({ chunks = [Buffer.from('jpeg')], maxBytes = 1024, failPersist 
     processingIncomingMessageIds: new Set(),
     upsertContact: input => upsertContactIn(contacts, input),
     emitConversationEvent: (event, payload) => events.push({ event, payload }),
-    downloadMediaMessage: async () => { downloads++; return Readable.from(chunks); },
+    downloadMediaMessage: async () => { downloads++; if (failWrite) fs.rmSync(dir, { recursive: true, force: true }); return Readable.from(chunks); },
     baileysLogger: {}
   });
   return { ...handlers, dir, conversations, contacts, mediaFiles, events, downloads: () => downloads };
@@ -87,6 +87,15 @@ describe('mensagens recebidas', () => {
     assert.match(msg.attachmentError, /Não foi possível baixar/);
     assert.equal(env.mediaFiles.size, 0);
     assert.deepEqual(fs.readdirSync(env.dir), []);
+  });
+
+  test('falha de escrita no disco é propagada e não deixa anexo parcial', async () => {
+    const env = makeEnv({ failWrite: true });
+    await env.processIncomingMessage(imageItem('WRITEERR'), 'notify', {});
+    assert.equal(env.downloads(), 1);
+    assert.equal(env.mediaFiles.size, 0);
+    assert.equal(fs.existsSync(env.dir), false);
+    assert.match(env.conversations.get(JID).messages[0].attachmentError, /Não foi possível baixar/);
   });
 
   test('falha ao gravar o índice desfaz o anexo salvo', async () => {
