@@ -37,6 +37,7 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = Object.free
   'deals.stage': 'Etapa do negócio alterada',
   'activities.create': 'Atividade registrada',
   'activities.update': 'Atividade alterada',
+  'activities.delete': 'Nota excluída',
   'activities.cadence': 'Cadência de follow-up criada'
 });
 
