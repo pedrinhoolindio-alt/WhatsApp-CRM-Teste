@@ -3,7 +3,8 @@
 import fs from 'fs';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
-import { once } from 'events';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { PublicMediaAttachment, StoredConversation, StoredContact, StoredMediaAttachment } from '../crm/types.js';
 import { trackPartialFile, MEDIA_DIR_MODE, MEDIA_FILE_MODE } from '../crm/media-integrity.js';
 import type { OutgoingMediaRegistry } from '../crm/outgoing-media.js';
@@ -38,6 +39,9 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
   async function downloadIncomingAttachment(message: any, currentSocket: any): Promise<PublicMediaAttachment | undefined> {
     const descriptor = getIncomingMediaDescriptor(message);
     if (!descriptor) return undefined;
+    if (typeof descriptor.fileLength === 'number' && descriptor.fileLength > MAX_INCOMING_MEDIA_BYTES) {
+      throw new Error(`Anexo excede o limite de ${Math.round(MAX_INCOMING_MEDIA_BYTES / 1024 / 1024)} MB.`);
+    }
 
     const id = randomUUID();
     const storageName = id + descriptor.extension;
@@ -69,22 +73,21 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
       const hash = createHash('sha256');
 
       try {
-        for await (const rawChunk of mediaStream as AsyncIterable<Buffer>) {
-          const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
-          totalBytes += chunk.length;
-
-          if (totalBytes > MAX_INCOMING_MEDIA_BYTES) {
-            mediaStream.destroy();
-            throw new Error(`Anexo excede o limite de ${Math.round(MAX_INCOMING_MEDIA_BYTES / 1024 / 1024)} MB.`);
+        const limiter = new Transform({
+          transform(rawChunk, _encoding, callback) {
+            const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+            totalBytes += chunk.length;
+            if (totalBytes > MAX_INCOMING_MEDIA_BYTES) {
+              callback(new Error(`Anexo excede o limite de ${Math.round(MAX_INCOMING_MEDIA_BYTES / 1024 / 1024)} MB.`));
+              return;
+            }
+            hash.update(chunk);
+            callback(null, chunk);
           }
-
-          hash.update(chunk);
-          if (!output.write(chunk)) await once(output, 'drain');
-        }
-
-        const finished = once(output, 'finish');
-        output.end();
-        await finished;
+        });
+        // pipeline propaga falhas de leitura e escrita, aplica backpressure e encerra
+        // todos os streams envolvidos sem deixar o download preso em "drain".
+        await pipeline(mediaStream, limiter, output);
         await fs.promises.rename(tempPath, finalPath);
 
         const stored: StoredMediaAttachment = {

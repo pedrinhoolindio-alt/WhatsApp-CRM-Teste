@@ -56,6 +56,10 @@ describe('anexos recebidos', () => {
     assert.equal(sanitizeIncomingFilename('.oculto', 'x.bin'), 'oculto');
     assert.equal(sanitizeIncomingFilename('', 'padrao.bin'), 'padrao.bin');
     assert.equal(sanitizeIncomingFilename('a'.repeat(300), 'x.bin').length, 120);
+    const bidi = String.fromCharCode(0x202e);
+    assert.equal(sanitizeIncomingFilename('relatorio' + bidi + '.pdf', 'x.bin'), 'relatorio.pdf');
+    const unicode = sanitizeIncomingFilename('a'.repeat(119) + '📎' + '.pdf', 'x.bin');
+    assert.equal(Array.from(unicode).length, 120);
   });
 
   test('tipo MIME só da lista permitida; documento só PDF', () => {
@@ -74,6 +78,7 @@ describe('anexos recebidos', () => {
 
   test('descritor de mídia recebida', () => {
     assert.deepEqual(getIncomingMediaDescriptor({ message: { imageMessage: { mimetype: 'image/jpeg' } } }), { kind: 'image', originalName: 'imagem.jpg', mimetype: 'image/jpeg', extension: '.jpg' });
+    assert.deepEqual(getIncomingMediaDescriptor({ message: { imageMessage: { mimetype: 'image/jpeg', fileLength: 2048 } } }), { kind: 'image', originalName: 'imagem.jpg', mimetype: 'image/jpeg', extension: '.jpg', fileLength: 2048 });
     assert.deepEqual(getIncomingMediaDescriptor({ message: { documentMessage: { mimetype: 'application/zip', fileName: 'a.zip' } } }), { kind: 'document', originalName: 'a.zip', mimetype: 'application/octet-stream', extension: '.zip' });
     assert.equal(getIncomingMediaDescriptor({ message: { conversation: 'oi' } }), null);
   });
