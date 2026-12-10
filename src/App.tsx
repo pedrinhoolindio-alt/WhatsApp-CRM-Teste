@@ -1,3 +1,5 @@
+declare const __CRM_VERCEL_PREVIEW__: boolean;
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createSendKeys, fileSendSignature, textSendSignature } from './crm/send-keys';
 import { io, Socket } from 'socket.io-client';
@@ -76,6 +78,8 @@ type Conversation = {
   observations?: string;
   /** F1.8 (PR 4): prévia da fila (sem mensagens nem telefone); o id é opaco (q_...). */
   preview?: boolean;
+  channel?: string;
+  campaign?: string;
 };
 
 type SlaAlert = { conversationId: string; indicator: 'tme' | 'tpr' | 'tma' | 'noReply'; level: 'attention' | 'breach'; elapsedSeconds: number; thresholdSeconds: number };
@@ -89,7 +93,7 @@ const previewTypeLabel: Record<string, string> = { text: 'Mensagem de texto', im
 /** O servidor manda a fila como prévia ({id, displayName, time, lastMessageType}); a tela usa o formato de conversa. */
 function normalizeConversation(item: any): Conversation {
   if (item && typeof item.displayName === 'string' && !Array.isArray(item.messages)) {
-    return { id: item.id, name: item.displayName, phone: '', lastMessage: previewTypeLabel[item.lastMessageType] || 'Nova conversa na fila', time: item.time || '', unread: 0, messages: [], assignedTo: null, status: 'queue', preview: true };
+    return { id: item.id, name: item.displayName, phone: item.phone || '', lastMessage: previewTypeLabel[item.lastMessageType] || 'Nova conversa na fila', time: item.time || item.arrivedAt || item.createdAt || '', unread: 0, messages: [], assignedTo: null, status: 'queue', preview: true, channel: item.channel || 'WhatsApp', campaign: item.campaign || item.campaignName || 'Não informado' };
   }
   return item as Conversation;
 }
@@ -117,12 +121,13 @@ async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promi
 }
 
 const PAGE_TITLES: Record<UiModule, string> = {
-  dashboard: 'Visão geral', conversations: 'Atendimento', businesses: 'Negócios', kanban: 'Negócios', contacts: 'Clientes',
+  dashboard: 'Visão geral', inbox: 'Caixa de entrada', conversations: 'Atendimento', businesses: 'Negócios', kanban: 'Negócios', contacts: 'Clientes',
   tasks: 'Atividades', reports: 'Relatórios', automation: 'Automação', settings: 'Configurações'
 };
 const PAGE_SUBTITLES: Record<UiModule, string> = {
   dashboard: 'Acompanhe a operação e os atendimentos em um só lugar.',
-  conversations: 'Conversas do WhatsApp em tempo real.',
+  inbox: 'Mensagens e conversas do WhatsApp em um espaço dedicado.',
+  conversations: 'Gestão da fila, responsáveis e andamento dos atendimentos.',
   businesses: 'Acompanhe cada atendimento pelas etapas do quadro.',
   kanban: 'Acompanhe cada atendimento pelas etapas do quadro.',
   contacts: 'Clientes e contatos salvos no CRM.',
@@ -133,6 +138,7 @@ const PAGE_SUBTITLES: Record<UiModule, string> = {
 };
 
 function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: string; role: string; kind?: 'user'; permissions?: string[] }; onLogout: () => void }) {
+  const hostedDemoPreview = __CRM_VERCEL_PREVIEW__ || __CRM_DEV_AUTH_BYPASS__;
   // F1.8 (PR 4): o administrador geral pode tudo; uma conta de usuário, o que está marcado.
   // A tela só esconde botões; quem decide de fato é o servidor.
   const isAdmin = isGeneralAdmin(user);
@@ -158,8 +164,19 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [editingContactId, setEditingContactId] = useState('');
   const [showContacts, setShowContacts] = useState(false);
   const [showKanban, setShowKanban] = useState(false);
-  const [activeModule, setActiveModule] = useState<UiModule>('conversations');
+  const [activeModule, setActiveModule] = useState<UiModule>('inbox');
+  const [inboxView, setInboxView] = useState<'queue' | 'mine' | 'chat'>('queue');
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [copilotOpen, setCopilotOpen] = useState(false);
   // Barra lateral retrátil; a preferência fica só neste navegador (não é dado do CRM).
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try { return localStorage.getItem('pulse-crm-theme') === 'light' ? 'light' : 'dark'; }
+    catch { return 'dark'; }
+  });
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try { localStorage.setItem('pulse-crm-theme', theme); } catch { /* preferência apenas nesta sessão */ }
+  }, [theme]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof localStorage !== 'undefined' && localStorage.getItem('crm-sidebar-collapsed') === '1');
   useEffect(() => { try { localStorage.setItem('crm-sidebar-collapsed', sidebarCollapsed ? '1' : '0'); } catch { /* sem armazenamento: só não lembra */ } }, [sidebarCollapsed]);
   const [draggedKanbanId, setDraggedKanbanId] = useState('');
@@ -221,19 +238,21 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   function navigateModule(module: typeof activeModule) {
     if (!moduleAllowed(user, module)) return;
     setActiveModule(module);
+    if (module === 'inbox') setInboxView('queue');
     setShowContacts(module === 'contacts');
     setShowKanban(module === 'kanban' || module === 'businesses');
   }
   function openFromKanban(id: string) {
     setShowKanban(false);
     setShowContacts(false);
-    setActiveModule('conversations');
+    setActiveModule('inbox');
     openConversation(id);
   }
 
   const navItems: Array<{ id: typeof activeModule; label: string; Icon: typeof LayoutDashboard; count?: number }> = [
     { id: 'dashboard', label: 'Visão geral', Icon: LayoutDashboard },
-    { id: 'conversations', label: 'Atendimento', Icon: MessageCircle, count: conversations.length },
+    { id: 'inbox', label: 'Caixa de entrada', Icon: MessageCircle, count: conversations.length },
+    { id: 'conversations', label: 'Atendimento', Icon: ListTodo },
     { id: 'businesses', label: 'Negócios', Icon: BriefcaseBusiness },
     { id: 'contacts', label: 'Clientes', Icon: Users },
     { id: 'tasks', label: 'Atividades', Icon: CalendarDays },
@@ -254,17 +273,19 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   }, [user.id, user.role, user.permissions?.join(',')]);
 
 
-  async function claimActiveConversation() {
-    if (!active) return;
+  async function claimActiveConversation(conversationId = active?.id) {
+    const lead = conversations.find(item => item.id === conversationId);
+    if (!lead) return;
     setAssignmentBusy(true); setError('');
     try {
-      const response = await apiFetch('/api/conversations/' + encodeURIComponent(active.id) + '/claim', { method: 'POST' });
+      const response = await apiFetch('/api/conversations/' + encodeURIComponent(lead.id) + '/claim', { method: 'POST' });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Não foi possível assumir o atendimento.');
       // Assumir pela prévia: a conversa completa chega com o id real e substitui a prévia.
       const full = data.conversation as Conversation;
-      setConversations(prev => [full, ...prev.filter(item => item.id !== active.id && item.id !== full.id)]);
+      setConversations(prev => [full, ...prev.filter(item => item.id !== lead.id && item.id !== full.id)]);
       setActiveId(full.id);
+      setInboxView('chat');
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao assumir atendimento.'); }
     finally { setAssignmentBusy(false); }
   }
@@ -449,7 +470,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
       }
       setSlaAlertsByConversation(next);
     });
-    socket.connect();
+    if (!hostedDemoPreview) socket.connect();
     return () => {
       socket.off('connect_error', handleSocketConnectError);
       socket.disconnect();
@@ -457,7 +478,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
       socket.off('whatsapp:qr'); socket.off('whatsapp:connected'); socket.off('whatsapp:disconnected');
       socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:message-updated'); socket.off('whatsapp:contact-updated'); socket.off('whatsapp:message-status'); socket.off('whatsapp:history'); socket.off('crm:sla-alerts');
     };
-  }, []);
+  }, [hostedDemoPreview]);
 
   async function connect() {
     setError(''); setQr(''); setConnecting(true); setStatus('Solicitando conexão...');
@@ -726,9 +747,9 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   }
 
   return (
-    <div className={"app-shell" + (sidebarCollapsed ? " sidebar-collapsed" : "")}>
+    <div className={"app-shell" + (sidebarCollapsed ? " sidebar-collapsed" : "")} data-theme={theme}>
       <aside className="sidebar">
-        <div className="brand"><div className="brand-icon"><MessageCircle size={20}/></div><div className="brand-copy"><strong>Conversa<span>CRM</span></strong><small>FACULDADE SENAC</small></div><button type="button" className="sidebar-toggle" onClick={() => setSidebarCollapsed(value => !value)} aria-label={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'} aria-expanded={!sidebarCollapsed} title={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}>{sidebarCollapsed ? <PanelLeftOpen size={17}/> : <PanelLeftClose size={17}/>}</button></div>
+        <div className="brand"><div className="pulse-brand-lockup" aria-label="PULSE CRM"><span className="pulse-brand-emblem">P</span><span className="pulse-brand-word">PULSE<small>CRM</small></span></div><button type="button" className="sidebar-toggle" onClick={() => setSidebarCollapsed(value => !value)} aria-label={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'} aria-expanded={!sidebarCollapsed} title={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}>{sidebarCollapsed ? <PanelLeftOpen size={17}/> : <PanelLeftClose size={17}/>}</button></div>
         <nav className="side-nav" aria-label="Menu principal">
           {navItems.filter(item => moduleAllowed(user, item.id)).map(({ id, label, Icon, count }) => (
             <button key={id} title={label} className={"nav-item " + (activeModule === id || (id === 'businesses' && activeModule === 'kanban') ? "selected" : "")} aria-current={activeModule === id ? 'page' : undefined} onClick={() => { navigateModule(id); if (id === 'contacts') openContacts(); }}>
@@ -740,7 +761,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
           <div className="connection-card" title={connected ? "WhatsApp conectado" : "WhatsApp desconectado"}>
             <div className="connection-title"><span className={connected ? 'dot green' : 'dot'}></span><b>WhatsApp</b><span className="connection-state">{connected ? 'Online' : 'Offline'}</span></div>
             <p>{connected ? 'Seu aparelho está conectado.' : 'Conecte seu aparelho para iniciar.'}</p>
-            {isAdmin && <button className={connected ? 'disconnect-btn' : 'connect-btn'} onClick={connected ? disconnect : connect} disabled={connecting} title={connecting ? 'Conectando...' : connected ? 'Desconectar' : 'Conectar WhatsApp'}>
+            {isAdmin && <button className={connected ? 'disconnect-btn' : 'connect-btn'} onClick={connected ? disconnect : connect} disabled={connecting || hostedDemoPreview} title={hostedDemoPreview ? 'Conexão real desativada na demonstração' : connecting ? 'Conectando...' : connected ? 'Desconectar' : 'Conectar WhatsApp'}>
               {connecting ? <RefreshCw size={15} className="spin"/> : connected ? <LogOut size={15}/> : <Smartphone size={15}/>}
               {connecting ? 'Conectando...' : connected ? 'Desconectar' : 'Conectar WhatsApp'}
             </button>}
@@ -750,28 +771,31 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 
       <main className="main-panel">
         <header className="topbar">
-          <label className="top-search"><Search size={17}/><input aria-label="Buscar conversas e contatos" placeholder="Buscar conversas e contatos..." value={search} onChange={e => { setSearch(e.target.value); if (activeModule !== 'conversations') navigateModule('conversations'); }}/></label>
+          <label className="top-search"><Search size={17}/><input aria-label="Buscar conversas e contatos" placeholder="Buscar conversas e contatos..." value={search} onChange={e => { setSearch(e.target.value); if (activeModule !== 'inbox') navigateModule('inbox'); }}/></label>
           <div className="top-actions">
+            <button className="theme-toggle" type="button" onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? 'Ativar modo claro' : 'Ativar modo escuro'} title={theme === 'dark' ? 'Mudar para modo claro' : 'Mudar para modo escuro'}>
+              <span aria-hidden="true">{theme === 'dark' ? '☀' : '◐'}</span><span>{theme === 'dark' ? 'Modo claro' : 'Modo escuro'}</span>
+            </button>
             <span className="top-status"><span className={connected ? 'dot green' : 'dot'}></span>{status}</span>
-            <button className="top-icon" type="button" title={(slaAlertCount ? slaAlertCount + ' alerta(s) de tempo de atendimento' : 'Nenhum alerta de tempo') + '. Abre o Atendimento, onde os alertas aparecem nas conversas.'} aria-label={(slaAlertCount ? slaAlertCount + ' alerta(s) de tempo' : 'Nenhum alerta de tempo') + ': ir para o Atendimento'} onClick={() => navigateModule('conversations')}><Bell size={18}/>{slaAlertCount > 0 && <i>{slaAlertCount}</i>}</button>
+            <button className="top-icon" type="button" title={(slaAlertCount ? slaAlertCount + ' alerta(s) de tempo de atendimento' : 'Nenhum alerta de tempo') + '. Abre o Atendimento, onde os alertas aparecem nas conversas.'} aria-label={(slaAlertCount ? slaAlertCount + ' alerta(s) de tempo' : 'Nenhum alerta de tempo') + ': ir para o Atendimento'} onClick={() => navigateModule('inbox')}><Bell size={18}/>{slaAlertCount > 0 && <i>{slaAlertCount}</i>}</button>
             <div className="top-user"><div className="avatar top-avatar">{(user.name || '?').slice(0,1).toUpperCase()}</div><div><b>{user.name}</b><small>{isAdmin ? 'Administrador' : 'Atendente'}</small></div><button type="button" title="Sair" aria-label="Sair" onClick={onLogout}><LogOut size={18}/></button></div>
           </div>
         </header>
-        <div className="page-head"><div><h1>{PAGE_TITLES[activeModule]}</h1><p>{PAGE_SUBTITLES[activeModule]}</p></div></div>
+        <div className="page-head"><div><h1>{PAGE_TITLES[activeModule]}</h1><p>{PAGE_SUBTITLES[activeModule]}</p></div>{hostedDemoPreview && <span className="module-live">DEMONSTRAÇÃO · DADOS FICTÍCIOS</span>}</div>
         {error && <div className="error-banner"><AlertCircle size={17}/>{error}<button onClick={() => setError('')}>Fechar</button></div>}
         {activeModule === 'dashboard' ? <section className="module-page">
           <div className="module-welcome"><div><h2>Olá, {user.name.split(' ')[0]}</h2><p>Este é o resumo do seu atendimento agora.</p></div><span className="module-live"><i className={connected ? 'dot green' : 'dot'}></i>{connected ? 'WhatsApp conectado' : 'WhatsApp desconectado'}</span></div>
           <div className="module-kpi-grid">
-            <button className="module-kpi" onClick={() => navigateModule('conversations')}><small>Conversas</small><strong>{conversations.length}</strong><span>Ver atendimentos <ChevronRight size={14}/></span></button>
+            <button className="module-kpi" onClick={() => navigateModule('inbox')}><small>Conversas</small><strong>{conversations.length}</strong><span>Ver atendimentos <ChevronRight size={14}/></span></button>
             <button className="module-kpi" onClick={() => navigateModule('kanban')}><small>Em andamento</small><strong>{conversations.filter(c => stageOf(c) === 'andamento').length}</strong><span>Abrir Kanban <ChevronRight size={14}/></span></button>
             <button className="module-kpi" onClick={() => navigateModule('tasks')}><small>Aguardando cliente</small><strong>{conversations.filter(c => stageOf(c) === 'aguardando').length}</strong><span>Ver pendências <ChevronRight size={14}/></span></button>
             <button className="module-kpi" onClick={() => navigateModule('contacts')}><small>Contatos cadastrados</small><strong>{contactsList.length}</strong><span>Ver clientes <ChevronRight size={14}/></span></button>
           </div>
           <div className="module-section"><div><h3>Acesso rápido</h3><p>Escolha um módulo para continuar seu trabalho.</p></div><div className="module-shortcuts">
-            <button onClick={() => navigateModule('conversations')}><MessageCircle/>Atendimentos em tempo real</button><button onClick={() => navigateModule('businesses')}><BriefcaseBusiness/>Negócios e Kanban</button><button onClick={() => navigateModule('contacts')}><Users/>Base de clientes</button>{showReports && <button onClick={() => navigateModule('reports')}><ChartNoAxesCombined/>Relatórios gerenciais</button>}
+            <button onClick={() => navigateModule('inbox')}><MessageCircle/>Caixa de entrada</button><button onClick={() => navigateModule('businesses')}><BriefcaseBusiness/>Negócios e Kanban</button><button onClick={() => navigateModule('contacts')}><Users/>Base de clientes</button>{showReports && <button onClick={() => navigateModule('reports')}><ChartNoAxesCombined/>Relatórios gerenciais</button>}
           </div></div>
           <div className="module-section"><div><h3>Atendimentos recentes</h3><p>Clique em um contato para abrir diretamente a conversa.</p></div><div className="module-recent">{conversations.filter(c => c.id !== 'demo-1').slice(0,6).map(c => <button key={c.id} onClick={() => openFromKanban(c.id)}><span><b>{c.name}</b><small>{c.phone}</small></span><span>{c.lastMessage}</span><ChevronRight size={16}/></button>)}</div></div>
-        </section> : activeModule === 'automation' ? <section className="module-page"><div className="module-section"><h2>Central de automações</h2><p>Fluxos com gatilhos, condições, esperas e ações, como lembrete de follow-up e alerta de lead sem resposta.</p><div className="module-empty"><Zap size={28}/><b>Nenhuma automação ativa</b><span>Esta área está reservada para a fase de automações do plano. Nada é enviado automaticamente pelo CRM.</span></div></div></section> : activeModule === 'tasks' ? <section className="module-page"><div className="module-section"><h2>Tarefas</h2><p>As tarefas vinculadas aos atendimentos serão organizadas aqui.</p><div className="module-empty"><ListTodo size={28}/><b>Central de tarefas</b><span>Próxima etapa: criação de tarefas, responsáveis, prazos e vínculo com clientes e negócios.</span></div></div></section> : activeModule === 'reports' && showReports ? <section className="module-page"><div className="module-section"><h2>Relatórios</h2><p>Visão gerencial da operação.</p><div className="module-kpi-grid"><div className="module-kpi"><small>Total de conversas carregadas</small><strong>{conversations.length}</strong></div><div className="module-kpi"><small>Não lidas</small><strong>{conversations.reduce((sum,c)=>sum+c.unread,0)}</strong></div><div className="module-kpi"><small>Contatos cadastrados</small><strong>{contactsList.length}</strong></div><div className="module-kpi"><small>WhatsApp</small><strong>{connected ? 'Online' : 'Offline'}</strong></div></div><div className="module-empty"><ChartNoAxesCombined size={28}/><b>Relatórios analíticos</b><span>Os indicadores apresentados nesta fase usam apenas os dados carregados no CRM.</span></div></div></section> : activeModule === 'settings' ? <section className="module-page"><div className="module-section"><h2>Configurações</h2><p>Preferências e conexão do ConversaCRM.</p><div className="module-setting-row"><span><b>Conexão WhatsApp</b><small>Estado atual da sessão</small></span><strong>{connected ? 'Conectado' : 'Desconectado'}</strong>{isAdmin && <button onClick={connected ? disconnect : connect}>{connected ? 'Desconectar' : 'Conectar'}</button>}</div>{isAdmin && <div className="module-section" style={{marginTop:24}}><h2>Equipe de atendimento</h2><p>Cadastre os atendentes e marque o que cada um pode fazer. Cada alteração fica registrada na auditoria.</p><AccountsAdmin/></div>}{isAdmin && <div className="module-section" style={{marginTop:24}}><h2>Alertas de tempo de atendimento</h2><p>Horário de atendimento e limites de atenção e estouro para TME, TPR, TMA e cliente sem resposta. Cada alteração fica registrada na auditoria.</p><SlaSettings/></div>}{isAdmin && <div className="module-section" style={{marginTop:24}}><h2>Auditoria</h2><p>Quem fez o quê no CRM: contas, logins, atendimentos, envios e recusas de acesso. Nunca guarda o texto das mensagens.</p><AuditViewer/></div>}</div></section> : activeModule === 'kanban' || activeModule === 'businesses' ? <section className="kanban-page">
+        </section> : activeModule === 'conversations' ? <section className="module-page"><div className="module-section"><div className="module-welcome"><div><h2>Central de atendimento</h2><p>Gestão da fila, responsáveis e andamento dos atendimentos.</p></div><button type="button" onClick={() => navigateModule('inbox')}>Abrir caixa de entrada</button></div><div className="module-kpi-grid"><button className="module-kpi" onClick={() => navigateModule('inbox')}><small>Total de conversas</small><strong>{conversations.length}</strong><span>Ver mensagens <ChevronRight size={14}/></span></button><div className="module-kpi"><small>Na fila</small><strong>{conversations.filter(c => (c.status || 'queue') === 'queue').length}</strong><span>Esperando atendimento</span></div><div className="module-kpi"><small>Em atendimento</small><strong>{conversations.filter(c => c.status === 'in_progress').length}</strong><span>Com atendentes</span></div><div className="module-kpi"><small>Aguardando cliente</small><strong>{conversations.filter(c => c.status === 'waiting').length}</strong><span>Retorno pendente</span></div></div></div></section> : activeModule === 'automation' ? <section className="module-page"><div className="module-section"><h2>Central de automações</h2><p>Fluxos com gatilhos, condições, esperas e ações, como lembrete de follow-up e alerta de lead sem resposta.</p><div className="module-empty"><Zap size={28}/><b>Nenhuma automação ativa</b><span>Esta área está reservada para a fase de automações do plano. Nada é enviado automaticamente pelo CRM.</span></div></div></section> : activeModule === 'tasks' ? <section className="module-page"><div className="module-section"><h2>Tarefas</h2><p>As tarefas vinculadas aos atendimentos serão organizadas aqui.</p><div className="module-empty"><ListTodo size={28}/><b>Central de tarefas</b><span>Próxima etapa: criação de tarefas, responsáveis, prazos e vínculo com clientes e negócios.</span></div></div></section> : activeModule === 'reports' && showReports ? <section className="module-page"><div className="module-section"><h2>Relatórios</h2><p>Visão gerencial da operação.</p><div className="module-kpi-grid"><div className="module-kpi"><small>Total de conversas carregadas</small><strong>{conversations.length}</strong></div><div className="module-kpi"><small>Não lidas</small><strong>{conversations.reduce((sum,c)=>sum+c.unread,0)}</strong></div><div className="module-kpi"><small>Contatos cadastrados</small><strong>{contactsList.length}</strong></div><div className="module-kpi"><small>WhatsApp</small><strong>{connected ? 'Online' : 'Offline'}</strong></div></div><div className="module-empty"><ChartNoAxesCombined size={28}/><b>Relatórios analíticos</b><span>Os indicadores apresentados nesta fase usam apenas os dados carregados no CRM.</span></div></div></section> : activeModule === 'settings' ? <section className="module-page"><div className="module-section"><h2>Configurações</h2><p>Preferências e conexão do ConversaCRM.</p><div className="module-setting-row"><span><b>Conexão WhatsApp</b><small>Estado atual da sessão</small></span><strong>{connected ? 'Conectado' : 'Desconectado'}</strong>{isAdmin && <button onClick={connected ? disconnect : connect}>{connected ? 'Desconectar' : 'Conectar'}</button>}</div>{hostedDemoPreview ? <div className="module-empty"><b>Configurações indisponíveis na demonstração</b><span>Este preview apresenta somente o layout e dados fictícios. Contas, auditoria e integrações reais permanecem protegidas.</span></div> : <>{isAdmin && <div className="module-section" style={{marginTop:24}}><h2>Equipe de atendimento</h2><p>Cadastre os atendentes e marque o que cada um pode fazer. Cada alteração fica registrada na auditoria.</p><AccountsAdmin/></div>}{isAdmin && <div className="module-section" style={{marginTop:24}}><h2>Alertas de tempo de atendimento</h2><p>Horário de atendimento e limites de atenção e estouro para TME, TPR, TMA e cliente sem resposta. Cada alteração fica registrada na auditoria.</p><SlaSettings/></div>}{isAdmin && <div className="module-section" style={{marginTop:24}}><h2>Auditoria</h2><p>Quem fez o quê no CRM: contas, logins, atendimentos, envios e recusas de acesso. Nunca guarda o texto das mensagens.</p><AuditViewer/></div>}</>}</div></section> : activeModule === 'kanban' || activeModule === 'businesses' ? <section className="kanban-page">
           <div className="kanban-heading"><div><h2>Kanban de atendimentos</h2><p>Arraste os cartões entre as etapas. Clique no cartão para abrir a conversa.</p></div><span>{conversations.filter(c => c.id !== 'demo-1').length} atendimentos</span></div>
           <KanbanMigration user={user} onReload={reloadConversations}/>
           <div className="kanban-board">
@@ -819,7 +843,29 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
                 </div>
               </div>)}
             </div>}
-        </section> : <section className="inbox">
+        </section> : activeModule === 'inbox' && inboxView !== 'chat' ? <section className="lead-queue-page">
+          <div className="lead-queue-tabs">
+            <button type="button" className={inboxView === 'queue' ? 'active' : ''} onClick={() => setInboxView('queue')}>Aquário <b>{conversations.filter(c => c.preview).length}</b></button>
+            <button type="button" className={inboxView === 'mine' ? 'active' : ''} onClick={() => setInboxView('mine')}>Meus atendimentos <b>{conversations.filter(c => !c.preview && c.assignedTo === user.id && c.status !== 'closed').length}</b></button>
+          </div>
+          {inboxView === 'queue' ? <>
+            <div className="lead-queue-heading"><h2>Leads disponíveis</h2><p>{conversations.filter(c => c.preview).length} leads aguardando atendimento</p></div>
+            <div className="lead-queue-toolbar"><label className="search-box"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar cliente, campanha ou telefone..."/></label><button type="button" onClick={() => reloadConversations()}>Atualizar fila</button></div>
+            <div className="lead-queue-table-wrap"><table className="lead-queue-table"><thead><tr><th>Ação</th><th>Data de chegada</th><th>Canal</th><th>Campanha</th><th>Nome do contato</th><th>Telefone</th></tr></thead><tbody>
+              {conversations.filter(c => c.preview && (c.name.toLowerCase().includes(search.toLowerCase()) || c.phone.includes(search) || (c.campaign || '').toLowerCase().includes(search.toLowerCase()))).map(c => <tr key={c.id}>
+                <td><button type="button" className="lead-claim-button" onClick={() => claimActiveConversation(c.id)} disabled={assignmentBusy || !can('queue.claim')}>{assignmentBusy ? 'Aguarde...' : 'Pegar'}</button></td>
+                <td>{c.time || '—'}</td><td>{c.channel || 'WhatsApp'}</td><td>{c.campaign || 'Não informado'}</td><td>{c.name}</td><td>{c.phone || 'Não preenchido'}</td>
+              </tr>)}
+              {conversations.filter(c => c.preview).length === 0 && <tr><td colSpan={6} className="lead-queue-empty">Nenhum lead disponível no momento.</td></tr>}
+            </tbody></table></div>
+          </> : <>
+            <div className="lead-queue-heading"><h2>Meus atendimentos</h2><p>Leads assumidos por você.</p></div>
+            <div className="lead-queue-table-wrap"><table className="lead-queue-table"><thead><tr><th>Contato</th><th>Telefone</th><th>Última mensagem</th><th>Status</th><th>Ação</th></tr></thead><tbody>
+              {conversations.filter(c => !c.preview && c.assignedTo === user.id && c.status !== 'closed').map(c => <tr key={c.id}><td>{c.name}</td><td>{c.phone || '—'}</td><td>{c.lastMessage || '—'}</td><td>{statusLabels[c.status || 'queue']}</td><td><button type="button" className="lead-claim-button" onClick={() => { setActiveId(c.id); setInboxView('chat'); }}>Abrir conversa</button></td></tr>)}
+              {conversations.filter(c => !c.preview && c.assignedTo === user.id && c.status !== 'closed').length === 0 && <tr><td colSpan={5} className="lead-queue-empty">Você ainda não tem atendimentos atribuídos.</td></tr>}
+            </tbody></table></div>
+          </>}
+        </section> : activeModule === 'inbox' ? <section className={'inbox' + (detailsOpen ? ' details-open' : '')}>
           <div className="conversation-list">
             <div className="list-head"><div><h2>Caixa de entrada</h2><span>{conversations.length} conversas</span></div><button className="icon-button" title="Nova conversa" onClick={() => { setNewContactOpen(true); setError(''); }}><Plus size={19}/></button></div>
             <div className="search-box"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar conversa..."/></div>
@@ -833,9 +879,10 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
           </div>
 
           <div className="chat-panel">
-            {active?.preview ? <div className="no-chat"><MessageCircle size={44}/><h3>{active.name}</h3><p>Conversa na fila de espera. As mensagens aparecem depois que alguém assumir o atendimento.</p>{can('queue.claim') && <button className="tag-add" type="button" onClick={claimActiveConversation} disabled={assignmentBusy}>Assumir atendimento</button>}</div> : active ? <>
-              <div className="chat-header"><div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div><div className="chat-person"><b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions"><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
-              <CopilotPanel conversationId={active?.id} disabled={!active || Boolean(active.preview)} hasTextMessages={Boolean(active?.messages.some(item => item.text.trim()))} socket={socket} onUseSuggestion={setMessage}/>
+            {active?.preview ? <div className="no-chat"><MessageCircle size={44}/><h3>{active.name}</h3><p>Conversa na fila de espera. As mensagens aparecem depois que alguém assumir o atendimento.</p>{can('queue.claim') && <button className="tag-add" type="button" onClick={() => claimActiveConversation()} disabled={assignmentBusy}>Assumir atendimento</button>}</div> : active ? <>
+              <div className="chat-header"><div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div><div className="chat-person"><b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions"><button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
+              <button type="button" className="copilot-fab" title="Abrir Copiloto do atendente" aria-label="Abrir Copiloto do atendente" aria-expanded={copilotOpen} onClick={() => setCopilotOpen(value => !value)}><Zap size={20}/><span className="copilot-fab-indicator"/></button>
+              {copilotOpen && <div className="copilot-popover"><div className="copilot-popover-head"><b>Copiloto do atendente</b><button type="button" onClick={() => setCopilotOpen(false)} aria-label="Fechar copiloto">×</button></div><CopilotPanel conversationId={active?.id} disabled={!active || Boolean(active.preview)} hasTextMessages={Boolean(active?.messages.some(item => item.text.trim()))} socket={socket} onUseSuggestion={value => { setMessage(value); setCopilotOpen(false); }}/></div>}
               <div className="messages-area">
                 <div className="date-chip">HOJE</div>
                 {active.messages.map(m => <div key={m.id} className={'message-row ' + (m.fromMe ? 'mine' : 'theirs')}>
@@ -884,9 +931,10 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
             </> : <div className="no-chat"><MessageCircle size={44}/><h3>Selecione uma conversa</h3><p>Escolha uma conversa na lista para visualizar as mensagens.</p></div>}
           </div>
 
-          <aside className="details-panel"><div className="details-title"><b>Detalhes</b></div><div className="details-empty"><div className="details-symbol"><UserRound size={23}/></div><b>{active?.name || active?.phone || 'Nenhum contato'}</b><small>{active?.phone || 'Selecione uma conversa'}</small></div><div className="detail-section"><span>CADASTRO DO CLIENTE</span>{editContacts && <button className="tag-add" type="button" onClick={() => active && beginEditContact(active)} disabled={!active || Boolean(active.preview)}><UserRound size={14}/> Editar contato</button>}<p><small>Nome do contato</small><b>{active?.name || 'Nome não identificado'}</b></p><p><small>Telefone</small><b>{active?.phone || 'Não identificado pelo WhatsApp'}</b></p><p><small>Origem</small><b>WhatsApp</b></p></div><div className="detail-section"><span>GESTÃO DO ATENDIMENTO</span><p><small>Responsável</small><b>{active?.assignedName || 'Na fila — sem responsável'}</b></p>{active && !active.assignedTo && (active.status ?? 'queue') === 'queue' && can('queue.claim') && <button className="tag-add" type="button" onClick={claimActiveConversation} disabled={assignmentBusy}>Assumir atendimento</button>}{can('conversations.assign') && !active?.preview && <><small style={{display:'block',margin:'10px 0 6px'}}>Transferir para atendente</small><select value={active?.assignedTo || ''} disabled={assignmentBusy} onChange={e => assignActiveConversation(e.target.value)} style={{width:'100%',padding:9,borderRadius:8,background:'var(--panel, #fff)',color:'inherit',border:'1px solid #64748b'}}><option value="">Deixar na fila</option>{teamMembers.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}</select></>}<small style={{display:'block',margin:'12px 0 6px'}}>Status</small><select value={active?.status || 'queue'} disabled={assignmentBusy || !active || statusChoices(user, active).length < 2} onChange={e => changeConversationStatus(e.target.value)} style={{width:'100%',padding:9,borderRadius:8,background:'var(--panel, #fff)',color:'inherit',border:'1px solid #64748b'}}>{(active ? statusChoices(user, active) : ['queue' as const]).map(status => <option key={status} value={status}>{statusLabels[status]}</option>)}</select></div><div className="detail-section"><span>OBSERVAÇÕES INTERNAS</span><small className="observation-hint">Anotações da equipe sobre este atendimento. Não são enviadas ao WhatsApp.</small><textarea className="observation-input" value={observationDraft} onChange={e => setObservationDraft(e.target.value)} maxLength={2000} rows={5} disabled={!active || Boolean(active.preview)} placeholder="Registre aqui informações importantes sobre o atendimento..."/><div className="observation-actions"><small>{observationDraft.length}/2000</small><button type="button" onClick={saveActiveObservation} disabled={!active || Boolean(active.preview) || savingObservation || observationDraft.trim() === (active?.observations || '').trim()}>{savingObservation ? 'Salvando...' : 'Salvar observações'}</button></div></div><div className="detail-section"><span>ETIQUETAS</span><button className="tag-add" onClick={() => setError('Etiquetas serão adicionadas em uma próxima etapa.')}><Plus size={14}/> Adicionar etiqueta</button></div></aside>
-        </section>}
-        <footer className="app-footer"><span><span className="dot green"></span> MVP 0.1 · Ambiente de testes</span><span><Wifi size={13}/> Conexão protegida por sessão local</span></footer>
+          {detailsOpen && <aside className="details-panel"><div className="details-title"><b>Detalhes</b></div><div className="details-empty"><div className="details-symbol"><UserRound size={23}/></div><b>{active?.name || active?.phone || 'Nenhum contato'}</b><small>{active?.phone || 'Selecione uma conversa'}</small></div><div className="detail-section"><span>CADASTRO DO CLIENTE</span>{editContacts && <button className="tag-add" type="button" onClick={() => active && beginEditContact(active)} disabled={!active || Boolean(active.preview)}><UserRound size={14}/> Editar contato</button>}<p><small>Nome do contato</small><b>{active?.name || 'Nome não identificado'}</b></p><p><small>Telefone</small><b>{active?.phone || 'Não identificado pelo WhatsApp'}</b></p><p><small>Origem</small><b>WhatsApp</b></p></div><div className="detail-section"><span>GESTÃO DO ATENDIMENTO</span><p><small>Responsável</small><b>{active?.assignedName || 'Na fila — sem responsável'}</b></p>{active && !active.assignedTo && (active.status ?? 'queue') === 'queue' && can('queue.claim') && <button className="tag-add" type="button" onClick={() => claimActiveConversation()} disabled={assignmentBusy}>Assumir atendimento</button>}{can('conversations.assign') && !active?.preview && <><small style={{display:'block',margin:'10px 0 6px'}}>Transferir para atendente</small><select value={active?.assignedTo || ''} disabled={assignmentBusy} onChange={e => assignActiveConversation(e.target.value)} style={{width:'100%',padding:9,borderRadius:8,background:'var(--panel, #fff)',color:'inherit',border:'1px solid #64748b'}}><option value="">Deixar na fila</option>{teamMembers.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}</select></>}<small style={{display:'block',margin:'12px 0 6px'}}>Status</small><select value={active?.status || 'queue'} disabled={assignmentBusy || !active || statusChoices(user, active).length < 2} onChange={e => changeConversationStatus(e.target.value)} style={{width:'100%',padding:9,borderRadius:8,background:'var(--panel, #fff)',color:'inherit',border:'1px solid #64748b'}}>{(active ? statusChoices(user, active) : ['queue' as const]).map(status => <option key={status} value={status}>{statusLabels[status]}</option>)}</select></div><div className="detail-section"><span>OBSERVAÇÕES INTERNAS</span><small className="observation-hint">Anotações da equipe sobre este atendimento. Não são enviadas ao WhatsApp.</small><textarea className="observation-input" value={observationDraft} onChange={e => setObservationDraft(e.target.value)} maxLength={2000} rows={5} disabled={!active || Boolean(active.preview)} placeholder="Registre aqui informações importantes sobre o atendimento..."/><div className="observation-actions"><small>{observationDraft.length}/2000</small><button type="button" onClick={saveActiveObservation} disabled={!active || Boolean(active.preview) || savingObservation || observationDraft.trim() === (active?.observations || '').trim()}>{savingObservation ? 'Salvando...' : 'Salvar observações'}</button></div></div><div className="detail-section"><span>ETIQUETAS</span><button className="tag-add" onClick={() => setError('Etiquetas serão adicionadas em uma próxima etapa.')}><Plus size={14}/> Adicionar etiqueta</button></div></aside>}
+        </section> : null}
+        {activeModule === 'inbox' && inboxView === 'chat' && <button type="button" className="inbox-back-button" onClick={() => { setInboxView('mine'); setCopilotOpen(false); setDetailsOpen(false); }}>← Voltar à fila</button>}
+        <footer className="app-footer"><span><span className="dot green"></span> MVP 0.1 · Ambiente de testes</span><span>{hostedDemoPreview ? 'Modo demonstração: sem WhatsApp, API ou dados reais' : <><Wifi size={13}/> Conexão protegida por sessão local</>}</span></footer>
       </main>
 
       {editingContact && <div className="modal-backdrop" role="presentation"><div className="qr-modal contact-editor-modal" role="dialog" aria-modal="true" aria-label="Editar contato">
@@ -909,7 +957,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 type AuthUser = { id: string; name: string; email: string; role: 'admin' | 'supervisor' | 'agent'; active: boolean; kind?: 'user'; permissions?: string[]; mustChangePassword?: boolean };
 
 export default function App() {
-  const previewAuthDisabled = __CRM_DEV_AUTH_BYPASS__;
+  const previewAuthDisabled = __CRM_DEV_AUTH_BYPASS__ || __CRM_VERCEL_PREVIEW__;
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checking, setChecking] = useState(true);
   const [email, setEmail] = useState('');
