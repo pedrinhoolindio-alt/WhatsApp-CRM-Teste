@@ -697,6 +697,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 
   return (
     <div className="app-shell">
+      {user.id === 'ai-studio-preview' && <div className="visual-preview-banner" role="status"><strong>Prévia visual</strong><span>Dados demonstrativos. Login, WhatsApp e operações do servidor não estão conectados neste endereço.</span></div>}
       <aside className="sidebar">
         <div className="brand"><div className="brand-icon"><MessageCircle size={22}/></div><div><strong>Conversa<span>CRM</span></strong><small>PAINEL DE ATENDIMENTO</small></div></div>
         <div className="profile-row"><div className="avatar user-avatar"><UserRound size={20}/></div><div className="profile-copy"><b>{user.name}</b><small>{isAdmin ? 'Administrador' : 'Atendente'}</small></div><MoreVertical size={18} className="muted"/></div>
@@ -916,7 +917,8 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(loginRequestBody({ email, password, code }))
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => null);
+      if (!data || typeof data !== 'object') throw new Error('Servidor de autenticação indisponível. Este endereço pode ser apenas uma prévia visual; abra o CRM no ambiente com o servidor Node.js ativo.');
       if (!response.ok) { setCode(''); throw new Error(data.error || 'Não foi possível entrar.'); }
       const meResponse = await fetch('/api/auth/me', { credentials: 'same-origin' });
       const meData = await meResponse.json().catch(() => null);
