@@ -378,3 +378,7 @@ body{background:#f4f7f5;color:#182b25}
   .inbox{border-radius:12px}
   .module-page{background:#f4f7f5}
 }
+
+
+/* PR #117: identificação explícita do preview visual sem backend. */
+.visual-preview-banner{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:1000;display:flex;align-items:center;gap:10px;max-width:min(920px,calc(100vw - 28px));padding:10px 16px;border:1px solid #f2cc70;border-radius:12px;background:#fff8e6;color:#684b0b;box-shadow:0 8px 28px #17203322;font-size:12px;line-height:1.4}.visual-preview-banner strong{white-space:nowrap;font-size:12px}.visual-preview-banner span{opacity:.9}@media(max-width:640px){.visual-preview-banner{top:6px;align-items:flex-start;flex-direction:column;gap:2px;padding:8px 12px;font-size:11px}.visual-preview-banner strong{font-size:11px}}
