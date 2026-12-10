@@ -16,6 +16,7 @@ type Props = {
   clientName?: string;
   clientDeals?: DealOption[];
   currentUserId: string;
+  isAdmin?: boolean;
   members?: Member[];
   clients?: ClientOption[];
   onOpenClient?: (client: ClientOption) => void;
@@ -31,7 +32,7 @@ function clientLabel(client?: ClientOption, key?: string) {
   return client ? (client.crmName || client.name || client.whatsappName || client.phone || key || 'Cliente') : (key || 'Cliente');
 }
 
-export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], currentUserId, members = [], clients = [], onOpenClient }: Props) {
+export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], currentUserId, isAdmin = false, members = [], clients = [], onOpenClient }: Props) {
   const [items, setItems] = useState<Activity[]>([]);
   const [directory, setDirectory] = useState<ClientOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -223,9 +224,9 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
                 {item.cadenceStep && <span>Cadência {item.cadenceStep}</span>}
               </div>
               <div className="activity-item-actions">
-                {item.kind === 'task' && <button type="button" onClick={() => void toggleDone(item)} disabled={busy}><Check size={14}/>{item.doneAt ? 'Reabrir' : 'Concluir'}</button>}
-                <button type="button" className="secondary" onClick={() => beginEdit(item)} disabled={busy}>Editar</button>
-                {item.kind === 'note' && <button type="button" className="danger" onClick={() => void removeNote(item)} disabled={busy}><Trash2 size={14}/> Excluir nota</button>}
+                {item.kind === 'task' && (isAdmin || item.createdBy === currentUserId || item.assigneeId === currentUserId) && <button type="button" onClick={() => void toggleDone(item)} disabled={busy}><Check size={14}/>{item.doneAt ? 'Reabrir' : 'Concluir'}</button>}
+                {(isAdmin || item.createdBy === currentUserId) && <button type="button" className="secondary" onClick={() => beginEdit(item)} disabled={busy}>Editar</button>}
+                {item.kind === 'note' && (isAdmin || item.createdBy === currentUserId) && <button type="button" className="danger" onClick={() => void removeNote(item)} disabled={busy}><Trash2 size={14}/> Excluir nota</button>}
                 {!clientKey && onOpenClient && client && <button type="button" className="secondary" onClick={() => onOpenClient(client)}>Abrir cliente <ChevronRight size={14}/></button>}
               </div>
             </>}
