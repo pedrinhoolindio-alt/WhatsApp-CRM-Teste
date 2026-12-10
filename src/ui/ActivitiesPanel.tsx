@@ -33,6 +33,7 @@ function clientLabel(client?: ClientOption, key?: string) {
 
 export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], currentUserId, members = [], clients = [], onOpenClient }: Props) {
   const [items, setItems] = useState<Activity[]>([]);
+  const [directory, setDirectory] = useState<ClientOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -66,18 +67,28 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
   }, [clientKey]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (clientKey) return;
+    let active = true;
+    fetch('/api/contacts', { credentials: 'same-origin' }).then(async response => {
+      if (!response.ok) return [];
+      const rows = await response.json().catch(() => []);
+      return Array.isArray(rows) ? rows : [];
+    }).then(rows => { if (active) setDirectory(rows); }).catch(() => { if (active) setDirectory([]); });
+    return () => { active = false; };
+  }, [clientKey]);
 
   const names = useMemo(() => new Map(members.map(member => [member.id, member.name])), [members]);
   const clientByKey = useMemo(() => {
     const map = new Map<string, ClientOption>();
-    for (const client of clients) {
+    for (const client of [...clients, ...directory]) {
       const phone = digits(client.phone || '');
       if (phone) map.set(phone, client);
       if (client.jid) map.set(client.jid, client);
       if (client.id) map.set(client.id, client);
     }
     return map;
-  }, [clients]);
+  }, [clients, directory]);
 
   const visible = useMemo(() => items.filter(item => {
     if (filter === 'open' && (item.kind !== 'task' || item.doneAt)) return false;
