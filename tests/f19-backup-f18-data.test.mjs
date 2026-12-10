@@ -10,6 +10,8 @@ import { UsersStore } from '../src/accounts/users-store.ts';
 import { SettingsStore } from '../src/crm/routes/settings.ts';
 import { DEFAULT_SLA_SETTINGS } from '../src/domain/sla-settings.ts';
 import { AuditLog } from '../src/ops/audit-log.ts';
+import { DealsStore } from '../src/crm/routes/deals.ts';
+import { ActivitiesStore } from '../src/crm/routes/activities.ts';
 
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'crm-f19-backup-'));
 const write = (root, relative, content) => {
@@ -49,6 +51,47 @@ test('F1.9: backup e restauração preservam dados F1.8 que os stores conseguem 
     write(data, 'conversation-assignments.json', '{}');
     write(data, 'media-index.json', '[]');
     write(data, 'planilhas-espelho.json', '{}');
+    const deal = {
+      id: 'd_0123456789ab',
+      name: 'Lead de teste',
+      phone: '5585999999999',
+      email: null,
+      course: 'Técnico em Administração',
+      origin: 'whatsapp',
+      campaign: null,
+      objective: null,
+      availability: null,
+      admissionType: null,
+      nextStep: 'Retornar contato',
+      nextStepAt: null,
+      conversationId: null,
+      stage: 'interesse_qualificado',
+      ownerId: user.id,
+      version: 1,
+      createdAt: '2026-12-09T00:00:00.000Z',
+      createdBy: user.id,
+      updatedAt: '2026-12-09T00:00:00.000Z',
+      stageHistory: [{ stage: 'interesse_qualificado', at: '2026-12-09T00:00:00.000Z', by: user.id }]
+    };
+    const activity = {
+      id: 'a_0123456789ab',
+      title: 'Retornar contato',
+      body: 'Confirmar interesse no curso.',
+      dueAt: '2026-12-10T12:00:00.000Z',
+      clientKey: '5585999999999',
+      dealId: deal.id,
+      assigneeId: user.id,
+      kind: 'task',
+      cadenceStep: null,
+      doneAt: null,
+      doneBy: null,
+      version: 1,
+      createdAt: '2026-12-09T00:00:00.000Z',
+      createdBy: user.id,
+      updatedAt: '2026-12-09T00:00:00.000Z'
+    };
+    write(data, 'deals.json', JSON.stringify({ version: 1, deals: [deal] }));
+    write(data, 'activities.json', JSON.stringify({ version: 1, activities: [activity] }));
     write(data, 'media/anexo-sintetico.txt', 'anexo de teste');
     write(data, '.baileys_auth/creds.json', '{"must":"not be copied"}');
 
@@ -72,7 +115,7 @@ test('F1.9: backup e restauração preservam dados F1.8 que os stores conseguem 
     for (const relative of [
       'users.json', 'settings.json', 'audit/audit-2026-12.log',
       'owner-totp.json', 'contacts.json', 'conversation-assignments.json',
-      'media-index.json', 'planilhas-espelho.json', 'media/anexo-sintetico.txt'
+      'media-index.json', 'planilhas-espelho.json', 'deals.json', 'activities.json', 'media/anexo-sintetico.txt'
     ]) assert.ok(backedUp.has(relative), relative);
     assert.equal(backedUp.has('.baileys_auth/creds.json'), false);
     assert.deepEqual(verifyBackup(backup).problems, []);
@@ -83,6 +126,14 @@ test('F1.9: backup e restauração preservam dados F1.8 que os stores conseguem 
     const usersAfter = new UsersStore(path.join(restored, 'users.json'), { ownerEmail: 'owner@example.invalid' });
     assert.equal(usersAfter.get(user.id)?.email, user.email);
     assert.deepEqual(usersAfter.get(user.id)?.permissions, ['queue.view']);
+
+    const dealsAfter = new DealsStore(path.join(restored, 'deals.json'));
+    assert.equal(dealsAfter.get(deal.id)?.name, deal.name);
+    assert.equal(dealsAfter.get(deal.id)?.stage, deal.stage);
+
+    const activitiesAfter = new ActivitiesStore(path.join(restored, 'activities.json'));
+    assert.equal(activitiesAfter.get(activity.id)?.title, activity.title);
+    assert.equal(activitiesAfter.get(activity.id)?.assigneeId, user.id);
 
     const settingsAfter = new SettingsStore(path.join(restored, 'settings.json'));
     assert.deepEqual(settingsAfter.get().settings, DEFAULT_SLA_SETTINGS);
@@ -101,6 +152,8 @@ test('F1.9: backup e restauração preservam dados F1.8 que os stores conseguem 
     assert.equal(fs.readFileSync(path.join(restored, 'conversation-assignments.json'), 'utf8'), '{}');
     assert.equal(fs.readFileSync(path.join(restored, 'media-index.json'), 'utf8'), '[]');
     assert.equal(fs.readFileSync(path.join(restored, 'planilhas-espelho.json'), 'utf8'), '{}');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(restored, 'deals.json'), 'utf8')), { version: 1, deals: [deal] });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(restored, 'activities.json'), 'utf8')), { version: 1, activities: [activity] });
     assert.equal(fs.readFileSync(path.join(restored, 'media/anexo-sintetico.txt'), 'utf8'), 'anexo de teste');
     assert.equal(fs.existsSync(path.join(restored, '.baileys_auth')), false);
   } finally {
