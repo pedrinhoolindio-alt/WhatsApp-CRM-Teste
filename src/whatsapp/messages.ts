@@ -151,13 +151,16 @@ export function getIncomingMediaDescriptor(message: any): { kind: MediaKind; ori
     ? fallbackNames[candidate.kind].replace(/\.[a-z0-9]+$/i, '.bin')
     : fallbackNames[candidate.kind];
   const originalName = sanitizeIncomingFilename(media.fileName, fallbackName);
+  const declaredFileLength = media.fileLength == null
+    ? Number.NaN
+    : typeof media.fileLength?.toNumber === 'function' ? media.fileLength.toNumber() : Number(media.fileLength);
 
   return {
     kind: candidate.kind,
     originalName,
     mimetype,
     extension: extensionForIncomingMedia(candidate.kind, mimetype, originalName),
-    ...(typeof media.fileLength === 'number' && Number.isFinite(media.fileLength) && media.fileLength >= 0 ? { fileLength: media.fileLength } : {})
+    ...(Number.isSafeInteger(declaredFileLength) && declaredFileLength >= 0 ? { fileLength: declaredFileLength } : {})
   };
 }
 
