@@ -56,9 +56,10 @@ describe('anexos recebidos', () => {
     assert.equal(sanitizeIncomingFilename('.oculto', 'x.bin'), 'oculto');
     assert.equal(sanitizeIncomingFilename('', 'padrao.bin'), 'padrao.bin');
     assert.equal(sanitizeIncomingFilename('a'.repeat(300), 'x.bin').length, 120);
-    const unicode = sanitizeIncomingFilename('a'.repeat(119) + '📎' + '\\u200f' + '.pdf', 'x.bin');
+    const bidi = String.fromCharCode(0x202e);
+    assert.equal(sanitizeIncomingFilename('relatorio' + bidi + '.pdf', 'x.bin'), 'relatorio.pdf');
+    const unicode = sanitizeIncomingFilename('a'.repeat(119) + '📎' + '.pdf', 'x.bin');
     assert.equal(Array.from(unicode).length, 120);
-    assert.ok(!/[\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069]/.test(unicode));
   });
 
   test('tipo MIME só da lista permitida; documento só PDF', () => {
