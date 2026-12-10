@@ -27,7 +27,7 @@ const OTHERS = { assignedTo: 'u-outro', status: 'in_progress' };
 
 describe('catálogo e cadastro de permissões', () => {
   test('o catálogo tem as 10 caixas do ADR-002, todas com texto', () => {
-    assert.equal(PERMISSIONS.length, 10);
+    assert.equal(PERMISSIONS.length, 12);
     for (const p of PERMISSIONS) assert.ok(PERMISSION_LABELS[p], p);
     assert.deepEqual(Object.keys(PERMISSION_LABELS).sort(), [...PERMISSIONS].sort());
   });
@@ -58,8 +58,9 @@ describe('catálogo e cadastro de permissões', () => {
     }
   });
 
-  test('dependências: assumir exige ver a fila; responder em outras exige ver todas', () => {
-    assert.deepEqual(PERMISSION_REQUIRES, { 'queue.claim': 'queue.view', 'conversations.reply_any': 'conversations.view_all' });
+  test('dependências: assumir exige ver a fila; responder em outras exige ver todas; editar negócios de outros exige vê-los', () => {
+    assert.deepEqual(PERMISSION_REQUIRES, { 'queue.claim': 'queue.view', 'conversations.reply_any': 'conversations.view_all', 'deals.manage': 'deals.view_all' });
+    assert.throws(() => normalizePermissions(['deals.manage']), /exige "Ver negócios de outros atendentes"/);
     assert.throws(() => normalizePermissions(['queue.claim']), /exige "Ver a fila de espera"/);
     assert.throws(() => normalizePermissions(['conversations.reply_any']), /exige "Ver conversas de outros atendentes"/);
     assert.deepEqual(normalizePermissions(['queue.claim', 'queue.view']), ['queue.view', 'queue.claim']);

@@ -60,7 +60,7 @@ describe('gestão de contas (servidor sem TOTP, senha de confirmação)', () => 
     assert.deepEqual(body.users, []);
     assert.equal(body.limit, 20);
     assert.equal(body.temporaryPasswordHours, 24);
-    assert.equal(body.permissions.length, 10);
+    assert.equal(body.permissions.length, 12);
     assert.deepEqual(body.permissions.find(p => p.code === 'queue.claim'), { code: 'queue.claim', label: 'Assumir conversas da fila', requires: 'queue.view' });
     assert.deepEqual(body.templates.atendente, ['queue.view', 'queue.claim']);
   });

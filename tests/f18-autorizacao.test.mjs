@@ -65,7 +65,11 @@ const ROUTES = [
   ['POST', '/api/kanban-migration/confirm', 'admin'],
   ['GET', '/api/admin/audit', 'admin'],
   ['GET', '/api/admin/settings', 'admin'],
-  ['PUT', '/api/admin/settings', 'admin']
+  ['PUT', '/api/admin/settings', 'admin'],
+  ['GET', '/api/deals', 'sessao'],
+  ['POST', '/api/deals', 'sessao'],
+  ['PUT', '/api/deals/:id', 'sessao'],
+  ['POST', '/api/deals/:id/stage', 'sessao']
 ];
 const PUBLIC = new Set(ROUTES.filter(([, , access]) => access === 'publica').map(([m, p]) => `${m} ${p}`));
 
