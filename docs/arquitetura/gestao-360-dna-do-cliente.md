@@ -263,6 +263,31 @@ Regras:
 - a IA só recebe dados que o usuário solicitante poderia consultar;
 - fusão e exportação exigem auditoria reforçada.
 
+### 10.1 Compatibilidade inicial com o ADR-002 (main)
+
+O ADR-002 define permissões para conversas e contatos do CRM; ele não contém ainda um catálogo de permissões da Gestão 360º. Portanto, os códigos desta especificação não podem ser tratados como permissões já existentes nem convertidos automaticamente em permissões atuais.
+
+| Permissão proposta da Gestão 360º | Capacidade existente no ADR-002 | Regra de compatibilidade até novo ADR/revisão |
+|---|---|---|
+| `customers.view_assigned` | acesso-base às conversas atribuídas ao usuário e aos contatos delas | permitir somente a ficha mínima e os eventos derivados de conversas/contatos que o usuário já pode consultar; não criar acesso global ao cadastro |
+| `customers.view_all` | administrador geral acessa tudo; `conversations.view_all` amplia acesso a conversas | não equivale a `conversations.view_all`: este último não concede automaticamente acesso a todos os dados consolidados do cliente. A visão 360º global exige decisão explícita |
+| `customers.edit` | `contacts.edit` permite editar nome e telefone dos contatos visíveis | limitar-se aos mesmos contatos e campos já autorizados; outros campos do Customer exigem nova permissão aprovada |
+| `customers.identifiers.manage` | não há permissão equivalente | bloqueada até inclusão explícita no catálogo e testes de escopo; valores completos seguem mascarados por padrão |
+| `customers.merge` | não há permissão equivalente; gestão de contas é exclusiva do administrador geral | não conceder por inferência. Criar permissão específica no ADR-002; manter aprovação pelo administrador geral e solicitante/aprovador distintos. Como só existe um administrador geral, ele não pode solicitar e aprovar a mesma fusão; se não houver solicitante autorizado distinto, a operação fica bloqueada |
+| `customers.timeline.view` | acesso às conversas atribuídas; `conversations.view_all` para conversas de terceiros | timeline deve filtrar cada evento pela autorização da origem. Não pode revelar eventos de conversas fora do escopo |
+| `opportunities.view`, `opportunities.manage` | sem equivalente | bloqueadas até definição de escopo próprio por responsável/equipe e inclusão no catálogo do ADR-002 |
+| `insights.view`, `insights.manage` | sem equivalente; IA só pode receber dados autorizados | bloqueadas até permissão explícita e filtragem dos dados antes de qualquer chamada a provedor |
+| `customers.export` | ADR-002 exige que exportações respeitem o mesmo filtro das listas e buscas; não há caixa de exportação 360º | não habilitar exportação 360º até permissão específica, auditoria reforçada e escopo aprovado |
+
+**Regras de aplicação derivadas do ADR-002:**
+- administrador geral é único e acessa tudo; somente ele administra contas e permissões;
+- usuários comuns recebem somente códigos explicitamente marcados pelo administrador; não existem papéis fixos nem herança implícita;
+- recurso fora do escopo deve permanecer indistinguível de inexistente (404), inclusive em listas, buscas, contagens, anexos, eventos Socket.IO e exportações;
+- acesso a uma conversa não concede acesso automático a todas as informações do Customer, oportunidades, identificadores completos ou inferências de IA;
+- cada permissão nova precisa de testes positivos e negativos na API e no Socket.IO, além de teste de não vazamento por caminhos indiretos.
+
+**Bloqueio:** a fase 360.1 e qualquer endpoint funcional da Gestão 360º permanecem bloqueados até que o ADR-002 seja revisado para incluir o catálogo, os escopos e a segregação de funções acima. Esta matriz é uma proposta de compatibilidade, não altera o ADR-002 por si só.
+
 ## 11. Privacidade e LGPD
 
 A organização deve definir finalidade e base legal aplicável antes de tratar dados pessoais. Consentimento não é a única base legal possível.
