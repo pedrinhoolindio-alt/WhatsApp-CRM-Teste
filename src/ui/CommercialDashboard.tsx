@@ -70,7 +70,7 @@ export function CommercialDashboard({ members = [] }: { members?: Array<{ id: st
     const maxStage = Math.max(1, ...byStage.map(item => item.count));
     const originRows = [...byOrigin.entries()].map(([id, count]) => ({ label: origins.find(item => item.id === id)?.label ?? id, count })).sort((a,b) => b.count-a.count);
     const courseRows = [...byCourse.entries()].map(([label,count]) => ({label,count})).sort((a,b) => b.count-a.count).slice(0,5);
-    const ownerRows = [...byOwner.entries()].map(([id,count]) => ({ label: id === 'unassigned' ? 'Sem responsável' : members.find(member => member.id === id)?.name ?? 'Atendente', count })).sort((a,b) => b.count-a.count).slice(0,8);
+    const ownerRows = [...byOwner.entries()].map(([id,count]) => ({ id, label: id === 'unassigned' ? 'Sem responsável' : members.find(member => member.id === id)?.name ?? 'Atendente', count })).sort((a,b) => b.count-a.count).slice(0,8);
     return { confirmed, open, pending: pending.length, overdue: overdue.length, conversion, byStage, maxStage, originRows, courseRows, ownerRows };
   }, [deals, stages, origins, activities, members]);
 
@@ -103,7 +103,7 @@ export function CommercialDashboard({ members = [] }: { members?: Array<{ id: st
         </section>
         <section className="commercial-card">
           <div className="commercial-card-title"><div><h3>Negócios por atendente</h3><p>Responsável atual de cada oportunidade</p></div><Users size={18}/></div>
-          {metrics.ownerRows.length ? metrics.ownerRows.map(item => <div className="commercial-rank" key={item.label}><span>{item.label}</span><b>{countLabel(item.count)}</b></div>) : <p className="commercial-empty">Sem responsáveis registrados.</p>}
+          {metrics.ownerRows.length ? metrics.ownerRows.map(item => <div className="commercial-rank" key={item.id}><span>{item.label}</span><b>{countLabel(item.count)}</b></div>) : <p className="commercial-empty">Sem responsáveis registrados.</p>}
         </section>
         <section className="commercial-card commercial-followup">
           <div className="commercial-card-title"><div><h3>Acompanhamento</h3><p>Atividades registradas no CRM</p></div><Clock3 size={18}/></div>
