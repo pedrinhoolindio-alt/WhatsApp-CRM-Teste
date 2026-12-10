@@ -51,6 +51,7 @@ describe('atividades: regras puras', () => {
     assert.equal(isStoredActivity({ ...base, kind: 'note', assigneeId: null, doneAt: '2026-12-10T11:00:00.000Z', doneBy: 'lia' }), false);
     assert.equal(isStoredActivity({ ...base, kind: 'note', assigneeId: null, cadenceStep: 'T0' }), false);
     assert.equal(isStoredActivity({ ...base, kind: 'note' }), false, 'nota sem responsável');
+    assert.equal(isStoredActivity({ ...base, assigneeId: null }), false, 'tarefa sem responsável');
     assert.equal(isStoredActivity({ ...base, clientKey: '123' }), false);
     assert.equal(isStoredActivity({ ...base, overdue: true }), true, 'campo derivado não é exigido nem conferido');
     assert.equal(isStoredActivity({ ...base, doneAt: '2026-12-10T11:00:00.000Z', doneBy: null }), false);
@@ -129,6 +130,8 @@ describe('notas e atividades: rotas no servidor real', () => {
     assert.ok(auditLines().some(l => l.action === 'activities.create' && l.phase === 'outcome' && l.result === 'ok'));
     assert.equal(raw.includes('secreto') || raw.includes('confidencial'), false);
     assert.equal((await call(lia.cookie, 'POST', `/api/clients/${ANA}/activities`, { kind: 'task', title: 'x', assigneeId: 'conta-inexistente' })).status, 400);
+    assert.equal((await call(lia.cookie, 'POST', `/api/clients/${ANA}/activities`, { kind: 'task', title: 'x', assigneeId: null })).status, 400, 'tarefa sem responsável');
+    assert.equal((await call(lia.cookie, 'POST', `/api/clients/${ANA}/cadence`, { assigneeId: null })).status, 400, 'cadência sem responsável');
     assert.equal((await call(lia.cookie, 'POST', `/api/clients/${ANA}/activities`, { kind: 'note', title: 'x', assigneeId: lia.id })).status, 400);
     assert.equal((await call(lia.cookie, 'POST', `/api/clients/${ANA}/activities`, { kind: 'note', title: 'x', dueAt: '2026-12-11T12:00:00.000Z' })).status, 400);
     assert.equal((await call(lia.cookie, 'POST', `/api/clients/${ANA}/activities`, { kind: 'lembrete', title: 'x' })).status, 400);
@@ -169,6 +172,8 @@ describe('notas e atividades: rotas no servidor real', () => {
     const edited = await json(await call(lia.cookie, 'PUT', `/api/activities/${task.id}`, { expectedVersion: 2, done: false, fields: { title: 'Enviar edital' }, assigneeId: lia.id }));
     assert.deepEqual([edited.activity.doneAt, edited.activity.title, edited.activity.assigneeId], [null, 'Enviar edital', lia.id]);
     assert.equal((await call(lia.cookie, 'PUT', `/api/activities/${task.id}`, { expectedVersion: 3, assigneeId: 'conta-inexistente' })).status, 400);
+    assert.equal((await call(lia.cookie, 'PUT', `/api/activities/${task.id}`, { expectedVersion: 3, assigneeId: null })).status, 400, 'tirar o responsável é recusado');
+    assert.equal((await json(await call(lia.cookie, 'GET', `/api/activities?client=${ANA}`))).activities.find(a => a.id === task.id).version, 3, 'nada mudou');
     assert.equal((await call(owner, 'PUT', `/api/activities/${task.id}`, { expectedVersion: 3, fields: { dueAt: '2099-01-01T12:00:00.000Z' } })).status, 200, 'administrador edita');
     assert.equal((await call(lia.cookie, 'PUT', `/api/activities/${note.id}`, { expectedVersion: 1, done: true })).status, 400, 'nota não se conclui');
   });
