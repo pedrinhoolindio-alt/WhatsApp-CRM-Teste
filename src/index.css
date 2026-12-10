@@ -364,3 +364,29 @@ button.module-kpi:hover{border-color:var(--primary);transform:translateY(-1px)}
 @media(max-width:620px){.module-kpi-grid{grid-template-columns:1fr 1fr;gap:10px}.module-kpi{padding:14px}.module-kpi strong{font-size:23px}.module-shortcuts{grid-template-columns:1fr 1fr}.module-recent button{grid-template-columns:1fr 18px}.module-recent button>span:nth-child(2){display:none}.message-image,.message-video{max-height:260px}}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition:none!important}}
 .details-panel select,.details-panel input{font-size:13px}
+
+
+/* Sidebar retrátil */
+.sidebar{transition:width .22s ease,padding .22s ease}
+.brand{position:relative;min-width:0}
+.brand-copy{min-width:0;overflow:hidden;white-space:nowrap}
+.sidebar-toggle{margin-left:auto;flex-shrink:0;width:32px;height:32px;display:grid;place-items:center;border:1px solid rgba(183,196,221,.2);border-radius:8px;background:rgba(255,255,255,.06);color:var(--navy-text)}
+.sidebar-toggle:hover{background:rgba(255,255,255,.13);color:#fff}
+.sidebar-toggle svg{transition:transform .2s ease}
+.sidebar-collapsed .sidebar{width:76px;padding-left:12px;padding-right:12px}
+.sidebar-collapsed .brand{justify-content:center;padding-left:0;padding-right:0}
+.sidebar-collapsed .brand-copy{display:none}
+.sidebar-collapsed .sidebar-toggle{position:absolute;top:48px;right:0;width:28px;height:28px;background:var(--navy);z-index:2}
+.sidebar-collapsed .side-nav{margin-top:12px}
+.sidebar-collapsed .nav-item{justify-content:center;gap:0;padding:12px 0;font-size:0}
+.sidebar-collapsed .nav-item svg{width:20px;height:20px;flex-shrink:0}
+.sidebar-collapsed .nav-count{display:none}
+.sidebar-collapsed .connection-card{padding:10px 7px}
+.sidebar-collapsed .connection-title{justify-content:center}
+.sidebar-collapsed .connection-title b,.sidebar-collapsed .connection-state,.sidebar-collapsed .connection-card p{display:none}
+.sidebar-collapsed .connect-btn,.sidebar-collapsed .disconnect-btn{font-size:0;gap:0;padding:0}
+.sidebar-collapsed .connect-btn svg,.sidebar-collapsed .disconnect-btn svg{width:16px;height:16px}
+@media(max-width:720px){
+  .sidebar-collapsed .sidebar{width:58px;padding-left:7px;padding-right:7px}
+  .sidebar-collapsed .sidebar-toggle{right:-2px}
+}
