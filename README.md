@@ -1,106 +1,121 @@
 # WhatsApp CRM Teste — MVP 0.1
 
-Protótipo de painel de atendimento WhatsApp com interface web, QR Code, recebimento e envio de mensagens.
+CRM web de atendimento pelo WhatsApp, com backend Node.js persistente, interface React e conexão via Baileys. O projeto está em evolução: os fluxos de atendimento e o modelo de permissões da F1.8 estão implementados; a F1.9 prepara a homologação, backup/restauração e eventual release candidate. **Este repositório não autoriza nem executa deploy por conta própria.**
 
-## O que existe neste MVP
+## Funcionalidades atuais
 
-- Interface de caixa de entrada e conversa.
+- Caixa de entrada e conversa em tempo real.
 - Conexão de um aparelho WhatsApp por QR Code, via Baileys.
-- Recebimento de novas mensagens e atualização da caixa de entrada em tempo real.
-- Recebimento e exibição de imagens, vídeos, áudios, documentos e figurinhas.
-- Envio de imagens, vídeos, áudios e documentos pelo seletor de arquivos do CRM, com legenda opcional e limite de 50 MB.
-- Armazenamento local dos anexos recebidos, separado da sessão do WhatsApp.
-- Envio de mensagens de texto.
-- Sessão local em `.baileys_auth/`.
-- Contatos, atribuições e índice de anexos persistidos em arquivos locais; conversas e mensagens mantidas em memória.
-- Espelho opcional de contatos, conversas, mensagens e anexos no OneDrive/Excel via Power Automate, com restauração do histórico na partida quando configurado.
+- Recebimento, pré-visualização e envio de mensagens e anexos (limite padrão de 50 MB).
+- Contatos, atribuições, fila, transferência, status de atendimento e observações.
+- Kanban como visão do status mantido pelo servidor, com migração assistida do quadro antigo.
+- Vários atendentes com permissões configuráveis pelo administrador geral.
+- Auditoria de operações sensíveis e consulta restrita ao administrador geral.
+- Dashboard comercial e indicadores de atendimento: TME, TMA, TPR e cliente sem resposta; alertas em tempo real e configurações de horário/limites.
+- Dashboard comercial com visão de negócios e atividades; saúde separada do processo, armazenamento e conexão WhatsApp.
+- Espelho opcional de contatos, conversas, mensagens e anexos no OneDrive/Excel via Power Automate.
 
 ## Requisitos
 
-- Node.js 22 ou superior (é a versão usada no CI e no Codespaces).
+- Node.js 22 ou superior.
 - npm.
-- Um ambiente de servidor que permita conexões de saída e mantenha arquivos locais.
+- Servidor Node persistente, armazenamento local durável, conexões de saída e suporte a WebSocket.
+- Uma única instância gravadora enquanto a sessão Baileys e os dados locais dependerem do disco compartilhado.
 
 ## Executar localmente
-
-Terminal 1 — interface:
 
 ```bash
 npm ci
 npm run dev
 ```
 
-O comando `npm run dev` inicia o servidor integrado com Vite em modo de desenvolvimento. Por padrão, **a autenticação continua obrigatória**. Para habilitar o usuário de preview local, configure explicitamente `CRM_DEV_AUTH_BYPASS=true` antes de iniciar; nunca use essa variável em produção.
+A autenticação continua ativa por padrão. Para preview local, o bypass precisa ser habilitado explicitamente com `CRM_DEV_AUTH_BYPASS=true`; o servidor recusa essa configuração em produção.
 
-Para validar o build de preview com bypass explícito:
-
-```bash
-CRM_DEV_AUTH_BYPASS=true npm run build:dev
-```
-
-Para compilar e iniciar em produção:
+Build e execução de produção:
 
 ```bash
 npm run build
 npm start
 ```
 
-`npm start` define `NODE_ENV=production` e serve somente `dist/`. Se `CRM_DEV_AUTH_BYPASS=true` estiver configurada, a inicialização é recusada. Abra `http://localhost:3000`.
+O servidor de produção serve `dist/` e exige credenciais válidas do administrador geral, incluindo TOTP. Abra `http://localhost:3000` quando estiver executando localmente.
 
-## Homologação gratuita no próprio computador
+## Acesso e contas
 
-Passo a passo para leigo, com Cloudflare Tunnel, dados fictícios e número de WhatsApp de teste: [docs/ambiente/homologacao-local-cloudflare.md](docs/ambiente/homologacao-local-cloudflare.md) (`npm run homolog:verificar`, `homolog:iniciar`, `homolog:tunel`).
+Há dois tipos de acesso:
 
-## Observações sobre Google AI Studio
+1. **Administrador geral:** é único e corresponde ao proprietário configurado por variáveis de ambiente. Tem acesso total, administra as contas e permissões, configura os alertas e consulta a auditoria. O TOTP é obrigatório em produção.
+2. **Atendentes:** contas criadas pelo administrador geral. Cada conta recebe permissões marcadas individualmente; os modelos "Atendente" e "Supervisor" apenas pré-marcam caixas e não são papéis fixos.
 
-O projeto foi estruturado para importação de código, mas a conexão Baileys precisa de um processo Node.js persistente, armazenamento de sessão e conectividade de rede compatível. Um preview de frontend não garante que esse backend fique ativo ou que a sessão sobreviva a reinicializações. Em ambientes com frontend e backend em portas diferentes, configure um proxy/reverse proxy para as rotas `/api` e Socket.IO.
+O administrador geral configura `CRM_OWNER_EMAIL`, `CRM_OWNER_PASSWORD_HASH` e `CRM_OWNER_TOTP_SECRET`. Em produção, o servidor não inicia sem esses valores válidos. Gere o hash e o segredo com:
 
-## Acesso exclusivo do proprietário
+```bash
+npm run owner:hash
+npm run owner:totp
+```
 
-O CRM não usa Firebase nem Firestore (Issue #51). Nesta fase só o proprietário entra, com uma credencial que fica apenas no servidor:
+As contas de atendentes são geridas na tela de Configurações ou pelas rotas administrativas. O primeiro acesso usa senha temporária de uso único, válida por 24 horas, e exige troca. Atendentes não usam TOTP nesta versão. A senha deve ter no mínimo 12 caracteres e passar pela política local de senhas comuns. As sessões duram no máximo 8 horas e terminam após 30 minutos sem atividade; o administrador pode revogar sessões e desativar contas. O limite é de 20 contas de atendentes nesta implementação.
 
-1. Gere o hash da senha (mínimo 12 caracteres; a senha é digitada sem eco e não é gravada):
-   ```bash
-   npm run owner:hash
-   ```
-2. Configure as variáveis (segredos do Codespaces ou da hospedagem, nunca no repositório):
-   - `CRM_OWNER_EMAIL`: e-mail de login.
-   - `CRM_OWNER_NAME`: nome exibido (opcional).
-   - `CRM_OWNER_PASSWORD_HASH`: o valor gerado no passo 1.
-3. Verificação em duas etapas (**obrigatória em produção**: sem ela o servidor não sobe; no desenvolvimento é opcional). Rode `npm run owner:totp`, cadastre o segredo mostrado no app autenticador do celular (Google Authenticator, Microsoft Authenticator, Authy...) em "Inserir chave de configuração" e cole o mesmo valor em `CRM_OWNER_TOTP_SECRET`. A tela de login passa a pedir o código de 6 dígitos; cada código vale uma vez e erros contam no limite de tentativas. Se perder o celular, gere outro segredo e troque a variável. O último código aceito fica registrado em `owner-totp.json` na pasta de dados, para que um código não sirva de novo nem depois de reiniciar; se esse registro faltar (primeira partida ou pasta perdida), o servidor recusa os códigos do minuto atual e basta esperar o próximo.
+As permissões incluem acesso à fila, assumir conversas, ver/responder em conversas de outros atendentes, atribuir/transferir, reabrir, consultar/editar contatos, ver relatórios e ver alertas de todos. O servidor aplica as permissões nas rotas e na entrega dos eventos Socket.IO; esconder botões na interface não é a barreira de segurança.
 
-Em produção o servidor **não sobe** sem e-mail, hash e segredo TOTP válidos. A sessão usa cookie `HttpOnly` e `SameSite=Strict` (`Secure` em produção), dura 12 horas e fica em memória: reiniciar o servidor pede login de novo, e um login novo encerra a sessão anterior. Depois de 5 tentativas erradas (senha ou código) vindas da mesma origem (IP; IPv6 por /64), o login responde 429 com espera crescente **só para aquela origem**; não há bloqueio global, então falhas de terceiros não trancam o proprietário. Atrás de proxy reverso, defina `CRM_TRUST_PROXY` com o número exato de proxies confiáveis (padrão 0: o `X-Forwarded-For` é ignorado). Para trocar a senha, gere outro hash, atualize o segredo e reinicie.
+A sessão do administrador geral dura 12 horas e fica em memória; reiniciar o servidor exige novo login, e um login novo encerra a sessão anterior. Para o administrador, cinco falhas da mesma origem iniciam espera crescente só para aquela origem (IPv6 agrupado por /64). Para atendentes, a sessão dura no máximo 8 horas e termina após 30 minutos sem atividade; há também limite de tentativas por conta. O administrador geral usa TOTP obrigatório em produção; atendentes usam senha forte e não usam TOTP nesta versão.
 
-Cadastro de usuários (`POST /api/users`) e transferência para outros atendentes ficam desativados enquanto o acesso for exclusivo do proprietário.
+## Atendimento e indicadores
 
-## Limitações conhecidas do MVP
+O status do atendimento é mantido no servidor: fila, em atendimento, aguardando cliente e finalizado. O Kanban apenas apresenta esses estados.
 
-- Apenas uma sessão/aparelho WhatsApp.
-- Sem banco transacional. Conversas e mensagens ficam em memória; se o espelho OneDrive/Excel não estiver habilitado e sincronizado, o histórico pode ser perdido ao reiniciar.
-- Envio de anexos pelo CRM limitado a 50 MB por arquivo; depende de backend Node.js persistente e WhatsApp conectado.
-- Limite padrão de recebimento: 50 MB por anexo (configurável por WHATSAPP_MAX_INCOMING_MEDIA_MB).
+Os indicadores são calculados no backend:
+- **TME:** espera na fila até assumir.
+- **TMA:** tempo de atendimento, incluindo o período em que aguarda o cliente.
+- **TPR:** tempo até a primeira resposta enviada pelo CRM.
+- **Cliente sem resposta:** tempo desde a última mensagem do cliente sem resposta do CRM.
+
+O administrador geral configura expediente, feriados e limites na tela de Configurações. O fuso horário é `America/Fortaleza`; enquanto não houver expediente configurado, o padrão é 24 horas por dia. Os alertas aparecem no CRM e não enviam mensagens ao cliente nem notificações externas.
+
+## Armazenamento e recuperação
+
+O CRM não usa Firebase nem Firestore. A arquitetura atual é híbrida:
+- arquivos locais para contatos, atribuições, contas, auditoria, configurações e anexos;
+- conversas e mensagens em memória durante a execução;
+- OneDrive/Excel via Power Automate como espelho assíncrono opcional e mecanismo complementar de restauração, não como banco transacional.
+
+O espelho tem leitura integral, limite de 5.000 linhas por tabela e pressupõe uma única instância gravadora. Sem espelho habilitado e sincronizado, o histórico em memória pode ser perdido ao reiniciar.
+
+Backup e restauração:
+
+```bash
+npm run data:backup -- /caminho/backup
+npm run data:verify -- /caminho/backup
+npm run data:restore -- /caminho/backup /caminho/data-vazia
+```
+
+O backup inclui os arquivos de contas, configurações, auditoria e anexos dentro de `CRM_DATA_DIR`, mas exclui a sessão do WhatsApp, temporários e travas. A restauração não sobrescreve dados existentes. Consulte [Backup e restauração](docs/operacao/backup-restauracao.md) e ensaie sempre com uma cópia, nunca com dados de produção.
+
+## Limitações conhecidas e operação
+
+- Apenas uma sessão/aparelho WhatsApp por instância.
+- Conversas e mensagens ficam em memória. Sem o espelho OneDrive/Excel habilitado e sincronizado, o histórico pode ser perdido ao reiniciar.
+- O espelho é assíncrono, limitado a 5.000 linhas por tabela e não substitui banco transacional nem backup testado.
 - O MVP recebe anexos em conversas individuais; mensagens de grupos não são processadas.
-- Conteúdos enviados como visualização única ou como mídia temporária/desaparecida não são baixados nem armazenados pelo CRM.
-- Formatos de mídia reconhecidos são pré-visualizados; formatos desconhecidos ou não suportados aparecem como arquivo para download.
-- As rotas `/api` e o Socket.IO exigem sessão autenticada. O endpoint `/api/health` permanece público. O servidor ainda precisa ser publicado somente atrás de HTTPS e controles de rede adequados.
-- O `postinstall` aplica uma correção local de propagação de erros no stream de download do Baileys `7.0.0-rc14`; ao atualizar o Baileys, revise esse patch e a execução do script.
-- Atribuição de conversas, ação de assumir atendimento, transferência por supervisores/administradores, status do atendimento e filtragem da caixa de entrada por responsável estão disponíveis nesta etapa. As atribuições são salvas em `data/conversation-assignments.json`.
-- Conversas e mensagens permanecem em memória durante a execução. Com `CRM_STORAGE_BACKEND=planilhas`, o CRM restaura na partida o histórico previamente sincronizado para Excel/OneDrive; essa cópia é assíncrona, limitada a 5.000 linhas por tabela e não substitui banco transacional nem backup testado.
+- Conteúdos de visualização única ou mídia temporária/desaparecida não são baixados nem armazenados.
+- Formatos reconhecidos são pré-visualizados; formatos não suportados aparecem como arquivo para download.
+- As rotas `/api` e o Socket.IO exigem sessão autenticada; `/api/health` permanece público.
+- O `postinstall` aplica uma correção local no stream de download do Baileys `7.0.0-rc14`; ao atualizar o Baileys, revise esse patch.
 - O QR Code e a sessão dependem do tempo de vida do servidor.
 
-## Atenção
+Em produção, use HTTPS e configure `CRM_ALLOWED_ORIGINS` e `CRM_TRUST_PROXY` somente conforme a topologia real. `CRM_DATA_DIR` e `WHATSAPP_AUTH_DIR` precisam de armazenamento persistente; nunca compartilhe a sessão Baileys. A sessão do WhatsApp é exclusiva de uma instância por vez, protegida por trava local.
 
-Baileys é uma biblioteca não oficial que se conecta ao WhatsApp Web. O uso pode estar sujeito a alterações técnicas e às regras do WhatsApp. Use apenas um número de teste e respeite os termos aplicáveis. Não coloque dados reais de clientes neste protótipo.
+Baileys é uma biblioteca não oficial que se conecta ao WhatsApp Web e pode sofrer mudanças externas ou restrições do WhatsApp. Use apenas um número de teste e respeite os termos aplicáveis. Não coloque dados reais, segredos, QR Codes, cookies, tokens, arquivos de sessão ou anexos de clientes em commits, issues ou logs. O fluxo de campanhas/disparos não é ativado implicitamente por esta versão.
 
-Nunca faça commit da pasta `.baileys_auth`, do diretório `data/` nem compartilhe os arquivos de sessão ou anexos recebidos.
+## Google AI Studio e ambientes de preview
 
-## Arquitetura e fontes da verdade
+Um preview de frontend não garante backend Node persistente, armazenamento de sessão ou conectividade compatível. O CRM precisa de um processo Node de longa duração; se frontend e backend estiverem em domínios/portas diferentes, configure proxy para `/api` e Socket.IO.
 
-O CRM **não usa Firebase nem Firestore**. A persistência atual é híbrida: arquivos locais, estado em memória e um espelho opcional no OneDrive/Excel via Power Automate. O espelho não é a fonte primária nem um banco transacional.
+## Documentação
 
-- [ADR-001 — Fontes da verdade e persistência atual](docs/decisoes/ADR-001-fontes-da-verdade.md)
-- [Matriz de fontes da verdade e recuperação](docs/arquitetura/fontes-da-verdade.md)
-- [Detalhes do espelho OneDrive/Excel](docs/arquitetura/planilhas-onedrive.md)
+- [ADR-001 — Fontes da verdade e persistência](docs/decisoes/ADR-001-fontes-da-verdade.md)
+- [ADR-002 — Atendentes e níveis de acesso](docs/decisoes/ADR-002-atendentes-e-niveis-de-acesso.md)
+- [Matriz de fontes da verdade](docs/arquitetura/fontes-da-verdade.md)
+- [Espelho OneDrive/Excel](docs/arquitetura/planilhas-onedrive.md)
+- [Backup e restauração](docs/operacao/backup-restauracao.md)
 - [Roadmap F1.5 a F1.9](docs/roadmap-f1.5-f1.9.md)
-
-A configuração padrão é `CRM_STORAGE_BACKEND=legacy`; o espelho só é ativado explicitamente com `CRM_STORAGE_BACKEND=planilhas`. Consulte a matriz antes de alterar persistência, retenção ou recuperação.
