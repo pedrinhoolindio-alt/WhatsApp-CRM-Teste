@@ -12,7 +12,7 @@ import { can as canDo, canEditContacts, isGeneralAdmin, moduleAllowed, statusCho
 import {
   MessageCircle, Search, Send, Paperclip, MoreVertical, Phone, Video,
   Check, CheckCheck, Wifi, WifiOff, Smartphone, RefreshCw, LogOut, Plus,
-  PanelLeftClose, UserRound, QrCode, AlertCircle, FileText, Download, Columns3, LayoutDashboard, ListTodo, ChartNoAxesCombined, BriefcaseBusiness, Settings, Users, ChevronRight, Bell, CalendarDays, Zap
+  PanelLeftClose, PanelLeftOpen, UserRound, QrCode, AlertCircle, FileText, Download, Columns3, LayoutDashboard, ListTodo, ChartNoAxesCombined, BriefcaseBusiness, Settings, Users, ChevronRight, Bell, CalendarDays, Zap
 } from 'lucide-react';
 
 type MessageDeliveryStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'played' | 'failed' | 'unknown';
@@ -159,6 +159,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [showContacts, setShowContacts] = useState(false);
   const [showKanban, setShowKanban] = useState(false);
   const [activeModule, setActiveModule] = useState<UiModule>('conversations');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [draggedKanbanId, setDraggedKanbanId] = useState('');
   const [kanbanDropTarget, setKanbanDropTarget] = useState<KanbanStage | null>(null);
   const [kanbanBusy, setKanbanBusy] = useState(false);
@@ -728,13 +729,13 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
         <div className="brand"><div className="brand-icon"><MessageCircle size={20}/></div><div><strong>Conversa<span>CRM</span></strong><small>FACULDADE SENAC</small></div></div>
         <nav className="side-nav" aria-label="Menu principal">
           {navItems.filter(item => moduleAllowed(user, item.id)).map(({ id, label, Icon, count }) => (
-            <button key={id} className={"nav-item " + (activeModule === id || (id === 'businesses' && activeModule === 'kanban') ? "selected" : "")} aria-current={activeModule === id ? 'page' : undefined} onClick={() => { navigateModule(id); if (id === 'contacts') openContacts(); }}>
+            <button key={id} title={label} className={"nav-item " + (activeModule === id || (id === 'businesses' && activeModule === 'kanban') ? "selected" : "")} aria-current={activeModule === id ? 'page' : undefined} onClick={() => { navigateModule(id); if (id === 'contacts') openContacts(); }}>
               <Icon size={19}/> {label}{count !== undefined && <span className="nav-count">{count}</span>}
             </button>
           ))}
         </nav>
         <div className="side-bottom">
-          <div className="connection-card">
+          <div className="connection-card" title={connected ? "WhatsApp conectado" : "WhatsApp desconectado"}>
             <div className="connection-title"><span className={connected ? 'dot green' : 'dot'}></span><b>WhatsApp</b><span className="connection-state">{connected ? 'Online' : 'Offline'}</span></div>
             <p>{connected ? 'Seu aparelho está conectado.' : 'Conecte seu aparelho para iniciar.'}</p>
             {isAdmin && <button className={connected ? 'disconnect-btn' : 'connect-btn'} onClick={connected ? disconnect : connect} disabled={connecting} title={connecting ? 'Conectando...' : connected ? 'Desconectar' : 'Conectar WhatsApp'}>
