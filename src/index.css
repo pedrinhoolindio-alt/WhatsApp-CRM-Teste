@@ -405,3 +405,28 @@ button.module-kpi:hover{border-color:var(--primary);transform:translateY(-1px)}
 }
 .app-shell:not(.sidebar-collapsed) .brand{padding-left:2px;padding-right:0;gap:10px}
 .app-shell:not(.sidebar-collapsed) .brand strong{font-size:18px}
+
+
+/* Caixa de entrada: fila de leads no padrão Aquário */
+.lead-queue-page{display:flex;flex:1;min-height:0;flex-direction:column;gap:16px;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:20px;box-shadow:var(--shadow)}
+.lead-queue-tabs{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
+.lead-queue-tabs button{display:flex;align-items:center;gap:9px;padding:10px 15px;border:0;border-radius:8px;background:transparent;color:var(--ink-2);font-size:13px;font-weight:600}
+.lead-queue-tabs button.active{background:var(--primary);color:#fff}
+.lead-queue-tabs b{font-size:12px}
+.lead-queue-heading h2{margin:0 0 5px;font-size:18px}
+.lead-queue-heading p{margin:0;color:var(--muted);font-size:13px}
+.lead-queue-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.lead-queue-toolbar .search-box{max-width:480px;flex:1}
+.lead-queue-toolbar>button{border:1px solid var(--line-strong);border-radius:9px;background:var(--surface);color:var(--ink-2);padding:9px 13px;font-size:13px}
+.lead-queue-table-wrap{min-height:0;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.lead-queue-table{width:100%;border-collapse:separate;border-spacing:0;white-space:nowrap}
+.lead-queue-table th{position:sticky;top:0;z-index:1;background:var(--surface-2);color:var(--ink-2);text-align:left;font-size:12px;font-weight:700;padding:14px 13px;border-bottom:1px solid var(--line)}
+.lead-queue-table td{padding:12px 13px;border-bottom:1px solid var(--line);font-size:13px;color:var(--ink-2)}
+.lead-queue-table tbody tr:last-child td{border-bottom:0}
+.lead-queue-table tbody tr:hover{background:var(--surface-2)}
+.lead-claim-button{min-width:82px;border:1px solid var(--primary);border-radius:8px;background:var(--surface);color:var(--primary);padding:7px 12px;font-size:12px;font-weight:700}
+.lead-claim-button:hover{background:var(--primary);color:#fff}
+.lead-claim-button:disabled{opacity:.5;cursor:not-allowed}
+.lead-queue-empty{text-align:center!important;padding:34px!important;color:var(--muted)!important}
+.inbox-back-button{align-self:flex-start;margin:8px 0;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink-2);padding:8px 12px;font-size:12px}
+@media(max-width:720px){.lead-queue-page{padding:12px}.lead-queue-toolbar{align-items:stretch;flex-direction:column}.lead-queue-toolbar .search-box{max-width:none}.lead-queue-table{min-width:760px}}
