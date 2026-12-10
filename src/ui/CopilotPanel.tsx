@@ -9,12 +9,15 @@ export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Ícone flutuante discreto: o painel só abre quando o atendente clica (decisão do Pedro).
+  const [open, setOpen] = useState(false);
   const activeConversationRef = useRef(conversationId);
 
   useEffect(() => {
     activeConversationRef.current = conversationId;
     setSuggestion(null);
     setError('');
+    setOpen(false);
     if (!conversationId) return;
     const receive = (payload: { conversationId?: string; suggestion?: Suggestion }) => {
       if (payload?.conversationId === conversationId && typeof payload.suggestion?.text === 'string') {
@@ -57,11 +60,19 @@ export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket
     ? 'Demonstração (sem IA)'
     : suggestion?.provider === 'gemini' ? 'Gemini' : 'Modelo local';
 
+  if (!open) {
+    return (
+      <button type="button" className="copilot-fab" onClick={() => setOpen(true)} aria-label={suggestion ? 'Abrir Copiloto: há uma sugestão nova' : 'Abrir Copiloto do Atendente'} title={suggestion ? 'Copiloto: há uma sugestão nova' : 'Copiloto do Atendente'}>
+        <Sparkles size={19}/>{suggestion && <i className="copilot-fab-indicator"/>}
+      </button>
+    );
+  }
+
   return (
-    <div className="copilot-card">
+    <div className="copilot-card copilot-popover" role="dialog" aria-label="Copiloto do Atendente">
       <div className="copilot-head">
         <span><Sparkles size={14}/> COPILOTO DO ATENDENTE</span>
-        <small>Revisão humana</small>
+        <span className="copilot-head-right"><small>Revisão humana</small><button type="button" className="copilot-close" onClick={() => setOpen(false)} aria-label="Fechar Copiloto" title="Fechar"><X size={15}/></button></span>
       </div>
       <p className="copilot-intro">Sugestões de resposta para apoiar o atendimento. Nada é enviado automaticamente.</p>
       {suggestion ? <div className="copilot-suggestion">
@@ -71,7 +82,7 @@ export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket
         </div>
         <p className="copilot-text">{suggestion.text}</p>
         <div className="copilot-actions">
-          <button type="button" disabled={disabled} onClick={() => onUseSuggestion(suggestion.text)} className="copilot-use">Revisar no campo de mensagem</button>
+          <button type="button" disabled={disabled} onClick={() => { onUseSuggestion(suggestion.text); setOpen(false); }} className="copilot-use">Revisar no campo de mensagem</button>
           <button type="button" onClick={copySuggestion} aria-label="Copiar sugestão" title="Copiar sugestão" className="copilot-copy"><Copy size={14}/></button>
         </div>
       </div> : <div className="copilot-empty"><Sparkles size={18}/> Quando houver uma sugestão, ela aparecerá aqui para você revisar.</div>}
