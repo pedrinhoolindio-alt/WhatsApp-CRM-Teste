@@ -1,0 +1,100 @@
+// Página do Cliente (PR 4 do novo layout): dados do contato, negócios dele no funil, próximo
+// passo e linha do tempo das etapas. Só leitura: os negócios vêm de /api/deals, que já devolve
+// apenas o que o atendente pode ver; edição continua no Pipeline.
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, BriefcaseBusiness, CalendarClock, History, MessageCircle, Phone, RefreshCw } from 'lucide-react';
+import { labelOf, nextStepText, ownerLabel, type UiDeal, type UiDealOrigin, type UiDealStage } from './deals-view';
+import { clientName, clientTimeline, dealsOfClient, formatWhen, furthestStage, nextClientStep, type UiClient } from './client-view';
+
+type Props = {
+  client: UiClient;
+  user: { id: string };
+  onBack: () => void;
+  onChat?: () => void;
+  chatDisabled?: boolean;
+  onOpenPipeline: () => void;
+};
+
+export function ClientDetail({ client, user, onBack, onChat, chatDisabled, onOpenPipeline }: Props) {
+  const [deals, setDeals] = useState<UiDeal[]>([]);
+  const [stages, setStages] = useState<UiDealStage[]>([]);
+  const [origins, setOrigins] = useState<UiDealOrigin[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  async function load() {
+    setLoading(true);
+    try {
+      const response = await fetch('/api/deals', { credentials: 'same-origin' });
+      if (response.status === 401) window.dispatchEvent(new Event('crm:session-expired'));
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) { setError(data.error || 'Não foi possível carregar os negócios.'); return; }
+      setDeals(Array.isArray(data.deals) ? data.deals : []);
+      setStages(Array.isArray(data.stages) ? data.stages : []);
+      setOrigins(Array.isArray(data.origins) ? data.origins : []);
+      setError('');
+    } catch {
+      setError('Não foi possível carregar os negócios.');
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => { void load(); }, [client.id]);
+
+  const mine = useMemo(() => dealsOfClient(deals, client), [deals, client]);
+  const timeline = useMemo(() => clientTimeline(mine, stages), [mine, stages]);
+  const next = useMemo(() => nextClientStep(mine), [mine]);
+  const nextText = next ? nextStepText(next) : null;
+  const stage = useMemo(() => furthestStage(mine, stages), [mine, stages]);
+  const name = clientName(client);
+  const email = mine.find(deal => deal.email)?.email;
+
+  return <section className="client-page">
+    <div className="client-page-head">
+      <button type="button" className="client-back" onClick={onBack}><ArrowLeft size={15}/> Clientes</button>
+      <button type="button" className="client-refresh" onClick={() => void load()} disabled={loading} title="Atualizar"><RefreshCw size={15}/></button>
+    </div>
+
+    <div className="client-hero">
+      <div className="client-avatar">{name.slice(0, 1).toUpperCase()}</div>
+      <div className="client-hero-main">
+        <h2>{name}</h2>
+        <p><Phone size={13}/> {client.phone || 'Telefone não identificado'}{client.whatsappName && client.whatsappName !== name ? ` · WhatsApp: ${client.whatsappName}` : ''}{email ? ` · ${email}` : ''}</p>
+      </div>
+      {onChat && <button type="button" className="client-chat" onClick={onChat} disabled={chatDisabled} title={chatDisabled ? 'Conecte o WhatsApp para conversar' : 'Abrir conversa com este cliente'}><MessageCircle size={15}/> Conversar</button>}
+    </div>
+
+    {error && <p className="client-error">{error}</p>}
+
+    <div className="client-kpis">
+      <div className="client-kpi"><small>Negócios</small><strong>{loading ? '…' : mine.length}</strong></div>
+      <div className="client-kpi"><small>Etapa mais avançada</small><strong>{stage ? stage.label : '—'}</strong></div>
+      <div className={`client-kpi${nextText?.late ? ' late' : ''}`}><small><CalendarClock size={13}/> Próximo passo</small><strong>{nextText ? nextText.text : 'Nenhum agendado'}</strong></div>
+    </div>
+
+    <div className="client-grid">
+      <div className="client-card">
+        <div className="client-card-head"><h3><BriefcaseBusiness size={16}/> Negócios</h3><button type="button" onClick={onOpenPipeline}>Abrir funil</button></div>
+        {loading ? <p className="client-empty">Carregando…</p> : mine.length === 0 ? <p className="client-empty">Nenhum negócio com este telefone que você possa ver. Cadastre pelo funil de negócios.</p> :
+          <ul className="client-deals">{mine.map(deal => {
+            const step = nextStepText(deal);
+            return <li key={deal.id}>
+              <div><b>{deal.course || 'Curso não informado'}</b><span className="deal-stage-pill">{labelOf(stages, deal.stage)}</span></div>
+              <small>{labelOf(origins, deal.origin)}{deal.campaign ? ` · ${deal.campaign}` : ''} · {ownerLabel(deal.ownerId, user.id)}</small>
+              {deal.objective && <small>Objetivo: {deal.objective}</small>}
+              {step && <small className={step.late ? 'late' : ''}>Próximo passo: {step.text}</small>}
+            </li>;
+          })}</ul>}
+      </div>
+
+      <div className="client-card">
+        <div className="client-card-head"><h3><History size={16}/> Linha do tempo</h3></div>
+        {loading ? <p className="client-empty">Carregando…</p> : timeline.length === 0 ? <p className="client-empty">Sem movimentações no funil ainda.</p> :
+          <ol className="client-timeline">{timeline.map(item => <li key={`${item.dealId}-${item.at}-${item.text}`} className={item.kind}>
+            <span className="client-timeline-dot"/>
+            <div><b>{item.text}</b><small>{item.dealName} · {formatWhen(item.at)}</small></div>
+          </li>)}</ol>}
+      </div>
+    </div>
+  </section>;
+}
