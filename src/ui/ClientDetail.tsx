@@ -9,7 +9,7 @@ import { ActivitiesPanel } from './ActivitiesPanel';
 
 type Props = {
   client: UiClient;
-  user: { id: string };
+  user: { id: string; role?: string; kind?: 'user' };
   members?: Array<{id:string;name:string}>;
   onBack: () => void;
   onChat?: () => void;
@@ -99,6 +99,6 @@ export function ClientDetail({ client, user, members = [], onBack, onChat, chatD
           </li>)}</ol>}
       </div>
     </div>
-    <ActivitiesPanel clientKey={clientKey} clientName={name} clientDeals={mine.map(deal => ({ id: deal.id, course: deal.course, name: deal.name }))} currentUserId={user.id} members={members}/>
+    <ActivitiesPanel clientKey={clientKey} clientName={name} clientDeals={mine.map(deal => ({ id: deal.id, course: deal.course, name: deal.name }))} currentUserId={user.id} isAdmin={user.role === 'admin' && user.kind !== 'user'} members={members}/>
   </section>;
 }
