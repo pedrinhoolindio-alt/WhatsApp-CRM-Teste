@@ -47,6 +47,21 @@ npm start
 
 `npm start` define `NODE_ENV=production` e serve somente `dist/`. Se `CRM_DEV_AUTH_BYPASS=true` estiver configurada, a inicialização é recusada. Abra `http://localhost:3000`.
 
+## Preview visual na Vercel
+
+Os deployments de **Preview** da Vercel abrem automaticamente em modo demonstrativo, sem pedir credenciais. Esse modo serve apenas para conferir o layout com dados fictícios; não conecta WhatsApp, não autentica usuários e não executa as rotas do servidor Express.
+
+A Vercel publica a interface estática deste projeto, mas o CRM funcional depende do servidor Node.js integrado (`server.ts`), de armazenamento persistente e de uma sessão de processo contínua. Não configure o bypass de autenticação em produção.
+
+Para testar o CRM funcional em ambiente local, use Node.js 22 ou superior:
+
+```bash
+npm ci
+npm run dev
+```
+
+Abra `http://localhost:3000`. Nesse modo o servidor Express e o Vite são iniciados juntos; a autenticação real continua obrigatória por padrão. Para um ambiente funcional remoto, hospede o processo Node.js como serviço persistente e configure os segredos e diretórios persistentes exigidos pelo README antes de conectar dados ou WhatsApp.
+
 ## Observações sobre Google AI Studio
 
 O projeto foi estruturado para importação de código, mas a conexão Baileys precisa de um processo Node.js persistente, armazenamento de sessão e conectividade de rede compatível. Um preview de frontend não garante que esse backend fique ativo ou que a sessão sobreviva a reinicializações. Em ambientes com frontend e backend em portas diferentes, configure um proxy/reverse proxy para as rotas `/api` e Socket.IO.
