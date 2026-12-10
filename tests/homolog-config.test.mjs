@@ -25,9 +25,13 @@ test('recusa o bypass de login', () => {
 
 test('recusa as pastas padrão da produção e pastas vazias', () => {
   assert.ok(check({ ...valid, CRM_DATA_DIR: path.join(repoRoot, 'data') }).errors.some(e => e.includes('CRM_DATA_DIR')));
-  assert.ok(check({ ...valid, WHATSAPP_AUTH_DIR: path.join(repoRoot, '.baileys_auth') }).errors.some(e => e.includes('WHATSAPP_AUTH_DIR')));
+  assert.ok(check({ ...valid, CRM_DATA_DIR: path.join(repoRoot, 'data', 'homolog') }).errors.some(e => e.includes('CRM_DATA_DIR')));
+  assert.ok(check({ ...valid, CRM_DATA_DIR: repoRoot }).errors.some(e => e.includes('CRM_DATA_DIR')));
+  assert.ok(check({ ...valid, CRM_MEDIA_DIR: path.join(repoRoot, 'data', 'media', 'homolog') }).errors.some(e => e.includes('CRM_MEDIA_DIR')));
+  assert.ok(check({ ...valid, WHATSAPP_AUTH_DIR: path.join(repoRoot, '.baileys_auth', 'test') }).errors.some(e => e.includes('WHATSAPP_AUTH_DIR')));
   assert.ok(check({ ...valid, CRM_MEDIA_DIR: '' }).errors.some(e => e.includes('CRM_MEDIA_DIR')));
-  assert.ok(check({ ...valid, WHATSAPP_AUTH_DIR: valid.CRM_DATA_DIR }).errors.some(e => e.includes('pastas diferentes')));
+  assert.ok(check({ ...valid, WHATSAPP_AUTH_DIR: valid.CRM_DATA_DIR }).errors.some(e => e.includes('pastas isoladas')));
+  assert.ok(check({ ...valid, CRM_MEDIA_DIR: valid.CRM_DATA_DIR }).errors.some(e => e.includes('pastas isoladas')));
 });
 
 test('recusa cópia para planilhas e Gemini', () => {
