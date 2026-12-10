@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { deadlineForSave, toDateTimeLocalValue } from './activity-date';
 import { AlertCircle, CalendarClock, Check, ChevronRight, ClipboardList, FileText, Plus, RefreshCw, Trash2 } from 'lucide-react';
 
-type Activity = {
+export type Activity = {
   id: string; clientKey: string; dealId: string | null; assigneeId: string | null;
   kind: 'task' | 'note'; title: string; body: string | null; dueAt: string | null;
   cadenceStep: string | null; doneAt: string | null; doneBy: string | null;
@@ -21,6 +21,7 @@ type Props = {
   members?: Member[];
   clients?: ClientOption[];
   onOpenClient?: (client: ClientOption) => void;
+  onItemsChange?: (items: Activity[]) => void;
 };
 
 function digits(value: string) { return value.replace(/\D/g, ''); }
@@ -33,7 +34,7 @@ function clientLabel(client?: ClientOption, key?: string) {
   return client ? (client.crmName || client.name || client.whatsappName || client.phone || key || 'Cliente') : (key || 'Cliente');
 }
 
-export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], currentUserId, isAdmin = false, members = [], clients = [], onOpenClient }: Props) {
+export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], currentUserId, isAdmin = false, members = [], clients = [], onOpenClient, onItemsChange }: Props) {
   const [items, setItems] = useState<Activity[]>([]);
   const [directory, setDirectory] = useState<ClientOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -61,12 +62,14 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
       const data = await response.json().catch(() => ({}));
       if (response.status === 401) window.dispatchEvent(new Event('crm:session-expired'));
       if (!response.ok) throw new Error(data.error || 'Não foi possível carregar as atividades.');
-      setItems(Array.isArray(data.activities) ? data.activities : []);
+      const nextItems = Array.isArray(data.activities) ? data.activities : [];
+      setItems(nextItems);
+      onItemsChange?.(nextItems);
       setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao carregar atividades.');
     } finally { setLoading(false); }
-  }, [clientKey]);
+  }, [clientKey, onItemsChange]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
