@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { toDateTimeLocalValue } from './activity-date';
 import { AlertCircle, CalendarClock, Check, ChevronRight, ClipboardList, FileText, Plus, RefreshCw, Trash2 } from 'lucide-react';
 
 type Activity = {
@@ -138,7 +139,7 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
 
   function beginEdit(item: Activity) {
     setEditing(item.id); setEditTitle(item.title); setEditBody(item.body || '');
-    setEditDueAt(item.dueAt ? new Date(item.dueAt).toISOString().slice(0, 16) : '');
+    setEditDueAt(toDateTimeLocalValue(item.dueAt));
     setEditAssignee(item.assigneeId || currentUserId);
   }
 
