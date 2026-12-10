@@ -28,9 +28,20 @@ export function buildHomologEnv(baseEnv, fileVars) {
   return { ...env, ...serverVars };
 }
 
-function samePath(a, b, base) {
-  const norm = value => path.resolve(base, value).replace(/[\\/]+$/, '');
-  return process.platform === 'win32' ? norm(a).toLowerCase() === norm(b).toLowerCase() : norm(a) === norm(b);
+function normalizedPath(value, base) {
+  const resolved = path.resolve(base, value).replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isWithin(parent, child) {
+  const relative = path.relative(parent, child);
+  return relative === '' || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
+}
+
+function pathsOverlap(a, b, base) {
+  const left = normalizedPath(a, base);
+  const right = normalizedPath(b, base);
+  return isWithin(left, right) || isWithin(right, left);
 }
 
 /**
