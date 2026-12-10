@@ -486,3 +486,44 @@ button.module-kpi:hover{transform:translateY(-2px);border-color:#b7cdf5;box-shad
   .app-footer{font-size:8px}
   .app-footer span:last-child{display:none}
 }
+
+
+/* Copiloto: ação flutuante sob demanda, sem ocupar o cabeçalho da conversa. */
+.chat-panel{position:relative}
+.copilot-widget{position:absolute;right:19px;bottom:76px;z-index:20;display:flex;align-items:flex-end;flex-direction:column;gap:10px}
+.copilot-fab{position:relative;display:grid;width:43px;height:43px;place-items:center;border:1px solid #c8d8f4;border-radius:50%;background:#fff;color:#2563eb;box-shadow:0 5px 18px rgba(23,48,87,.18);transition:transform .16s,background .16s,color .16s}
+.copilot-fab:hover{transform:translateY(-2px);background:#eff5ff}
+.copilot-fab.is-open{border-color:#2563eb;background:#2563eb;color:#fff}
+.copilot-fab:disabled{opacity:.35;cursor:not-allowed}
+.copilot-fab-indicator{position:absolute;top:1px;right:1px;width:9px;height:9px;border:2px solid #fff;border-radius:50%;background:#22c55e}
+.copilot-popover{position:absolute;right:0;bottom:55px;width:min(360px,calc(100vw - 100px));max-height:min(520px,calc(100vh - 180px));overflow:auto;padding:15px;border:1px solid #dfe7f2;border-radius:13px;background:#fff;color:#263650;box-shadow:0 16px 45px rgba(16,36,68,.2);animation:copilot-pop-in .14s ease-out}
+@keyframes copilot-pop-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+.copilot-popover-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.copilot-popover-title{display:flex;align-items:center;gap:9px}
+.copilot-title-icon{display:grid;width:32px;height:32px;place-items:center;border-radius:9px;background:#edf4ff;color:#2563eb}
+.copilot-popover-title>span:last-child{display:flex;flex-direction:column;gap:3px}
+.copilot-popover-title b{color:#1d2e49;font-size:12px}
+.copilot-popover-title small{color:#8a97aa;font-size:9px}
+.copilot-close,.copilot-suggestion-meta button{display:grid;width:28px;height:28px;place-items:center;border:0;border-radius:7px;background:transparent;color:#8290a5}
+.copilot-close:hover,.copilot-suggestion-meta button:hover{background:#f0f4fa;color:#33445e}
+.copilot-description{margin:12px 0;padding:0;color:#7c8aa0;font-size:10px;line-height:1.55}
+.copilot-empty{display:flex;align-items:center;gap:10px;padding:13px;border:1px dashed #d8e2f0;border-radius:9px;background:#f8faff;color:#8290a5;font-size:10px;line-height:1.5}
+.copilot-empty svg{flex-shrink:0;color:#4d7fd2}
+.copilot-suggestion{padding:12px;border:1px solid #dce7f7;border-radius:9px;background:#f8faff}
+.copilot-suggestion-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#7c8da6;font-size:9px}
+.copilot-suggestion>p{margin:8px 0 12px;color:#33445e;font-size:11px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.copilot-suggestion-actions{display:flex;gap:7px}
+.copilot-suggestion-actions>button:first-child{flex:1;padding:8px 10px;border:0;border-radius:7px;background:#e7efff;color:#2456a7;font-size:10px;font-weight:650}
+.copilot-suggestion-actions>button:first-child:hover{background:#d9e7ff}
+.copilot-suggestion-actions>button:disabled{opacity:.45;cursor:not-allowed}
+.copilot-suggestion-actions .copilot-copy{display:grid;width:34px;place-items:center;border:1px solid #dce5f1;border-radius:7px;background:#fff;color:#62748f}
+.copilot-generate{display:flex;width:100%;align-items:center;justify-content:center;gap:7px;margin-top:11px;padding:10px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:10px;font-weight:700}
+.copilot-generate:hover{background:#1d4ed8}
+.copilot-generate:disabled{opacity:.45;cursor:not-allowed}
+.copilot-footnote{display:block;margin-top:9px;color:#95a1b2;font-size:9px;line-height:1.45}
+.copilot-error{display:block;margin-top:8px;color:#b42332;font-size:9px;line-height:1.45}
+@media(max-width:600px){
+  .copilot-widget{right:12px;bottom:74px}
+  .copilot-fab{width:41px;height:41px}
+  .copilot-popover{width:min(340px,calc(100vw - 84px));max-height:65dvh}
+}
