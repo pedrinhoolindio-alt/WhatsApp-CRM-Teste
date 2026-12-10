@@ -19,7 +19,12 @@
     "data:backup": "node --import tsx scripts/data-backup.mjs backup",
     "data:verify": "node --import tsx scripts/data-backup.mjs verify",
     "data:restore": "node --import tsx scripts/data-backup.mjs restore",
-    "copilot:diagnose": "node --import tsx scripts/copilot-diagnostics.mjs"
+    "copilot:diagnose": "node --import tsx scripts/copilot-diagnostics.mjs",
+    "homolog:verificar": "node scripts/homolog.mjs verificar",
+    "homolog:iniciar": "node scripts/homolog.mjs iniciar",
+    "homolog:tunel": "node scripts/homolog.mjs tunel",
+    "homolog:totp": "node scripts/homolog.mjs totp",
+    "homolog:usuario": "node scripts/homolog.mjs usuario"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.1",
