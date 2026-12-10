@@ -50,7 +50,7 @@ export function ClientDetail({ client, user, members = [], onBack, onChat, chatD
   const stage = useMemo(() => furthestStage(mine, stages), [mine, stages]);
   const name = clientName(client);
   const email = mine.find(deal => deal.email)?.email;
-  const clientKey = client.phone?.replace(/\\D/g, '') || client.jid || client.id;
+  const clientKey = client.phone?.replace(/\D/g, '') || client.jid || client.id;
 
   return <section className="client-page">
     <div className="client-page-head">
@@ -99,5 +99,6 @@ export function ClientDetail({ client, user, members = [], onBack, onChat, chatD
           </li>)}</ol>}
       </div>
     </div>
+    <ActivitiesPanel clientKey={clientKey} clientName={name} clientDeals={mine.map(deal => ({ id: deal.id, course: deal.course, name: deal.name }))} currentUserId={user.id} members={members}/>
   </section>;
 }
