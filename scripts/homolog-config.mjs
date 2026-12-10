@@ -53,22 +53,33 @@ export function checkHomologEnv(vars, { repoRoot }) {
     errors.push('Preencha CRM_OWNER_TOTP_SECRET com o segredo gerado por "npm run homolog:totp".');
   }
 
-  const productionDefaults = {
-    CRM_DATA_DIR: path.join(repoRoot, 'data'),
-    CRM_MEDIA_DIR: path.join(repoRoot, 'data', 'media'),
-    WHATSAPP_AUTH_DIR: path.join(repoRoot, '.baileys_auth')
+  const protectedPaths = {
+    CRM_DATA_DIR: [path.join(repoRoot, 'data')],
+    CRM_MEDIA_DIR: [path.join(repoRoot, 'data')],
+    WHATSAPP_AUTH_DIR: [path.join(repoRoot, '.baileys_auth')]
   };
-  for (const [key, defaultPath] of Object.entries(productionDefaults)) {
+  for (const [key, protectedDirs] of Object.entries(protectedPaths)) {
     const dir = value(key);
     if (!dir) {
       errors.push(`Preencha ${key}: a homologação precisa de uma pasta própria, separada da produção.`);
-    } else if (samePath(dir, defaultPath, repoRoot)) {
-      errors.push(`${key} aponta para a pasta padrão (${defaultPath}). Use uma pasta só da homologação, como ./homolog/...`);
+      continue;
+    }
+    for (const protectedDir of protectedDirs) {
+      if (pathsOverlap(dir, protectedDir, repoRoot)) {
+        errors.push(`${key} aponta para dentro ou engloba uma pasta de produção (${protectedDir}). Use uma pasta isolada em ./homolog/...`);
+        break;
+      }
     }
   }
-  const dirs = ['CRM_DATA_DIR', 'WHATSAPP_AUTH_DIR'].map(value);
-  if (dirs[0] && dirs[1] && samePath(dirs[0], dirs[1], repoRoot)) {
-    errors.push('CRM_DATA_DIR e WHATSAPP_AUTH_DIR precisam ser pastas diferentes.');
+  const configuredDirs = ['CRM_DATA_DIR', 'CRM_MEDIA_DIR', 'WHATSAPP_AUTH_DIR']
+    .map(key => ({ key, dir: value(key) }))
+    .filter(item => item.dir);
+  for (let i = 0; i < configuredDirs.length; i++) {
+    for (let j = i + 1; j < configuredDirs.length; j++) {
+      if (pathsOverlap(configuredDirs[i].dir, configuredDirs[j].dir, repoRoot)) {
+        errors.push(`${configuredDirs[i].key} e ${configuredDirs[j].key} precisam usar pastas isoladas, sem sobreposição.`);
+      }
+    }
   }
 
   const backend = value('CRM_STORAGE_BACKEND') || 'legacy';
