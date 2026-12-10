@@ -1,21 +1,27 @@
-// Atividades do funil (PR 5 do novo layout): tarefas de follow-up e notas de cada negócio.
+// Notas e atividades do Cliente (PR 5 do novo layout, issue #128).
 //
 // - Dados em data/activities.json, com as regras dos outros stores: falha fechada, schema
-//   versionado, gravação atômica com fsync, 0600. Entra no backup de data/.
-// - Sem permissão nova: quem vê o negócio vê as atividades dele (canViewDeal); quem edita o
-//   negócio cria e muda as atividades (canEditDeal). Negócio fora do alcance = 404 auditado.
-// - Concorrência: PUT exige expectedVersion; versão velha = 409 com a atividade atual.
-// - Auditoria: activities.create, activities.update (nomes dos campos e "feita"),
-//   activities.cadence. Nunca grava o texto da nota nem o título.
-// - Nada é enviado ao cliente: a tarefa só lembra o atendente (handoff, seção 11).
-// - Não há exclusão: a tarefa é marcada como feita e a nota fica como registro.
+//   versionado, gravação atômica com fsync, 0600. Entra no backup e na restauração de data/.
+//   Separado de deals.json e das atribuições de conversa.
+// - Ligadas ao cliente (clientKey); o negócio é opcional e precisa ser do mesmo cliente.
+// - Acesso no servidor: quem já vê o cliente (contato/conversa visível, ou um negócio visível
+//   do mesmo telefone) vê e registra notas e atividades dele; o administrador geral vê tudo.
+//   Fora do alcance = 404 (sem revelar que existe), com `access.denied` quando há algo ali.
+// - Quem muda o quê: nota = autor ou administrador edita/exclui; tarefa = responsável (ou
+//   autor/administrador) conclui e reabre; autor ou administrador edita título, texto, prazo e
+//   responsável. Responsável precisa ser conta ativa.
+// - "Atrasada" não é gravada: a resposta traz `overdue`, calculado pelo prazo.
+// - Concorrência: PUT e DELETE exigem expectedVersion; versão velha = 409 com a atual.
+// - Auditoria fail-closed (intenção antes; sem auditoria = 503 sem efeito): activities.create,
+//   activities.update, activities.delete e activities.cadence. Nunca grava título nem texto.
+// - Nada é enviado ao cliente (handoff, seção 11).
 import { randomBytes } from 'node:crypto';
 import express from 'express';
 import { currentUser, type CrmUser } from '../../auth.js';
-import { canEditDeal, canViewDeal } from '../../domain/access-contract.js';
+import { canViewDeal } from '../../domain/access-contract.js';
 import {
-  ACTIVITY_KINDS, CADENCE, cadenceTasks, changedActivityFields, isActivityKind, isStoredActivity,
-  validateActivityPatch, validateNewActivity, type Activity
+  ACTIVITY_KINDS, CADENCE, cadenceTasks, changedActivityFields, isActivityKind, isClientKey, isOverdue, isStoredActivity,
+  sameClient, validateActivityPatch, validateNewActivity, type Activity
 } from '../../domain/activities.js';
 import type { Deal } from '../../domain/deals.js';
 import type { AuditLog } from '../../ops/audit-log.js';
@@ -64,9 +70,10 @@ export class ActivitiesStore {
     return this.items.size;
   }
   /** Grava primeiro no disco (uma gravação para o lote); a memória só muda se der certo. */
-  putAll(list: Activity[]) {
+  write(put: Activity[], remove: string[] = []) {
     const next = new Map(this.items);
-    for (const item of list) next.set(item.id, clone(item));
+    for (const item of put) next.set(item.id, clone(item));
+    for (const id of remove) next.delete(id);
     writeJsonAtomically(this.file, { version: ACTIVITIES_FILE_VERSION, activities: [...next.values()] });
     this.items = next;
   }
@@ -80,7 +87,7 @@ function versionOf(value: unknown): number | null {
   return Number.isSafeInteger(value) && (value as number) >= 1 ? (value as number) : null;
 }
 
-/** Ordem da lista: tarefas abertas por prazo (sem prazo no fim), depois o resto do mais novo ao mais velho. */
+/** Ordem da lista: tarefas pendentes por prazo (sem prazo no fim), depois o resto do mais novo ao mais velho. */
 function byAgenda(a: Activity, b: Activity): number {
   const openA = a.kind === 'task' && !a.doneAt;
   const openB = b.kind === 'task' && !b.doneAt;
@@ -89,131 +96,212 @@ function byAgenda(a: Activity, b: Activity): number {
   return b.createdAt.localeCompare(a.createdAt);
 }
 
-export function activityRoutes({ store, deals, audit, now = () => new Date() }: {
+type Step = { ok(d?: Record<string, unknown>): void; error(code: string): void };
+
+export function activityRoutes({ store, deals, audit, clientVisible, accountActive, now = () => new Date() }: {
   store: ActivitiesStore;
   deals: DealsStore;
   audit?: AuditLog;
+  /** O usuário já vê este cliente pelo contato ou por uma conversa (regras de /api/contacts). */
+  clientVisible: (user: CrmUser, clientKey: string) => boolean;
+  /** Conta ativa ou o administrador geral (lido na hora). */
+  accountActive: (id: string) => boolean;
   now?: () => Date;
 }) {
   const router = express.Router();
+  const isAdmin = (user: CrmUser) => actorOf(user).kind === 'admin';
 
-  /** Negócio visível, ou 404 (com auditoria se existe e está fora do alcance). */
-  function visibleDeal(id: string, res: express.Response, user: CrmUser, route: string): Deal | null {
-    const deal = deals.get(id);
-    if (!deal || !canViewDeal(actorOf(user), deal)) {
-      if (deal) auditDenied(audit, user, route, { type: 'deal', id });
-      res.status(404).json({ error: 'Negócio não encontrado.' });
-      return null;
-    }
-    return deal;
+  function canSeeClient(user: CrmUser, key: string): boolean {
+    if (isAdmin(user)) return true;
+    if (clientVisible(user, key)) return true;
+    const actor = actorOf(user);
+    return deals.list().some(deal => sameClient(key, deal.phone) && canViewDeal(actor, deal));
   }
 
-  function save(res: express.Response, list: Activity[], step: { ok(d?: Record<string, unknown>): void; error(code: string): void }, details: Record<string, unknown>) {
+  /** Há algo deste cliente no CRM? (só então a recusa vira linha de auditoria) */
+  function clientExists(key: string): boolean {
+    return store.list().some(item => item.clientKey === key) || deals.list().some(deal => sameClient(key, deal.phone));
+  }
+
+  function denyClient(res: express.Response, user: CrmUser, key: string, route: string) {
+    if (clientExists(key)) auditDenied(audit, user, route, { type: 'contact', id: key });
+    res.status(404).json({ error: 'Cliente não encontrado.' });
+  }
+
+  const view = (item: Activity) => ({ ...item, overdue: isOverdue(item, now()) });
+
+  function save(res: express.Response, step: Step, details: Record<string, unknown>, put: Activity[], remove: string[] = []) {
     try {
-      store.putAll(list);
+      store.write(put, remove);
     } catch {
       console.error('[CRM][activities] Falha ao gravar data/activities.json; nada foi alterado.');
       step.error('save_failed');
-      res.status(500).json({ error: 'Não foi possível salvar a atividade. Nada foi alterado.' });
+      res.status(500).json({ error: 'Não foi possível salvar. Nada foi alterado.' });
       return false;
     }
     step.ok(details);
     return true;
   }
 
+  /** Negócio opcional: precisa existir, ser visível e ser do mesmo cliente. */
+  function linkedDeal(raw: unknown, key: string, user: CrmUser, res: express.Response, route: string): { ok: true; deal: Deal | null } | { ok: false } {
+    if (raw === undefined || raw === null || raw === '') return { ok: true, deal: null };
+    if (typeof raw !== 'string') { res.status(400).json({ error: 'Negócio inválido.' }); return { ok: false }; }
+    const deal = deals.get(raw);
+    if (!deal || !canViewDeal(actorOf(user), deal)) {
+      if (deal) auditDenied(audit, user, route, { type: 'deal', id: raw });
+      res.status(404).json({ error: 'Negócio não encontrado.' });
+      return { ok: false };
+    }
+    if (!sameClient(key, deal.phone)) { res.status(400).json({ error: 'Este negócio não é deste cliente.' }); return { ok: false }; }
+    return { ok: true, deal };
+  }
+
+  /** Responsável da tarefa: quem cria por padrão; outra pessoa só se for conta ativa. */
+  function assigneeOf(raw: unknown, user: CrmUser, res: express.Response): { ok: true; id: string | null } | { ok: false } {
+    if (raw === undefined) return { ok: true, id: user.id };
+    if (raw === null) return { ok: true, id: null };
+    if (typeof raw !== 'string' || !raw) { res.status(400).json({ error: 'Responsável inválido.' }); return { ok: false }; }
+    if (raw !== user.id && !accountActive(raw)) { res.status(400).json({ error: 'Responsável não é uma conta ativa.' }); return { ok: false }; }
+    return { ok: true, id: raw };
+  }
+
   router.get('/api/activities', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const user = currentUser(req);
-    const actor = actorOf(user);
-    const dealId = typeof req.query.dealId === 'string' ? req.query.dealId : '';
-    if (dealId && !visibleDeal(dealId, res, user, 'activities.list')) return;
-    const visible = new Map(deals.list().filter(deal => canViewDeal(actor, deal)).map(deal => [deal.id, deal]));
-    const activities = store.list().filter(item => visible.has(item.dealId) && (!dealId || item.dealId === dealId)).sort(byAgenda);
+    const client = typeof req.query.client === 'string' ? req.query.client : '';
+    if (client && (!isClientKey(client) || !canSeeClient(user, client))) return denyClient(res, user, client, 'activities.list');
+    const seen = new Map<string, boolean>();
+    const visible = (key: string) => { if (!seen.has(key)) seen.set(key, canSeeClient(user, key)); return seen.get(key)!; };
+    const activities = store.list().filter(item => (client ? item.clientKey === client : visible(item.clientKey))).sort(byAgenda).map(view);
     return res.json({ activities, cadence: CADENCE, kinds: ACTIVITY_KINDS });
   });
 
-  router.post('/api/deals/:id/activities', (req, res) => {
+  router.post('/api/clients/:key/activities', (req, res) => {
     const user = currentUser(req);
-    const deal = visibleDeal(String(req.params.id ?? ''), res, user, 'activities.create');
-    if (!deal) return;
-    if (!canEditDeal(actorOf(user), deal)) return res.status(403).json({ error: 'Sua conta só vê este negócio; registrar atividade pede outra permissão.' });
+    const key = String(req.params.key ?? '');
+    if (!isClientKey(key) || !canSeeClient(user, key)) return denyClient(res, user, key, 'activities.create');
     const kind = req.body?.kind;
     if (!isActivityKind(kind)) return res.status(400).json({ error: 'Tipo de atividade desconhecido.' });
     const checked = validateNewActivity(req.body, kind);
     if (!checked.ok) return res.status(400).json({ error: checked.error });
+    const link = linkedDeal(req.body?.dealId, key, user, res, 'activities.create');
+    if (!link.ok) return;
+    let assigneeId: string | null = null;
+    if (kind === 'task') {
+      const assignee = assigneeOf(req.body?.assigneeId, user, res);
+      if (!assignee.ok) return;
+      assigneeId = assignee.id;
+    } else if (req.body?.assigneeId !== undefined && req.body?.assigneeId !== null) {
+      return res.status(400).json({ error: 'Nota não tem responsável.' });
+    }
     if (store.size() >= MAX_ACTIVITIES) return res.status(507).json({ error: 'Limite de atividades do arquivo atingido. Fale com o administrador.' });
     const at = now().toISOString();
     const activity: Activity = {
-      ...checked.value, id: newActivityId(), dealId: deal.id, kind, cadenceStep: null, doneAt: null, doneBy: null,
-      version: 1, createdAt: at, createdBy: user.id, updatedAt: at
+      ...checked.value, id: newActivityId(), clientKey: key, dealId: link.deal?.id ?? null, assigneeId, kind, cadenceStep: null,
+      doneAt: null, doneBy: null, version: 1, createdAt: at, createdBy: user.id, updatedAt: at
     };
     const step = beginAudit(audit, res, user, { action: 'activities.create', target: { type: 'activity', id: activity.id } });
     if (!step) return;
-    if (!save(res, [activity], step, { kind })) return;
-    return res.status(201).json({ activity });
+    if (!save(res, step, { kind }, [activity])) return;
+    return res.status(201).json({ activity: view(activity) });
   });
 
-  router.post('/api/deals/:id/cadence', (req, res) => {
+  router.post('/api/clients/:key/cadence', (req, res) => {
     const user = currentUser(req);
-    const deal = visibleDeal(String(req.params.id ?? ''), res, user, 'activities.cadence');
-    if (!deal) return;
-    if (!canEditDeal(actorOf(user), deal)) return res.status(403).json({ error: 'Sua conta só vê este negócio; criar a cadência pede outra permissão.' });
+    const key = String(req.params.key ?? '');
+    if (!isClientKey(key) || !canSeeClient(user, key)) return denyClient(res, user, key, 'activities.cadence');
+    const link = linkedDeal(req.body?.dealId, key, user, res, 'activities.cadence');
+    if (!link.ok) return;
+    const assignee = assigneeOf(req.body?.assigneeId, user, res);
+    if (!assignee.ok) return;
     const rawStart = req.body?.start;
     let start = now();
     if (rawStart !== undefined && rawStart !== null && rawStart !== '') {
       if (typeof rawStart !== 'string' || Number.isNaN(Date.parse(rawStart)) || !/(Z|[+-]\d{2}:\d{2})$/.test(rawStart)) return res.status(400).json({ error: 'Início da cadência inválido.' });
       start = new Date(rawStart);
     }
-    // Uma cadência aberta por negócio: só cria outra depois que todas as tarefas da anterior foram feitas.
-    const open = store.list().filter(item => item.dealId === deal.id && item.cadenceStep !== null && !item.doneAt);
-    if (open.length) return res.status(409).json({ error: 'Este negócio já tem uma cadência em andamento.', code: 'cadence_open', activities: open.sort(byAgenda) });
+    const dealId = link.deal?.id ?? null;
+    // Uma cadência em andamento por cliente e negócio: outra só depois de concluir a anterior.
+    const open = store.list().filter(item => item.clientKey === key && item.dealId === dealId && item.cadenceStep !== null && !item.doneAt);
+    if (open.length) return res.status(409).json({ error: 'Já existe uma cadência em andamento para este cliente.', code: 'cadence_open', activities: open.sort(byAgenda).map(view) });
     if (store.size() + CADENCE.length > MAX_ACTIVITIES) return res.status(507).json({ error: 'Limite de atividades do arquivo atingido. Fale com o administrador.' });
     const at = now().toISOString();
     const created: Activity[] = cadenceTasks(start).map(task => ({
-      ...task, id: newActivityId(), dealId: deal.id, kind: 'task', doneAt: null, doneBy: null,
+      ...task, id: newActivityId(), clientKey: key, dealId, assigneeId: assignee.id, kind: 'task', doneAt: null, doneBy: null,
       version: 1, createdAt: at, createdBy: user.id, updatedAt: at
     }));
-    const step = beginAudit(audit, res, user, { action: 'activities.cadence', target: { type: 'deal', id: deal.id } });
+    const step = beginAudit(audit, res, user, { action: 'activities.cadence', target: { type: 'contact', id: key } });
     if (!step) return;
-    if (!save(res, created, step, { kind: 'task' })) return;
-    return res.status(201).json({ activities: created });
+    if (!save(res, step, { kind: 'task' }, created)) return;
+    return res.status(201).json({ activities: created.map(view) });
   });
+
+  /** Atividade visível, ou 404 (com auditoria quando existe). */
+  function visibleActivity(req: express.Request, res: express.Response, user: CrmUser, route: string): Activity | null {
+    const id = String(req.params.id ?? '');
+    const activity = store.get(id);
+    if (!activity || !canSeeClient(user, activity.clientKey)) {
+      if (activity) auditDenied(audit, user, route, { type: 'activity', id });
+      res.status(404).json({ error: 'Atividade não encontrada.' });
+      return null;
+    }
+    return activity;
+  }
 
   router.put('/api/activities/:id', (req, res) => {
     const user = currentUser(req);
-    const id = String(req.params.id ?? '');
-    const activity = store.get(id);
-    const deal = activity ? deals.get(activity.dealId) : undefined;
-    const actor = actorOf(user);
-    if (!activity || !deal || !canViewDeal(actor, deal)) {
-      if (activity) auditDenied(audit, user, 'activities.update', { type: 'activity', id });
-      return res.status(404).json({ error: 'Atividade não encontrada.' });
-    }
-    if (!canEditDeal(actor, deal)) return res.status(403).json({ error: 'Sua conta só vê este negócio; mudar a atividade pede outra permissão.' });
+    const activity = visibleActivity(req, res, user, 'activities.update');
+    if (!activity) return;
     const expected = versionOf(req.body?.expectedVersion);
     if (expected === null) return res.status(400).json({ error: 'Informe expectedVersion.' });
-    if (expected !== activity.version) return res.status(409).json({ error: 'A atividade mudou desde que você abriu. Confira e tente de novo.', code: 'stale_version', activity });
+    if (expected !== activity.version) return res.status(409).json({ error: 'A atividade mudou desde que você abriu. Confira e tente de novo.', code: 'stale_version', activity: view(activity) });
+    const author = activity.createdBy === user.id || isAdmin(user);
     const checked = validateActivityPatch(req.body?.fields ?? {}, activity.kind);
     if (!checked.ok) return res.status(400).json({ error: checked.error });
     const changed: string[] = changedActivityFields(activity, checked.value);
+    let assigneeId = activity.assigneeId;
+    if (req.body && 'assigneeId' in req.body) {
+      if (activity.kind !== 'task') return res.status(400).json({ error: 'Nota não tem responsável.' });
+      const assignee = assigneeOf(req.body.assigneeId, user, res);
+      if (!assignee.ok) return;
+      if (assignee.id !== activity.assigneeId) { assigneeId = assignee.id; changed.push('assigneeId'); }
+    }
+    if (changed.length && !author) return res.status(403).json({ error: 'Só quem criou (ou o administrador) edita os dados principais.' });
     let doneAt = activity.doneAt;
     let doneBy = activity.doneBy;
     const done = req.body?.done;
     if (done !== undefined) {
       if (typeof done !== 'boolean') return res.status(400).json({ error: 'done precisa ser verdadeiro ou falso.' });
-      if (activity.kind !== 'task') return res.status(400).json({ error: 'Só tarefa pode ser marcada como feita.' });
+      if (activity.kind !== 'task') return res.status(400).json({ error: 'Só tarefa pode ser concluída.' });
       if (done && !activity.doneAt) { doneAt = now().toISOString(); doneBy = user.id; }
       if (!done && activity.doneAt) { doneAt = null; doneBy = null; }
     }
     const doneChanged = doneAt !== activity.doneAt;
-    if (changed.length === 0 && !doneChanged) return res.json({ ok: true, unchanged: true, activity });
-    const next: Activity = { ...activity, ...checked.value, doneAt, doneBy, version: activity.version + 1, updatedAt: now().toISOString() };
-    const step = beginAudit(audit, res, user, { action: 'activities.update', target: { type: 'activity', id } });
+    if (doneChanged && !author && activity.assigneeId !== user.id) return res.status(403).json({ error: 'Só o responsável, quem criou ou o administrador conclui ou reabre esta tarefa.' });
+    if (changed.length === 0 && !doneChanged) return res.json({ ok: true, unchanged: true, activity: view(activity) });
+    const next: Activity = { ...activity, ...checked.value, assigneeId, doneAt, doneBy, version: activity.version + 1, updatedAt: now().toISOString() };
+    const step = beginAudit(audit, res, user, { action: 'activities.update', target: { type: 'activity', id: activity.id } });
     if (!step) return;
     const details: Record<string, unknown> = { changed };
     if (doneChanged) details.done = doneAt !== null;
-    if (!save(res, [next], step, details)) return;
-    return res.json({ ok: true, unchanged: false, activity: next });
+    if (!save(res, step, details, [next])) return;
+    return res.json({ ok: true, unchanged: false, activity: view(next) });
+  });
+
+  router.delete('/api/activities/:id', (req, res) => {
+    const user = currentUser(req);
+    const activity = visibleActivity(req, res, user, 'activities.delete');
+    if (!activity) return;
+    if (activity.kind !== 'note') return res.status(400).json({ error: 'Tarefa não é excluída: conclua a tarefa.' });
+    if (activity.createdBy !== user.id && !isAdmin(user)) return res.status(403).json({ error: 'Só quem escreveu a nota (ou o administrador) pode excluí-la.' });
+    const expected = versionOf(req.body?.expectedVersion);
+    if (expected === null) return res.status(400).json({ error: 'Informe expectedVersion.' });
+    if (expected !== activity.version) return res.status(409).json({ error: 'A nota mudou desde que você abriu. Confira e tente de novo.', code: 'stale_version', activity: view(activity) });
+    const step = beginAudit(audit, res, user, { action: 'activities.delete', target: { type: 'activity', id: activity.id } });
+    if (!step) return;
+    if (!save(res, step, { kind: 'note' }, [], [activity.id])) return;
+    return res.json({ ok: true });
   });
 
   return router;

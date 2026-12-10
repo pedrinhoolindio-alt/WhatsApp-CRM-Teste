@@ -55,9 +55,10 @@ export const AUDIT_ACTIONS = [
   'deals.create',
   'deals.update',
   'deals.stage',
-  // Atividades do funil (PR 5 do novo layout): tarefas de follow-up e notas.
+  // Notas e atividades do Cliente (PR 5 do novo layout, issue #128).
   'activities.create',
   'activities.update',
+  'activities.delete',
   'activities.cadence'
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

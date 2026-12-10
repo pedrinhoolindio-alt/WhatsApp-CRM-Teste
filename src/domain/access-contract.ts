@@ -408,10 +408,11 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/deals': { access: 'scoped', rule: 'canCreateDeal; responsável = quem cria, ou outra conta ativa com deals.manage' },
   'PUT /api/deals/:id': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); fora do alcance = 404; troca de responsável exige deals.manage' },
   'POST /api/deals/:id/stage': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); fora do alcance = 404' },
-  'GET /api/activities': { access: 'scoped', rule: 'só atividades de negócios visíveis (canViewDeal); dealId fora do alcance = 404' },
-  'POST /api/deals/:id/activities': { access: 'scoped', rule: 'canEditDeal no negócio; fora do alcance = 404' },
-  'POST /api/deals/:id/cadence': { access: 'scoped', rule: 'canEditDeal no negócio; uma cadência aberta por negócio (409)' },
-  'PUT /api/activities/:id': { access: 'scoped', rule: 'canEditDeal no negócio da atividade e expectedVersion (409); fora do alcance = 404' }
+  'GET /api/activities': { access: 'scoped', rule: 'só de clientes visíveis (contato/conversa ou negócio visível do mesmo telefone); ?client fora do alcance = 404' },
+  'POST /api/clients/:key/activities': { access: 'scoped', rule: 'cliente visível; negócio opcional visível e do mesmo cliente; responsável = conta ativa' },
+  'POST /api/clients/:key/cadence': { access: 'scoped', rule: 'cliente visível; uma cadência em andamento por cliente e negócio (409)' },
+  'PUT /api/activities/:id': { access: 'scoped', rule: 'cliente visível + expectedVersion (409); dados: autor ou admin; concluir/reabrir: responsável, autor ou admin' },
+  'DELETE /api/activities/:id': { access: 'scoped', rule: 'só nota; autor ou admin; expectedVersion (409); fora do alcance = 404' }
 });
 
 /** all: todo socket autenticado. admin: só o administrador. conversation: quem tem acesso full. */
