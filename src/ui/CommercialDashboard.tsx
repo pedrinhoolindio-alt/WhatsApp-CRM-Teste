@@ -23,7 +23,7 @@ function countLabel(value: number) {
   return new Intl.NumberFormat('pt-BR').format(value);
 }
 
-export function CommercialDashboard() {
+export function CommercialDashboard({ members = [] }: { members?: Array<{ id: string; name: string }> }) {
   const [deals, setDeals] = useState<Deal[]>([]);
   const [stages, setStages] = useState<Stage[]>([]);
   const [origins, setOrigins] = useState<Origin[]>([]);
@@ -59,16 +59,20 @@ export function CommercialDashboard() {
     });
     const byCourse = new Map<string, number>();
     const byOrigin = new Map<string, number>();
+    const byOwner = new Map<string, number>();
     for (const deal of deals) {
       const course = deal.course?.trim() || 'Curso não informado';
       byCourse.set(course, (byCourse.get(course) || 0) + 1);
       byOrigin.set(deal.origin, (byOrigin.get(deal.origin) || 0) + 1);
+      const owner = deal.ownerId ?? 'unassigned';
+      byOwner.set(owner, (byOwner.get(owner) || 0) + 1);
     }
     const maxStage = Math.max(1, ...byStage.map(item => item.count));
     const originRows = [...byOrigin.entries()].map(([id, count]) => ({ label: origins.find(item => item.id === id)?.label ?? id, count })).sort((a,b) => b.count-a.count);
     const courseRows = [...byCourse.entries()].map(([label,count]) => ({label,count})).sort((a,b) => b.count-a.count).slice(0,5);
-    return { confirmed, open, pending: pending.length, overdue: overdue.length, conversion, byStage, maxStage, originRows, courseRows };
-  }, [deals, stages, origins, activities]);
+    const ownerRows = [...byOwner.entries()].map(([id,count]) => ({ label: id === 'unassigned' ? 'Sem responsável' : members.find(member => member.id === id)?.name ?? 'Atendente', count })).sort((a,b) => b.count-a.count).slice(0,8);
+    return { confirmed, open, pending: pending.length, overdue: overdue.length, conversion, byStage, maxStage, originRows, courseRows, ownerRows };
+  }, [deals, stages, origins, activities, members]);
 
   return <section className="commercial-dashboard" aria-label="Indicadores comerciais">
     <div className="commercial-head">
@@ -96,6 +100,10 @@ export function CommercialDashboard() {
         <section className="commercial-card">
           <div className="commercial-card-title"><div><h3>Origem dos leads</h3><p>Distribuição por canal de entrada</p></div><Users size={18}/></div>
           {metrics.originRows.length ? metrics.originRows.map(item => <div className="commercial-rank" key={item.label}><span>{item.label}</span><b>{countLabel(item.count)}</b></div>) : <p className="commercial-empty">Sem origens registradas.</p>}
+        </section>
+        <section className="commercial-card">
+          <div className="commercial-card-title"><div><h3>Negócios por atendente</h3><p>Responsável atual de cada oportunidade</p></div><Users size={18}/></div>
+          {metrics.ownerRows.length ? metrics.ownerRows.map(item => <div className="commercial-rank" key={item.label}><span>{item.label}</span><b>{countLabel(item.count)}</b></div>) : <p className="commercial-empty">Sem responsáveis registrados.</p>}
         </section>
         <section className="commercial-card commercial-followup">
           <div className="commercial-card-title"><div><h3>Acompanhamento</h3><p>Atividades registradas no CRM</p></div><Clock3 size={18}/></div>
