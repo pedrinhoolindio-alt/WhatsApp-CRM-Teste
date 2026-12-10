@@ -9,6 +9,7 @@ import { OWNER_ENV, TEST_OWNER } from './helpers/owner.mjs';
 import { DEAL_STAGES, DEAL_ORIGINS, validateNewDeal, validateDealPatch, changedDealFields, isStoredDeal } from '../src/domain/deals.ts';
 import { canCreateDeal, canEditDeal, canSetDealOwner, canViewDeal, normalizePermissions, userActor } from '../src/domain/access-contract.ts';
 import { readDealsFile } from '../src/crm/routes/deals.ts';
+import { createBackup, verifyBackup, restoreBackup } from '../src/ops/data-backup.ts';
 
 const NO_TOTP = { CRM_OWNER_EMAIL: OWNER_ENV.CRM_OWNER_EMAIL, CRM_OWNER_NAME: OWNER_ENV.CRM_OWNER_NAME, CRM_OWNER_PASSWORD_HASH: OWNER_ENV.CRM_OWNER_PASSWORD_HASH };
 const ADMIN = { kind: 'admin', id: 'owner' };
@@ -213,5 +214,34 @@ describe('funil: rotas no servidor real', () => {
     await assert.rejects(() => startServer({ workDir, env: { NODE_ENV: 'test', ...NO_TOTP } }), /corrompido/);
     fs.writeFileSync(file(), saved, { mode: 0o600 });
     srv = await startServer({ workDir, env: { NODE_ENV: 'test', ...NO_TOTP } });
+  });
+
+  test('backup de data/: deals.json entra, é conferido e volta igual numa restauração', async () => {
+    owner = await login(TEST_OWNER.email, TEST_OWNER.password);
+    const before = await json(await call(owner, 'GET', '/api/deals'));
+    assert.ok(before.deals.length >= 2);
+    const backupRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-funil-backup-'));
+    const restoredWork = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-funil-restaurado-'));
+    let restoredSrv;
+    try {
+      const backupDir = path.join(backupRoot, 'copia');
+      const manifest = createBackup({ dataDir: path.join(workDir, 'data'), target: backupDir });
+      const entry = manifest.files.find(f => f.path === 'deals.json');
+      assert.ok(entry, 'deals.json está no manifest');
+      assert.equal(entry.size, fs.statSync(file()).size);
+      assert.deepEqual(verifyBackup(backupDir).problems, []);
+      restoreBackup({ backupDir, dataDir: path.join(restoredWork, 'data') });
+      assert.equal(fs.readFileSync(path.join(restoredWork, 'data', 'deals.json'), 'utf8'), fs.readFileSync(file(), 'utf8'));
+      restoredSrv = await startServer({ workDir: restoredWork, env: { NODE_ENV: 'test', ...NO_TOTP } });
+      const res = await fetch(restoredSrv.base + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: TEST_OWNER.email, password: TEST_OWNER.password }) });
+      assert.equal(res.status, 200);
+      const cookie = res.headers.get('set-cookie').split(';')[0];
+      const after = await json(await fetch(restoredSrv.base + '/api/deals', { headers: { cookie } }));
+      assert.deepEqual(after.deals, before.deals, 'o servidor restaurado lê os mesmos negócios');
+    } finally {
+      await restoredSrv?.stop();
+      fs.rmSync(backupRoot, { recursive: true, force: true });
+      fs.rmSync(restoredWork, { recursive: true, force: true });
+    }
   });
 });
