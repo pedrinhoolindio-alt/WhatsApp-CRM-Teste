@@ -30,7 +30,7 @@ function makeEnv({ chunks = [Buffer.from('jpeg')], maxBytes = 1024, failPersist 
 }
 
 const textItem = (id, text, extra = {}) => ({ key: { remoteJid: JID, id, fromMe: false }, messageTimestamp: now(), message: { conversation: text }, ...extra });
-const imageItem = id => ({ key: { remoteJid: JID, id, fromMe: false }, messageTimestamp: now(), message: { imageMessage: { mimetype: 'image/jpeg', caption: 'foto' } } });
+const imageItem = (id, fileLength) => ({ key: { remoteJid: JID, id, fromMe: false }, messageTimestamp: now(), message: { imageMessage: { mimetype: 'image/jpeg', caption: 'foto', ...(fileLength === undefined ? {} : { fileLength }) } } });
 
 describe('mensagens recebidas', () => {
   test('texto cria conversa, contato e emite whatsapp:message; repetição é ignorada', async () => {
@@ -67,6 +67,15 @@ describe('mensagens recebidas', () => {
     assert.deepEqual(env.events.map(e => e.event), ['whatsapp:message', 'whatsapp:message-updated']);
     await env.processIncomingMessage(imageItem('IMG'), 'notify', {});
     assert.equal(env.downloads(), 1);
+  });
+
+  test('fileLength declarado acima do limite é recusado antes de chamar o Baileys', async () => {
+    const env = makeEnv({ maxBytes: 1000 });
+    await env.processIncomingMessage(imageItem('BIGDECL', 2000), 'notify', {});
+    assert.equal(env.downloads(), 0);
+    assert.equal(env.mediaFiles.size, 0);
+    assert.deepEqual(fs.readdirSync(env.dir), []);
+    assert.match(env.conversations.get(JID).messages[0].attachmentError, /Não foi possível baixar/);
   });
 
   test('anexo acima do limite: não salva arquivo e marca erro na mensagem', async () => {
