@@ -70,12 +70,12 @@ export function sanitizeIncomingFilename(value: unknown, fallback: string): stri
   const raw = typeof value === 'string' && value.trim() ? value : fallback;
   const leaf = raw.replace(/\\/g, '/').split('/').pop() || fallback;
   const cleaned = leaf
-    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/[<>:"|?*]/g, '_')
     .replace(/^\.+/, '')
-    .trim()
-    .slice(0, 120);
-  return cleaned || fallback;
+    .trim();
+  const truncated = Array.from(cleaned).slice(0, 120).join('');
+  return truncated || fallback;
 }
 
 export function normalizeIncomingMimeType(value: unknown, kind: MediaKind): string {
@@ -124,7 +124,7 @@ export function extensionForIncomingMedia(kind: MediaKind, mimetype: string, ori
   return mimeExtensions[mimetype] || '.bin';
 }
 
-export function getIncomingMediaDescriptor(message: any): { kind: MediaKind; originalName: string; mimetype: string; extension: string } | null {
+export function getIncomingMediaDescriptor(message: any): { kind: MediaKind; originalName: string; mimetype: string; extension: string; fileLength?: number } | null {
   const content = unwrapMessage(message);
   const candidates: Array<{ key: string; kind: MediaKind }> = [
     { key: 'imageMessage', kind: 'image' },
@@ -156,7 +156,8 @@ export function getIncomingMediaDescriptor(message: any): { kind: MediaKind; ori
     kind: candidate.kind,
     originalName,
     mimetype,
-    extension: extensionForIncomingMedia(candidate.kind, mimetype, originalName)
+    extension: extensionForIncomingMedia(candidate.kind, mimetype, originalName),
+    ...(typeof media.fileLength === 'number' && Number.isFinite(media.fileLength) && media.fileLength >= 0 ? { fileLength: media.fileLength } : {})
   };
 }
 
