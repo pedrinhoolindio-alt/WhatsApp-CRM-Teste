@@ -437,7 +437,7 @@ button.module-kpi:hover{transform:translateY(-2px);border-color:#b7cdf5;box-shad
 .contact-edit-input{border:1px solid #dce4ef!important;border-radius:7px!important;background:#f8faff!important;color:#33445e!important}
 .contact-edit-actions button{border:1px solid #dce5f1;background:#f8faff;color:#45607f}
 .contact-edit-actions button:last-child,.new-contact-submit{border-color:#2563eb;background:#2563eb;color:#fff}
-.visual-preview-banner{position:relative;z-index:2;display:flex;align-items:center;gap:10px;margin:10px 20px 0;padding:9px 13px;border:1px solid #f2d28a;border-radius:9px;background:#fff8e7;color:#79540b;box-shadow:0 2px 8px #17243a08;font-size:11px}
+.visual-preview-banner{position:fixed;top:12px;left:268px;right:20px;z-index:100;display:flex;align-items:center;gap:10px;margin:0;padding:9px 13px;border:1px solid #f2d28a;border-radius:9px;background:#fff8e7;color:#79540b;box-shadow:0 2px 8px #17243a08;font-size:11px}
 .visual-preview-banner strong{white-space:nowrap;font-size:11px}
 .visual-preview-banner span{opacity:.9}
 @media(max-width:1180px){
@@ -448,10 +448,11 @@ button.module-kpi:hover{transform:translateY(-2px);border-color:#b7cdf5;box-shad
   .module-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:820px){
+  .visual-preview-banner{left:84px;right:12px;top:8px}
   .sidebar{width:70px;flex-basis:70px;padding:18px 8px}
   .brand{justify-content:center;padding:0 0 24px}
-  .brand>div:last-child,.profile-row,.side-label,.nav-item:not(.selected),.side-bottom .connection-card,.user-footer>div:nth-child(2){display:none}
-  .nav-item{justify-content:center;padding:12px 0;font-size:0}
+  .brand>div:last-child,.profile-row,.side-label,.side-bottom .connection-card,.user-footer>div:nth-child(2){display:none}
+  .nav-item{display:flex;justify-content:center;padding:12px 0;font-size:0}
   .nav-item svg{width:19px;height:19px}
   .nav-count{display:none}
   .user-footer{justify-content:center}
@@ -461,6 +462,7 @@ button.module-kpi:hover{transform:translateY(-2px);border-color:#b7cdf5;box-shad
   .module-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:600px){
+  .visual-preview-banner{left:68px;right:8px;top:6px;padding:7px 9px;font-size:9px}
   .sidebar{width:58px;flex-basis:58px}
   .main-panel{padding:13px 9px 9px}
   .topbar{align-items:flex-start}
