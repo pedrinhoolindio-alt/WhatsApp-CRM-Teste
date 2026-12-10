@@ -399,3 +399,5 @@ button.module-kpi:hover{border-color:var(--primary);transform:translateY(-1px)}
   .sidebar-collapsed .sidebar{width:58px;padding-left:7px;padding-right:7px}
   .sidebar-collapsed .sidebar-toggle{right:-2px}
 }
+.app-shell:not(.sidebar-collapsed) .brand{padding-left:2px;padding-right:0;gap:10px}
+.app-shell:not(.sidebar-collapsed) .brand strong{font-size:18px}

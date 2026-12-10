@@ -159,7 +159,9 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [showContacts, setShowContacts] = useState(false);
   const [showKanban, setShowKanban] = useState(false);
   const [activeModule, setActiveModule] = useState<UiModule>('conversations');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // Barra lateral retrátil; a preferência fica só neste navegador (não é dado do CRM).
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof localStorage !== 'undefined' && localStorage.getItem('crm-sidebar-collapsed') === '1');
+  useEffect(() => { try { localStorage.setItem('crm-sidebar-collapsed', sidebarCollapsed ? '1' : '0'); } catch { /* sem armazenamento: só não lembra */ } }, [sidebarCollapsed]);
   const [draggedKanbanId, setDraggedKanbanId] = useState('');
   const [kanbanDropTarget, setKanbanDropTarget] = useState<KanbanStage | null>(null);
   const [kanbanBusy, setKanbanBusy] = useState(false);
@@ -724,9 +726,9 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   }
 
   return (
-    <div className="app-shell">
+    <div className={"app-shell" + (sidebarCollapsed ? " sidebar-collapsed" : "")}>
       <aside className="sidebar">
-        <div className="brand"><div className="brand-icon"><MessageCircle size={20}/></div><div><strong>Conversa<span>CRM</span></strong><small>FACULDADE SENAC</small></div></div>
+        <div className="brand"><div className="brand-icon"><MessageCircle size={20}/></div><div className="brand-copy"><strong>Conversa<span>CRM</span></strong><small>FACULDADE SENAC</small></div><button type="button" className="sidebar-toggle" onClick={() => setSidebarCollapsed(value => !value)} aria-label={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'} aria-expanded={!sidebarCollapsed} title={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}>{sidebarCollapsed ? <PanelLeftOpen size={17}/> : <PanelLeftClose size={17}/>}</button></div>
         <nav className="side-nav" aria-label="Menu principal">
           {navItems.filter(item => moduleAllowed(user, item.id)).map(({ id, label, Icon, count }) => (
             <button key={id} title={label} className={"nav-item " + (activeModule === id || (id === 'businesses' && activeModule === 'kanban') ? "selected" : "")} aria-current={activeModule === id ? 'page' : undefined} onClick={() => { navigateModule(id); if (id === 'contacts') openContacts(); }}>
