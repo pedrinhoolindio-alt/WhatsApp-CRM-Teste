@@ -407,7 +407,11 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'GET /api/deals': { access: 'scoped', rule: 'canViewDeal: os próprios; todos com deals.view_all' },
   'POST /api/deals': { access: 'scoped', rule: 'canCreateDeal; responsável = quem cria, ou outra conta ativa com deals.manage' },
   'PUT /api/deals/:id': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); fora do alcance = 404; troca de responsável exige deals.manage' },
-  'POST /api/deals/:id/stage': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); fora do alcance = 404' }
+  'POST /api/deals/:id/stage': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); fora do alcance = 404' },
+  'GET /api/activities': { access: 'scoped', rule: 'só atividades de negócios visíveis (canViewDeal); dealId fora do alcance = 404' },
+  'POST /api/deals/:id/activities': { access: 'scoped', rule: 'canEditDeal no negócio; fora do alcance = 404' },
+  'POST /api/deals/:id/cadence': { access: 'scoped', rule: 'canEditDeal no negócio; uma cadência aberta por negócio (409)' },
+  'PUT /api/activities/:id': { access: 'scoped', rule: 'canEditDeal no negócio da atividade e expectedVersion (409); fora do alcance = 404' }
 });
 
 /** all: todo socket autenticado. admin: só o administrador. conversation: quem tem acesso full. */

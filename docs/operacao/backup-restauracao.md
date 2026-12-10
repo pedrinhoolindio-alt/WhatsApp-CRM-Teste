@@ -9,7 +9,7 @@ Esta preparação é testada em `tests/f16-backup.test.mjs`. Ela ainda não agen
 | `contacts.json`, `conversation-assignments.json`, `media-index.json` | Sessão do WhatsApp: `WHATSAPP_AUTH_DIR`, qualquer pasta `.baileys_auth` e qualquer pasta com `creds.json` |
 | `media/` (anexos) | Temporários e travas: `*.tmp`, `*.part`, `*.lock` |
 | `planilhas-espelho.json`, `owner-totp.json` | Anexos em `CRM_MEDIA_DIR` fora de `data/` (o comando avisa) |
-| `deals.json` (funil de negócios; restauração conferida em `tests/funil-negocios.test.mjs`) e qualquer outro arquivo da raiz de `data/` | |
+| `deals.json` e `activities.json` (funil de negócios e atividades; restauração conferida em `tests/funil-negocios.test.mjs`) e qualquer outro arquivo da raiz de `data/` | |
 
 A sessão do WhatsApp dá acesso à conta. Ela não vai para o backup comum. Depois de uma restauração, conecte o WhatsApp de novo pelo QR Code.
 

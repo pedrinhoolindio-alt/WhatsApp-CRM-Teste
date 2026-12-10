@@ -51,6 +51,7 @@ import { auditRoutes } from './src/ops/audit-routes.js';
 import { kanbanMigrationRoutes } from './src/crm/routes/kanban-migration.js';
 import { SettingsStore, settingsRoutes } from './src/crm/routes/settings.js';
 import { DealsStore, dealRoutes } from './src/crm/routes/deals.js';
+import { ActivitiesStore, activityRoutes } from './src/crm/routes/activities.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canAssign } from './src/domain/access-contract.js';
 import { createQueuedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
@@ -912,6 +913,9 @@ app.get('/api/users', requireAuth, (req, res) => {
 // Funil comercial do Senac (PR 2 do novo layout): negócios/leads com as 7 etapas, em data/deals.json.
 const dealsStore = new DealsStore(path.join(DATA_DIR, 'deals.json'));
 app.use(dealRoutes({ store: dealsStore, audit: auditLog, ownerExists: id => assignableUser(id) !== null }));
+// Atividades do funil (PR 5): tarefas de follow-up e notas de cada negócio, em data/activities.json.
+const activitiesStore = new ActivitiesStore(path.join(DATA_DIR, 'activities.json'));
+app.use(activityRoutes({ store: activitiesStore, deals: dealsStore, audit: auditLog }));
 app.use(conversationRoutes({ conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access: conversationAccess, assignableUser, audit: auditLog }));
 
 const aiConfig = readAiConfig(process.env);

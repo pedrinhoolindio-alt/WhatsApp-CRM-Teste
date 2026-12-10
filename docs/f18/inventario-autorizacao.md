@@ -72,6 +72,10 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/deals | sessão; `canCreateDeal`; responsável = quem cria, outra conta só com `deals.manage`; auditada `deals.create` | src/crm/routes/deals.ts |
 | PUT | /api/deals/:id | sessão; `canEditDeal` + `expectedVersion` (409); fora do alcance = 404; auditada `deals.update` | src/crm/routes/deals.ts |
 | POST | /api/deals/:id/stage | sessão; `canEditDeal` + `expectedVersion` (409); 7 etapas do Senac; auditada `deals.stage` | src/crm/routes/deals.ts |
+| GET | /api/activities | sessão; só atividades de negócios visíveis (`canViewDeal`); `dealId` fora do alcance = 404 | src/crm/routes/activities.ts |
+| POST | /api/deals/:id/activities | sessão; `canEditDeal` no negócio; tarefa ou nota; auditada `activities.create` | src/crm/routes/activities.ts |
+| POST | /api/deals/:id/cadence | sessão; `canEditDeal`; 5 tarefas T0, D+1, D+3, D+5, D+7; uma aberta por negócio (409); auditada `activities.cadence` | src/crm/routes/activities.ts |
+| PUT | /api/activities/:id | sessão; `canEditDeal` no negócio + `expectedVersion` (409); fora do alcance = 404; auditada `activities.update` | src/crm/routes/activities.ts |
 
 O teste "inventário" lê `server.ts`, `src/accounts/routes.ts` e `src/crm/routes/*.ts` e falha se aparecer rota `/api` que não esteja nesta tabela.
 

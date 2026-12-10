@@ -34,7 +34,10 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = Object.free
   'settings.update': 'Horário ou limites dos alertas alterados',
   'deals.create': 'Negócio criado',
   'deals.update': 'Negócio alterado',
-  'deals.stage': 'Etapa do negócio alterada'
+  'deals.stage': 'Etapa do negócio alterada',
+  'activities.create': 'Atividade registrada',
+  'activities.update': 'Atividade alterada',
+  'activities.cadence': 'Cadência de follow-up criada'
 });
 
 export const AUDIT_RESULT_LABELS: Readonly<Record<string, string>> = Object.freeze({
@@ -64,6 +67,7 @@ export function detailsText(row: AuditRow, names: Record<string, string>): strin
   if (typeof d.cardsSuggestion === 'number') parts.push(`cartões: ${d.cardsSame ?? 0} iguais, ${d.cardsSuggestion} sugestões, ${d.cardsUnmatched ?? 0} sem par`);
   if ('stageBefore' in d || 'stageAfter' in d) parts.push(`etapa ${d.stageBefore ?? '?'} → ${d.stageAfter ?? '?'}`);
   if ('ownerBefore' in d || 'ownerAfter' in d) parts.push(`responsável ${who(d.ownerBefore) || 'ninguém'} → ${who(d.ownerAfter) || 'ninguém'}`);
+  if (typeof d.done === 'boolean') parts.push(d.done ? 'marcada como feita' : 'reaberta');
   if (Array.isArray(d.changed)) parts.push(`alterado: ${(d.changed as string[]).join(', ')}`);
   if (typeof d.code === 'string') parts.push(`código ${d.code}`);
   if (typeof d.messageId === 'string') parts.push(`mensagem ${d.messageId}`);
