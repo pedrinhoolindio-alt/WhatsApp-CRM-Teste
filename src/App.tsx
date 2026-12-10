@@ -11,6 +11,7 @@ import { SlaSettings } from './ui/SlaSettings';
 import { AuditViewer } from './ui/AuditViewer';
 import { CopilotPanel } from './ui/CopilotPanel';
 import { DealsPipeline } from './ui/DealsPipeline';
+import { ClientDetail } from './ui/ClientDetail';
 import { can as canDo, canEditContacts, isGeneralAdmin, moduleAllowed, statusChoices, type UiModule } from './ui/permissions';
 import {
   MessageCircle, Search, Send, Paperclip, MoreVertical, Phone, Video,
@@ -184,6 +185,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [kanbanDropTarget, setKanbanDropTarget] = useState<KanbanStage | null>(null);
   const [kanbanBusy, setKanbanBusy] = useState(false);
   const [contactsList, setContactsList] = useState<Contact[]>([]);
+  const [selectedClient, setSelectedClient] = useState<Contact | null>(null);
   const [teamMembers, setTeamMembers] = useState<Array<{id:string;name:string}>>([]);
   const [assignmentBusy, setAssignmentBusy] = useState(false);
   const [loadingContacts, setLoadingContacts] = useState(false);
@@ -239,6 +241,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   function navigateModule(module: typeof activeModule) {
     if (!moduleAllowed(user, module)) return;
     setActiveModule(module);
+    setSelectedClient(null);
     if (module === 'inbox') setInboxView('queue');
     setShowContacts(module === 'contacts');
     setShowKanban(module === 'kanban');
@@ -824,7 +827,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
               </div>;
             })}
           </div>
-        </section> : activeModule === 'contacts' || showContacts ? <section className="contacts-page">
+        </section> : (activeModule === 'contacts' || showContacts) && selectedClient ? <ClientDetail client={selectedClient} user={user} onBack={() => setSelectedClient(null)} onChat={() => startConversationWithContact(selectedClient)} chatDisabled={creatingConversation || !connected} onOpenPipeline={() => navigateModule('businesses')}/> : activeModule === 'contacts' || showContacts ? <section className="contacts-page">
           <div className="contacts-page-head">
             <div><h2>Contatos cadastrados</h2><p>Edite o nome e o telefone dos clientes salvos no CRM.</p></div>
             <button type="button" onClick={() => setShowContacts(false)}>Voltar às conversas</button>
@@ -835,11 +838,14 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
               {contactsList.map(contact => <div className="contact-row" key={contact.jid || contact.id}>
                 <div className="contact-row-avatar">{(contact.whatsappName || contact.phone || '?').slice(0,1).toUpperCase()}</div>
                 <div className="contact-row-main">
-                  <b>{contact.whatsappName || contact.phone || 'Contato sem nome'}</b>
-                  <small>{contact.phone || 'Telefone não identificado'}{contact.whatsappName ? ' · WhatsApp: ' + contact.whatsappName : ''}</small>
+                  <button type="button" className="contact-row-open" onClick={() => setSelectedClient(contact)} title="Ver página do cliente">
+                    <b>{contact.whatsappName || contact.phone || 'Contato sem nome'}</b>
+                    <small>{contact.phone || 'Telefone não identificado'}{contact.whatsappName ? ' · WhatsApp: ' + contact.whatsappName : ''}</small>
+                  </button>
                 </div>
                 <div className="contact-row-actions">
                   <button type="button" className="contact-chat-button" onClick={() => startConversationWithContact(contact)} disabled={creatingConversation || !connected} title={!connected ? 'Conecte o WhatsApp para conversar' : 'Abrir conversa com este contato'}><MessageCircle size={14}/> Conversar</button>
+                  <button type="button" onClick={() => setSelectedClient(contact)}>Ver cliente</button>
                   {editContacts && <button type="button" onClick={() => beginEditContact(contact)}>Editar contato</button>}
                 </div>
               </div>)}
