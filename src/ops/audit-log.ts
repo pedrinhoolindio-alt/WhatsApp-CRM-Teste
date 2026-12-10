@@ -17,7 +17,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export type AuditActor = { id: string; kind: 'admin' | 'user' };
-export type AuditTarget = { type: 'account' | 'conversation' | 'whatsapp' | 'session' | 'media' | 'contact' | 'settings' | 'deal'; id: string };
+export type AuditTarget = { type: 'account' | 'conversation' | 'whatsapp' | 'session' | 'media' | 'contact' | 'settings' | 'deal' | 'activity'; id: string };
 export type AuditResult = 'pending' | 'ok' | 'denied' | 'error' | 'unknown';
 
 /** Ações conhecidas. Ação fora da lista é erro de programação. */
@@ -54,12 +54,17 @@ export const AUDIT_ACTIONS = [
   // Funil comercial (PR 2 do novo layout): negócios/leads.
   'deals.create',
   'deals.update',
-  'deals.stage'
+  'deals.stage',
+  // Notas e atividades do Cliente (PR 5 do novo layout, issue #128).
+  'activities.create',
+  'activities.update',
+  'activities.delete',
+  'activities.cadence'
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 /** Campos de detalhe permitidos. Qualquer outro é descartado antes de gravar. */
-const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched', 'characters', 'changed', 'stageBefore', 'stageAfter', 'ownerBefore', 'ownerAfter']);
+const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched', 'characters', 'changed', 'stageBefore', 'stageAfter', 'ownerBefore', 'ownerAfter', 'done']);
 
 export type AuditEvent = {
   id: string;

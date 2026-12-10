@@ -69,7 +69,12 @@ const ROUTES = [
   ['GET', '/api/deals', 'sessao'],
   ['POST', '/api/deals', 'sessao'],
   ['PUT', '/api/deals/:id', 'sessao'],
-  ['POST', '/api/deals/:id/stage', 'sessao']
+  ['POST', '/api/deals/:id/stage', 'sessao'],
+  ['GET', '/api/activities', 'sessao'],
+  ['POST', '/api/clients/:key/activities', 'sessao'],
+  ['POST', '/api/clients/:key/cadence', 'sessao'],
+  ['PUT', '/api/activities/:id', 'sessao'],
+  ['DELETE', '/api/activities/:id', 'sessao']
 ];
 const PUBLIC = new Set(ROUTES.filter(([, , access]) => access === 'publica').map(([m, p]) => `${m} ${p}`));
 

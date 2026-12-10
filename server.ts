@@ -51,8 +51,10 @@ import { auditRoutes } from './src/ops/audit-routes.js';
 import { kanbanMigrationRoutes } from './src/crm/routes/kanban-migration.js';
 import { SettingsStore, settingsRoutes } from './src/crm/routes/settings.js';
 import { DealsStore, dealRoutes } from './src/crm/routes/deals.js';
+import { ActivitiesStore, activityRoutes } from './src/crm/routes/activities.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
-import { canAssign } from './src/domain/access-contract.js';
+import { canAssign, canViewAllContacts } from './src/domain/access-contract.js';
+import { sameClient } from './src/domain/activities.js';
 import { createQueuedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
 import { calculateSlaAlerts } from './src/domain/sla-engine.js';
 import { visibleSlaAlerts } from './src/crm/sla-audience.js';
@@ -912,6 +914,14 @@ app.get('/api/users', requireAuth, (req, res) => {
 // Funil comercial do Senac (PR 2 do novo layout): negócios/leads com as 7 etapas, em data/deals.json.
 const dealsStore = new DealsStore(path.join(DATA_DIR, 'deals.json'));
 app.use(dealRoutes({ store: dealsStore, audit: auditLog, ownerExists: id => assignableUser(id) !== null }));
+// Notas e atividades do Cliente (PR 5, issue #128), em data/activities.json.
+const activitiesStore = new ActivitiesStore(path.join(DATA_DIR, 'activities.json'));
+/** Mesma regra de GET /api/contacts: contacts.view_all vê os contatos salvos; senão, só clientes de conversas visíveis. */
+function clientVisible(user: CrmUser, clientKey: string): boolean {
+  if (canViewAllContacts(actorOf(user)) && [...contacts.values()].some(contact => contact.id === clientKey || contact.jid === clientKey || sameClient(clientKey, contact.phone))) return true;
+  return [...conversations.values()].some(conversation => canViewConversation(user, conversation) && (conversation.id === clientKey || sameClient(clientKey, conversation.phone)));
+}
+app.use(activityRoutes({ store: activitiesStore, deals: dealsStore, audit: auditLog, clientVisible, accountActive: id => assignableUser(id) !== null }));
 app.use(conversationRoutes({ conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access: conversationAccess, assignableUser, audit: auditLog }));
 
 const aiConfig = readAiConfig(process.env);

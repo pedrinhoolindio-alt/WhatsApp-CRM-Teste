@@ -72,6 +72,11 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/deals | sessão; `canCreateDeal`; responsável = quem cria, outra conta só com `deals.manage`; auditada `deals.create` | src/crm/routes/deals.ts |
 | PUT | /api/deals/:id | sessão; `canEditDeal` + `expectedVersion` (409); fora do alcance = 404; auditada `deals.update` | src/crm/routes/deals.ts |
 | POST | /api/deals/:id/stage | sessão; `canEditDeal` + `expectedVersion` (409); 7 etapas do Senac; auditada `deals.stage` | src/crm/routes/deals.ts |
+| GET | /api/activities | sessão; só de clientes visíveis (contato/conversa visível ou negócio visível do mesmo telefone); `?client` fora do alcance = 404 | src/crm/routes/activities.ts |
+| POST | /api/clients/:key/activities | sessão; cliente visível; negócio opcional visível e do mesmo cliente; responsável = conta ativa; auditada `activities.create` | src/crm/routes/activities.ts |
+| POST | /api/clients/:key/cadence | sessão; cliente visível; 5 tarefas T0 a D+7; uma em andamento por cliente e negócio (409); auditada `activities.cadence` | src/crm/routes/activities.ts |
+| PUT | /api/activities/:id | sessão; cliente visível + `expectedVersion` (409); dados: autor ou admin; concluir/reabrir: responsável, autor ou admin; auditada `activities.update` | src/crm/routes/activities.ts |
+| DELETE | /api/activities/:id | sessão; só nota; autor ou admin; `expectedVersion` (409); auditada `activities.delete` | src/crm/routes/activities.ts |
 
 O teste "inventário" lê `server.ts`, `src/accounts/routes.ts` e `src/crm/routes/*.ts` e falha se aparecer rota `/api` que não esteja nesta tabela.
 
