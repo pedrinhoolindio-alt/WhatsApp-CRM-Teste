@@ -47,6 +47,10 @@ npm start
 
 `npm start` define `NODE_ENV=production` e serve somente `dist/`. Se `CRM_DEV_AUTH_BYPASS=true` estiver configurada, a inicialização é recusada. Abra `http://localhost:3000`.
 
+## Homologação gratuita no próprio computador
+
+Passo a passo para leigo, com Cloudflare Tunnel, dados fictícios e número de WhatsApp de teste: [docs/ambiente/homologacao-local-cloudflare.md](docs/ambiente/homologacao-local-cloudflare.md) (`npm run homolog:verificar`, `homolog:iniciar`, `homolog:tunel`).
+
 ## Observações sobre Google AI Studio
 
 O projeto foi estruturado para importação de código, mas a conexão Baileys precisa de um processo Node.js persistente, armazenamento de sessão e conectividade de rede compatível. Um preview de frontend não garante que esse backend fique ativo ou que a sessão sobreviva a reinicializações. Em ambientes com frontend e backend em portas diferentes, configure um proxy/reverse proxy para as rotas `/api` e Socket.IO.
