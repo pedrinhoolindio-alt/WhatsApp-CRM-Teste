@@ -20,3 +20,12 @@ export function toDateTimeLocalValue(value: string | null | undefined): string {
     pad(date.getMinutes()),
   ].join('');
 }
+
+/**
+ * Keeps the exact stored instant when the user leaves the displayed deadline
+ * untouched. A changed datetime-local value is interpreted in local time.
+ */
+export function deadlineForSave(original: string | null | undefined, input: string): string | null {
+  if (original && input === toDateTimeLocalValue(original)) return original;
+  return input ? new Date(input).toISOString() : null;
+}
