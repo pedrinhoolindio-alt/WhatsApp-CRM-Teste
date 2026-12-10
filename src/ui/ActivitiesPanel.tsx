@@ -8,7 +8,7 @@ type Activity = {
   version: number; createdAt: string; createdBy: string; updatedAt: string; overdue: boolean;
 };
 type Member = { id: string; name: string };
-type DealOption = { id: string; course?: string; name?: string };
+type DealOption = { id: string; course?: string | null; name?: string | null };
 type ClientOption = { id: string; jid?: string; phone?: string; name?: string; whatsappName?: string; crmName?: string };
 
 type Props = {
