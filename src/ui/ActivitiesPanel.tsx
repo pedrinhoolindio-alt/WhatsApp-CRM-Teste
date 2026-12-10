@@ -91,9 +91,9 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
   }, [clients, directory]);
 
   const visible = useMemo(() => items.filter(item => {
-    if (filter === 'open' && (item.kind !== 'task' || item.doneAt)) return false;
-    if (filter === 'overdue' && !item.overdue) return false;
-    if (filter === 'done' && (item.kind !== 'task' || !item.doneAt)) return false;
+    if (!clientKey && filter === 'open' && (item.kind !== 'task' || item.doneAt)) return false;
+    if (!clientKey && filter === 'overdue' && !item.overdue) return false;
+    if (!clientKey && filter === 'done' && (item.kind !== 'task' || !item.doneAt)) return false;
     const query = search.trim().toLocaleLowerCase();
     if (!query) return true;
     const client = clientByKey.get(item.clientKey);
