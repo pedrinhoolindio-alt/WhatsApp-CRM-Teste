@@ -2,7 +2,8 @@
 //
 // - Ligadas ao CLIENTE (clientKey = telefone só com dígitos, ou o jid quando não há telefone,
 //   como em contactKey); o negócio é opcional (dealId).
-// - Tarefa: título, descrição, responsável (conta ativa), prazo opcional e pendente/concluída.
+// - Tarefa: título, descrição, responsável obrigatório (conta ativa; padrão = quem cria), prazo
+//   opcional e pendente/concluída.
 //   "Atrasada" NÃO é gravada: é derivada do prazo na leitura.
 //   A cadência do Guia de Vendas Senac 2027.1 (T0, D+1, D+3, D+5 e D+7) vira 5 tarefas.
 // - Nota: título e texto, sem prazo, sem responsável e sem estado. Pode ser excluída (autor/admin).
@@ -153,7 +154,7 @@ export function isStoredActivity(value: unknown): value is Activity {
   return typeof item.id === 'string' && /^a_[A-Za-z0-9_-]{8,40}$/.test(item.id)
     && isClientKey(item.clientKey)
     && (item.dealId === null || (typeof item.dealId === 'string' && /^d_[A-Za-z0-9_-]{8,40}$/.test(item.dealId)))
-    && (item.kind === 'task' ? (item.assigneeId === null || (typeof item.assigneeId === 'string' && item.assigneeId.length > 0)) : item.assigneeId === null)
+    && (item.kind === 'task' ? (typeof item.assigneeId === 'string' && item.assigneeId.length > 0) : item.assigneeId === null)
     && (item.cadenceStep === null || (typeof item.cadenceStep === 'string' && CADENCE_STEPS.has(item.cadenceStep) && item.kind === 'task'))
     && done && (item.kind === 'task' || item.doneAt === null)
     && Number.isSafeInteger(item.version) && (item.version as number) >= 1

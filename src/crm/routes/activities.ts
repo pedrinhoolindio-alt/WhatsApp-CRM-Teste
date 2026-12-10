@@ -158,9 +158,9 @@ export function activityRoutes({ store, deals, audit, clientVisible, accountActi
   }
 
   /** Responsável da tarefa: quem cria por padrão; outra pessoa só se for conta ativa. */
-  function assigneeOf(raw: unknown, user: CrmUser, res: express.Response): { ok: true; id: string | null } | { ok: false } {
+  function assigneeOf(raw: unknown, user: CrmUser, res: express.Response): { ok: true; id: string } | { ok: false } {
     if (raw === undefined) return { ok: true, id: user.id };
-    if (raw === null) return { ok: true, id: null };
+    if (raw === null) { res.status(400).json({ error: 'Tarefa precisa de um responsável.' }); return { ok: false }; }
     if (typeof raw !== 'string' || !raw) { res.status(400).json({ error: 'Responsável inválido.' }); return { ok: false }; }
     if (raw !== user.id && !accountActive(raw)) { res.status(400).json({ error: 'Responsável não é uma conta ativa.' }); return { ok: false }; }
     return { ok: true, id: raw };

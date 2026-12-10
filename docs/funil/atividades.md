@@ -2,7 +2,7 @@
 
 Cada cliente pode ter **notas internas** e **atividades de acompanhamento** (tarefas). As duas ficam ligadas ao cliente pelo telefone (ou pelo jid do WhatsApp quando não há telefone, como em `contactKey`). Ligar a um **negócio** é opcional, e o negócio precisa ser do mesmo cliente. Nada é enviado ao cliente: a tarefa só lembra o atendente.
 
-- **Tarefa:** título, descrição, responsável (conta ativa; padrão = quem cria), prazo opcional e estado pendente ou concluída. **Atrasada não é gravada**: a API devolve `overdue`, calculado pelo prazo na hora da leitura.
+- **Tarefa:** título, descrição, responsável **obrigatório** (conta ativa; padrão = quem cria; `null` é recusado), prazo opcional e estado pendente ou concluída. **Atrasada não é gravada**: a API devolve `overdue`, calculado pelo prazo na hora da leitura.
 - **Nota:** título e texto (com quebras de linha), sem prazo, sem responsável e sem estado.
 - **Cadência do Guia de Vendas Senac 2027.1:** cria 5 tarefas com prazo a partir do início (padrão: agora): **T0, D+1, D+3, D+5 e D+7**. Só uma cadência em andamento por cliente e negócio.
 
