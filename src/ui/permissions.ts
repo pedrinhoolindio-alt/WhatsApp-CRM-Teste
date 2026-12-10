@@ -8,7 +8,7 @@
 export type UiUser = { id: string; role: string; kind?: 'user'; permissions?: string[] };
 export type UiConversation = { assignedTo?: string | null; status?: 'queue' | 'in_progress' | 'waiting' | 'closed' | null; preview?: boolean };
 export type UiStatus = 'queue' | 'in_progress' | 'waiting' | 'closed';
-export type UiModule = 'conversations' | 'contacts' | 'kanban' | 'dashboard' | 'tasks' | 'reports' | 'businesses' | 'automation' | 'settings';
+export type UiModule = 'inbox' | 'conversations' | 'contacts' | 'kanban' | 'dashboard' | 'tasks' | 'reports' | 'businesses' | 'automation' | 'settings';
 
 export const UI_STATUSES: readonly UiStatus[] = ['queue', 'in_progress', 'waiting', 'closed'];
 
