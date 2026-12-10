@@ -23,7 +23,10 @@ export const PERMISSIONS = [
   'contacts.view_all',
   'contacts.edit',
   'reports.view',
-  'alerts.view_all'
+  'alerts.view_all',
+  // Funil comercial (negócios/leads), PR 2 do plano do novo layout.
+  'deals.view_all',
+  'deals.manage'
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -39,13 +42,16 @@ export const PERMISSION_LABELS: Readonly<Record<Permission, string>> = Object.fr
   'contacts.view_all': 'Ver todos os contatos',
   'contacts.edit': 'Editar contatos',
   'reports.view': 'Ver relatórios',
-  'alerts.view_all': 'Ver alertas de todos'
+  'alerts.view_all': 'Ver alertas de todos',
+  'deals.view_all': 'Ver negócios de outros atendentes',
+  'deals.manage': 'Editar e distribuir negócios de outros'
 });
 
 /** Caixa que só pode ser marcada junto com outra. */
 export const PERMISSION_REQUIRES: Readonly<Partial<Record<Permission, Permission>>> = Object.freeze({
   'queue.claim': 'queue.view',
-  'conversations.reply_any': 'conversations.view_all'
+  'conversations.reply_any': 'conversations.view_all',
+  'deals.manage': 'deals.view_all'
 });
 
 /** Modelos pré-marcados. São só atalhos de cadastro: a conta guarda a lista de caixas. */
@@ -182,6 +188,44 @@ export function canViewAllContacts(actor: Actor): boolean {
 /** Editar um contato que ele já vê. */
 export function canEditContact(actor: Actor): boolean {
   return has(actor, 'contacts.edit');
+}
+
+// ---------------------------------------------------------------------------------------
+// Negócios do funil comercial (PR 2 do plano do novo layout)
+//
+// Toda conta ativa cria negócios e cuida dos que estão com ela. Ver os de outros pede
+// deals.view_all; editar, mover de etapa ou trocar o responsável dos de outros pede
+// deals.manage. Fora do alcance = 404 (o negócio "não existe" para quem não pode vê-lo).
+
+export type DealOwnerView = { ownerId: string | null };
+
+function isActive(actor: Actor): boolean {
+  return actor.kind === 'admin' || isActiveUser(actor);
+}
+
+export function canCreateDeal(actor: Actor): boolean {
+  return isActive(actor);
+}
+
+/** Negócio sem responsável fica visível para quem vê todos (ainda não foi distribuído). */
+export function canViewDeal(actor: Actor, deal: DealOwnerView): boolean {
+  if (!isActive(actor)) return false;
+  return has(actor, 'deals.view_all') || (deal.ownerId !== null && deal.ownerId === actor.id);
+}
+
+export function canEditDeal(actor: Actor, deal: DealOwnerView): boolean {
+  if (!isActive(actor)) return false;
+  return has(actor, 'deals.manage') || (deal.ownerId !== null && deal.ownerId === actor.id);
+}
+
+/**
+ * Trocar o responsável de um negócio existente. Quem tem deals.manage escolhe qualquer conta
+ * ativa (ou ninguém); sem a caixa, o responsável não muda. Ao criar, sem a caixa, o negócio
+ * fica com quem cria (regra da rota).
+ */
+export function canSetDealOwner(actor: Actor, from: string | null, to: string | null): boolean {
+  if (!isActive(actor)) return false;
+  return has(actor, 'deals.manage') || from === to;
 }
 
 export function canViewReports(actor: Actor): boolean {
@@ -359,7 +403,11 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/kanban-migration/confirm': { access: 'admin', capability: 'kanban.migrate' },
   'GET /api/admin/audit': { access: 'admin', capability: 'audit.view' },
   'GET /api/admin/settings': { access: 'admin', capability: 'settings.manage' },
-  'PUT /api/admin/settings': { access: 'admin', capability: 'settings.manage' }
+  'PUT /api/admin/settings': { access: 'admin', capability: 'settings.manage' },
+  'GET /api/deals': { access: 'scoped', rule: 'canViewDeal: os próprios; todos com deals.view_all' },
+  'POST /api/deals': { access: 'scoped', rule: 'canCreateDeal; responsável = quem cria, ou outra conta ativa com deals.manage' },
+  'PUT /api/deals/:id': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); fora do alcance = 404; troca de responsável exige deals.manage' },
+  'POST /api/deals/:id/stage': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); fora do alcance = 404' }
 });
 
 /** all: todo socket autenticado. admin: só o administrador. conversation: quem tem acesso full. */

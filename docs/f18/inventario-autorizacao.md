@@ -68,6 +68,10 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | GET | /api/admin/audit | admin (consulta paginada da auditoria; recusa vira `audit.view` denied) | src/ops/audit-routes.ts |
 | GET | /api/admin/settings | admin (horário de atendimento e limites dos alertas) | src/crm/routes/settings.ts |
 | PUT | /api/admin/settings | admin; validação no servidor (400 sem gravar); auditada `settings.update` (PR 7a) | src/crm/routes/settings.ts |
+| GET | /api/deals | sessão; só os negócios visíveis (`canViewDeal`: os próprios, todos com `deals.view_all`) | src/crm/routes/deals.ts |
+| POST | /api/deals | sessão; `canCreateDeal`; responsável = quem cria, outra conta só com `deals.manage`; auditada `deals.create` | src/crm/routes/deals.ts |
+| PUT | /api/deals/:id | sessão; `canEditDeal` + `expectedVersion` (409); fora do alcance = 404; auditada `deals.update` | src/crm/routes/deals.ts |
+| POST | /api/deals/:id/stage | sessão; `canEditDeal` + `expectedVersion` (409); 7 etapas do Senac; auditada `deals.stage` | src/crm/routes/deals.ts |
 
 O teste "inventário" lê `server.ts`, `src/accounts/routes.ts` e `src/crm/routes/*.ts` e falha se aparecer rota `/api` que não esteja nesta tabela.
 
