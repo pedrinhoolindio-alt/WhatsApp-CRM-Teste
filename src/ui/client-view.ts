@@ -2,6 +2,7 @@
 // WhatsApp com os negócios dele (pelo telefone) e monta a linha do tempo das etapas. Quem decide
 // o que cada atendente pode ver é o servidor: aqui só entram os negócios que /api/deals devolveu.
 import { labelOf, type UiDeal, type UiDealStage } from './deals-view';
+import type { UiActivity } from './activities-view';
 
 export type UiClient = { id: string; jid?: string; phone: string; whatsappName?: string; crmName?: string; name?: string };
 
@@ -33,7 +34,7 @@ export function dealsOfClient(deals: readonly UiDeal[], client: UiClient): UiDea
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export type TimelineItem = { at: string; dealId: string; dealName: string; kind: 'created' | 'stage'; text: string };
+export type TimelineItem = { at: string; dealId: string | null; dealName: string; kind: 'created' | 'stage' | 'note' | 'task' | 'done'; text: string; detail?: string | null; who?: string };
 
 /** Linha do tempo: criação e cada troca de etapa de todos os negócios, mais recente primeiro. */
 export function clientTimeline(deals: readonly UiDeal[], stages: readonly UiDealStage[]): TimelineItem[] {
@@ -48,6 +49,28 @@ export function clientTimeline(deals: readonly UiDeal[], stages: readonly UiDeal
     });
   }
   return items.sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/**
+ * Notas e atividades na mesma linha do tempo dos eventos comerciais (issue #128): nota escrita,
+ * tarefa criada e tarefa concluída, com autor/responsável. Mais recente primeiro.
+ */
+export function activityTimeline(items: readonly UiActivity[], dealName: (id: string | null) => string, person: (id: string | null) => string): TimelineItem[] {
+  const out: TimelineItem[] = [];
+  for (const item of items) {
+    const base = { dealId: item.dealId, dealName: dealName(item.dealId) };
+    if (item.kind === 'note') {
+      out.push({ ...base, at: item.createdAt, kind: 'note', text: `Nota: ${item.title}`, detail: item.body, who: person(item.createdBy) });
+      continue;
+    }
+    out.push({ ...base, at: item.createdAt, kind: 'task', text: `Tarefa criada: ${item.title}`, who: `${person(item.createdBy)} → ${person(item.assigneeId)}` });
+    if (item.doneAt) out.push({ ...base, at: item.doneAt, kind: 'done', text: `Tarefa concluída: ${item.title}`, who: person(item.doneBy) });
+  }
+  return out;
+}
+
+export function mergeTimeline(...lists: TimelineItem[][]): TimelineItem[] {
+  return lists.flat().sort((a, b) => b.at.localeCompare(a.at));
 }
 
 /** Próximo passo do cliente: o atrasado mais antigo, senão o próximo com data, senão o primeiro sem data. */

@@ -1,8 +1,10 @@
-// Atividades do funil (PR 5b do novo layout): regras da tela, sem navegador. Quem decide o que
-// cada atendente vê e pode mudar é o servidor (src/crm/routes/activities.ts).
+// Notas e atividades do Cliente (PR 5b do novo layout, issue #128): regras da tela, sem
+// navegador. Quem decide o que cada atendente vê e pode mudar é o servidor
+// (src/crm/routes/activities.ts); "atrasada" vem calculada pelo servidor em `overdue`.
 
 export type UiActivity = {
-  id: string; dealId: string; kind: 'task' | 'note'; title: string; body: string | null; dueAt: string | null;
+  id: string; clientKey: string; dealId: string | null; assigneeId: string | null; overdue?: boolean;
+  kind: 'task' | 'note'; title: string; body: string | null; dueAt: string | null;
   cadenceStep: string | null; doneAt: string | null; doneBy: string | null; version: number;
   createdAt: string; createdBy: string; updatedAt: string;
 };
@@ -42,9 +44,29 @@ export function dueText(item: Pick<UiActivity, 'dueAt' | 'doneAt' | 'kind'>, now
   };
 }
 
-/** Há cadência em andamento no negócio? (o servidor recusa outra com 409) */
-export function hasOpenCadence(list: readonly UiActivity[], dealId: string): boolean {
+/** Há cadência em andamento para o cliente e o negócio? (o servidor recusa outra com 409) */
+export function hasOpenCadence(list: readonly UiActivity[], dealId: string | null): boolean {
   return list.some(item => item.dealId === dealId && item.cadenceStep !== null && !item.doneAt);
+}
+
+/** Chave do cliente, como no servidor (contactKey): telefone só com dígitos, senão o jid. */
+export function clientKeyOf(client: { phone?: string | null; jid?: string | null; id?: string }): string {
+  const digits = (client.phone ?? '').replace(/\D/g, '');
+  return digits || client.jid || client.id || '';
+}
+
+/** O que esta conta pode fazer com a atividade (o servidor confere de novo). */
+export function activityRights(item: UiActivity, userId: string, isAdmin: boolean): { edit: boolean; toggle: boolean; remove: boolean } {
+  const author = isAdmin || item.createdBy === userId;
+  return {
+    edit: author,
+    toggle: item.kind === 'task' && (author || item.assigneeId === userId),
+    remove: item.kind === 'note' && author
+  };
+}
+
+export function removeActivity(list: readonly UiActivity[], id: string): UiActivity[] {
+  return list.filter(item => item.id !== id);
 }
 
 /** Troca uma atividade pela versão devolvida pelo servidor (ou acrescenta as novas). */

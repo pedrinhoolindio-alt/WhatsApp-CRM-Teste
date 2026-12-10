@@ -700,7 +700,7 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .client-chat{display:flex;align-items:center;gap:7px;height:40px;padding:0 15px;border:0;border-radius:10px;background:var(--primary);color:#fff;font-size:13px;font-weight:700}
 .client-chat:hover{background:var(--primary-hover)}
 .client-error{margin:0;color:var(--danger);font-size:13px}
-.client-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.client-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
 .client-kpi{display:flex;flex-direction:column;gap:6px;padding:16px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius)}
 .client-kpi small{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted)}
 .client-kpi strong{font-size:16px;color:var(--ink)}
@@ -767,3 +767,20 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .activity-kind button.active{background:var(--primary-soft);color:var(--primary-ink)}
 .activity-add{display:flex;align-items:center;gap:6px;height:38px;padding:0 14px;border:0;border-radius:9px;background:var(--primary);color:#fff;font-size:13px;font-weight:700}
 .activity-add:disabled{opacity:.55}
+/* Notas e atividades do Cliente (issue #128): ações, edição e linha do tempo unificada. */
+.client-card-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.activity-item.late:not(.done){border-color:var(--danger)}
+.activity-side{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.activity-icon{display:flex;align-items:center;justify-content:center;height:28px;min-width:28px;padding:0 6px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--muted);font-size:12px}
+.activity-icon:hover{border-color:var(--primary);color:var(--primary)}
+.activity-danger{height:28px;padding:0 10px;border:0;border-radius:8px;background:var(--danger);color:#fff;font-size:12px;font-weight:700}
+.activity-edit{flex:1;display:flex;flex-direction:column;gap:6px;min-width:0}
+.activity-edit input,.activity-edit textarea{padding:7px 9px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink);font-size:13px;font-family:inherit}
+.activity-edit span{display:flex;gap:6px}
+.activity-edit button{height:30px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink-2);font-size:12px}
+.activity-edit button[type="submit"]{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:700}
+.activity-form select{max-width:220px}
+.client-timeline li.note .client-timeline-dot{background:var(--surface);box-shadow:0 0 0 3px var(--line-strong)}
+.client-timeline li.task .client-timeline-dot{background:var(--faint)}
+.client-timeline li.done .client-timeline-dot{background:#22a06b;box-shadow:0 0 0 3px rgba(34,160,107,.2)}
+.client-timeline p{margin:3px 0;font-size:12.5px;color:var(--ink-2);white-space:pre-wrap}
