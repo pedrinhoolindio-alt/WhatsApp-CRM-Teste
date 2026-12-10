@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys';
-import { DEFAULT_CONNECTION_CONFIG } from '../node_modules/@whiskeysockets/baileys/lib/Defaults.js';
 
 const RETRY_PARTICIPANT = '2222222222:3@lid';
 
@@ -19,7 +18,6 @@ async function makeTestSocket(t) {
   state.creds.account = {};
 
   const sock = makeWASocket({
-    ...DEFAULT_CONNECTION_CONFIG,
     auth: state,
     shouldSyncHistoryMessage: () => false
   });
