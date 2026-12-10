@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { toDateTimeLocalValue } from './activity-date';
+import { deadlineForSave, toDateTimeLocalValue } from './activity-date';
 import { AlertCircle, CalendarClock, Check, ChevronRight, ClipboardList, FileText, Plus, RefreshCw, Trash2 } from 'lucide-react';
 
 type Activity = {
@@ -148,7 +148,7 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
     try {
       const payload: Record<string, unknown> = { expectedVersion: item.version, fields: { title: editTitle.trim(), body: editBody.trim() || null } };
       if (item.kind === 'task') {
-        (payload.fields as Record<string, unknown>).dueAt = editDueAt ? new Date(editDueAt).toISOString() : null;
+        (payload.fields as Record<string, unknown>).dueAt = deadlineForSave(item.dueAt, editDueAt);
         payload.assigneeId = editAssignee;
       }
       await send('/api/activities/' + encodeURIComponent(item.id), 'PUT', payload);
