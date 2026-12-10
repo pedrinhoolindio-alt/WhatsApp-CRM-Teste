@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, BriefcaseBusiness, CalendarClock, History, MessageCircle, Phone, RefreshCw } from 'lucide-react';
 import { labelOf, nextStepText, ownerLabel, type UiDeal, type UiDealOrigin, type UiDealStage } from './deals-view';
+import { ClientActivities } from './ClientActivities';
 import { clientName, clientTimeline, dealsOfClient, formatWhen, furthestStage, nextClientStep, type UiClient } from './client-view';
 
 type Props = {
@@ -96,5 +97,7 @@ export function ClientDetail({ client, user, onBack, onChat, chatDisabled, onOpe
           </li>)}</ol>}
       </div>
     </div>
+
+    {!loading && <ClientActivities deals={mine}/>}
   </section>;
 }

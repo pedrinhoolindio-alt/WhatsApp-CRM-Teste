@@ -726,3 +726,44 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .contact-row-open{border:0;background:none;padding:0;text-align:left;color:inherit;cursor:pointer;display:flex;flex-direction:column;gap:4px;min-width:0}
 .contact-row-open:hover b{color:var(--primary)}
 @media(max-width:860px){.client-grid,.client-kpis{grid-template-columns:1fr}.client-hero{flex-wrap:wrap}}
+
+/* Atividades do funil (PR 5b): agenda de tarefas, notas e cadência. Só variáveis do tema. */
+.activities-page{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:14px}
+.activities-toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.activities-summary{display:flex;gap:10px;flex-wrap:wrap;flex:1}
+.activities-summary span{padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font-size:13px;color:var(--muted)}
+.activities-summary b{color:var(--ink);font-size:15px;margin-right:4px}
+.activities-summary span.late b{color:var(--danger)}
+.activities-toggle{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink-2)}
+.activities-link{margin-top:10px;height:36px;padding:0 14px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink-2);font-size:13px}
+.activities-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;align-items:start}
+.activities-group{padding:16px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.activities-group h3{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:14px;color:var(--ink)}
+.activities-group h3 span{min-width:22px;padding:1px 8px;border-radius:12px;background:var(--primary-soft);color:var(--primary-ink);font-size:12px;text-align:center}
+.activities-group.late h3 span{background:var(--danger);color:#fff}
+.activity-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.activity-item{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2)}
+.activity-item.done{opacity:.65}
+.activity-item.done .activity-body b{text-decoration:line-through}
+.activity-check{border:0;background:none;padding:0;color:var(--primary);display:flex;cursor:pointer}
+.activity-check:disabled{cursor:default;opacity:.6}
+.activity-note-icon{display:flex;color:var(--muted);padding-top:1px}
+.activity-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.activity-body b{font-size:13px;color:var(--ink);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.activity-body p{margin:0;font-size:12.5px;color:var(--ink-2);white-space:pre-wrap}
+.activity-body small{font-size:11.5px;color:var(--muted)}
+.activity-step{font-style:normal;font-size:10.5px;padding:1px 7px;border-radius:20px;background:var(--primary-soft);color:var(--primary-ink)}
+.activity-late{flex-shrink:0;font-size:11px;font-weight:700;color:var(--danger)}
+.client-activities{display:flex;flex-direction:column;gap:12px}
+.client-activities .client-card-head{margin-bottom:0}
+.client-activities .client-card-head button:disabled{opacity:.6;cursor:default}
+.activity-form{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
+.activity-form select,.activity-form input,.activity-form textarea{height:38px;padding:0 10px;border:1px solid var(--line-strong);border-radius:9px;background:var(--surface);color:var(--ink);font-size:13px;font-family:inherit}
+.activity-form textarea{height:auto;min-height:38px;padding:9px 10px;resize:vertical;flex:1 1 220px}
+.activity-form input:not([type]){flex:2 1 240px}
+.activity-form input:focus,.activity-form textarea:focus,.activity-form select:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-soft)}
+.activity-kind{display:flex;padding:3px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.activity-kind button{height:30px;padding:0 11px;border:0;border-radius:8px;background:none;color:var(--muted);font-size:12px;font-weight:600}
+.activity-kind button.active{background:var(--primary-soft);color:var(--primary-ink)}
+.activity-add{display:flex;align-items:center;gap:6px;height:38px;padding:0 14px;border:0;border-radius:9px;background:var(--primary);color:#fff;font-size:13px;font-weight:700}
+.activity-add:disabled{opacity:.55}
