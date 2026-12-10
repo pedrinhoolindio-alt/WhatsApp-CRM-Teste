@@ -79,7 +79,8 @@ h1,h2,h3{font-family:Manrope,'DM Sans',sans-serif;color:var(--ink)}
 .error-banner button{margin-left:auto;border:0;background:none;color:#9f1c1c;font-size:12px;font-weight:600}
 
 /* Atendimento (caixa de entrada) */
-.inbox{display:grid;grid-template-columns:310px minmax(340px,1fr) 280px;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;flex:1;min-height:520px;max-height:calc(100vh - 200px);background:var(--surface);box-shadow:var(--shadow)}
+ .inbox{display:grid;grid-template-columns:320px minmax(0,1fr);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;flex:1;min-height:520px;max-height:calc(100vh - 200px);background:var(--surface);box-shadow:var(--shadow)}
+ .inbox.details-open{grid-template-columns:320px minmax(0,1fr) 300px}
 .conversation-list{border-right:1px solid var(--line);display:flex;flex-direction:column;min-width:0}
 .list-head{display:flex;align-items:center;justify-content:space-between;padding:18px 16px 12px}
 .list-head h2{font-size:16px;margin:0 0 3px}
@@ -113,7 +114,7 @@ h1,h2,h3{font-family:Manrope,'DM Sans',sans-serif;color:var(--ink)}
 .chat-actions{display:flex;gap:4px}
 .chat-actions button,.attach{border:0;background:none;color:var(--muted);padding:8px;border-radius:8px}
 .chat-actions button:hover,.attach:hover{background:var(--surface-2);color:var(--primary)}
-.messages-area{flex:1;overflow:auto;padding:22px 24px;background:var(--bg)}
+.messages-area{flex:1;overflow:auto;padding:24px clamp(24px,6%,88px);background:var(--bg)}
 .date-chip{width:max-content;margin:0 auto 18px;background:var(--surface);border:1px solid var(--line);color:var(--muted);font-size:10px;letter-spacing:.6px;padding:5px 11px;border-radius:20px;font-weight:600}
 .message-row{display:flex;margin:9px 0}
 .message-row.mine{justify-content:flex-end}
@@ -122,7 +123,7 @@ h1,h2,h3{font-family:Manrope,'DM Sans',sans-serif;color:var(--ink)}
 .message-bubble p{font-size:14px;line-height:1.5;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .message-bubble span{display:flex;justify-content:flex-end;align-items:center;gap:3px;color:var(--faint);font-size:10px;margin-top:4px}
 .mine .message-bubble span{color:#d6e3ff}
-.composer{margin:12px 16px 8px;display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:5px 7px;flex-shrink:0}
+ .composer{margin:12px 24px 16px;display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:5px 7px;flex-shrink:0}
 .composer:focus-within{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-soft)}
 .composer input{flex:1;min-width:0;background:none;border:0;outline:none;color:var(--ink);font-size:14px;padding:9px}
 .composer input::placeholder{color:var(--faint)}
@@ -337,7 +338,7 @@ button.module-kpi:hover{border-color:var(--primary);transform:translateY(-1px)}
   .messages-area{min-height:0;flex:1 1 auto;overscroll-behavior:contain}
 }
 
-@media(max-width:1200px){.inbox{grid-template-columns:280px minmax(300px,1fr)}.details-panel{display:none}.top-user>div:nth-child(2){display:none}}
+@media(max-width:1200px){.inbox,.inbox.details-open{grid-template-columns:280px minmax(0,1fr)}.inbox.details-open .details-panel{display:none}.top-user>div:nth-child(2){display:none}}
 @media(max-width:1050px){.module-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.module-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}.top-status{display:none}}
 @media(max-width:720px){
   .sidebar{width:68px;padding:18px 10px;height:auto;min-height:100vh}
@@ -366,10 +367,13 @@ button.module-kpi:hover{border-color:var(--primary);transform:translateY(-1px)}
 .details-panel select,.details-panel input{font-size:13px}
 /* Copiloto como ícone flutuante: abre o painel só no clique */
 .chat-panel{position:relative}
-.copilot-fab{position:absolute;right:22px;bottom:84px;z-index:3;width:44px;height:44px;border:0;border-radius:50%;background:var(--primary);color:#fff;display:grid;place-items:center;box-shadow:0 8px 22px rgba(37,99,235,.35)}
+ .copilot-fab{position:absolute;right:24px;bottom:24px;z-index:3;width:44px;height:44px;border:0;border-radius:50%;background:var(--primary);color:#fff;display:grid;place-items:center;box-shadow:0 8px 22px rgba(37,99,235,.35)}
 .copilot-fab:hover{background:var(--primary-hover)}
 .copilot-fab-indicator{position:absolute;top:1px;right:1px;width:11px;height:11px;border:2px solid #fff;border-radius:50%;background:#22c55e}
-.copilot-popover{position:absolute;right:18px;bottom:84px;z-index:4;width:min(360px,calc(100% - 36px));max-height:calc(100% - 110px);overflow:auto;margin:0;background:var(--surface);box-shadow:0 18px 50px rgba(11,29,63,.22)}
+ .copilot-popover{position:absolute;right:24px;bottom:78px;z-index:4;width:min(360px,calc(100% - 36px));max-height:calc(100% - 110px);overflow:auto;margin:0;background:var(--surface);box-shadow:0 18px 50px rgba(11,29,63,.22)}
+ .copilot-popover-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid var(--line);font-size:13px}
+.copilot-popover-head button{border:0;background:none;color:var(--muted);font-size:22px;line-height:1}
+.copilot-popover .copilot-card{margin:0;border:0;border-radius:0}
 .copilot-head-right{display:flex;align-items:center;gap:6px}
 .copilot-close{border:0;background:none;color:var(--muted);padding:3px;border-radius:6px;display:grid;place-items:center}
 .copilot-close:hover{background:var(--surface-2);color:var(--ink)}
