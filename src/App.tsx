@@ -169,6 +169,14 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
   // Barra lateral retrátil; a preferência fica só neste navegador (não é dado do CRM).
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try { return localStorage.getItem('pulse-crm-theme') === 'light' ? 'light' : 'dark'; }
+    catch { return 'dark'; }
+  });
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try { localStorage.setItem('pulse-crm-theme', theme); } catch { /* preferência apenas nesta sessão */ }
+  }, [theme]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof localStorage !== 'undefined' && localStorage.getItem('crm-sidebar-collapsed') === '1');
   useEffect(() => { try { localStorage.setItem('crm-sidebar-collapsed', sidebarCollapsed ? '1' : '0'); } catch { /* sem armazenamento: só não lembra */ } }, [sidebarCollapsed]);
   const [draggedKanbanId, setDraggedKanbanId] = useState('');
@@ -739,7 +747,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   }
 
   return (
-    <div className={"app-shell" + (sidebarCollapsed ? " sidebar-collapsed" : "")}>
+    <div className={"app-shell" + (sidebarCollapsed ? " sidebar-collapsed" : "")} data-theme={theme}>
       <aside className="sidebar">
         <div className="brand"><div className="pulse-brand-lockup" aria-label="PULSE CRM"><span className="pulse-brand-emblem">P</span><span className="pulse-brand-word">PULSE<small>CRM</small></span></div><button type="button" className="sidebar-toggle" onClick={() => setSidebarCollapsed(value => !value)} aria-label={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'} aria-expanded={!sidebarCollapsed} title={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}>{sidebarCollapsed ? <PanelLeftOpen size={17}/> : <PanelLeftClose size={17}/>}</button></div>
         <nav className="side-nav" aria-label="Menu principal">
@@ -765,6 +773,9 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
         <header className="topbar">
           <label className="top-search"><Search size={17}/><input aria-label="Buscar conversas e contatos" placeholder="Buscar conversas e contatos..." value={search} onChange={e => { setSearch(e.target.value); if (activeModule !== 'inbox') navigateModule('inbox'); }}/></label>
           <div className="top-actions">
+            <button className="theme-toggle" type="button" onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? 'Ativar modo claro' : 'Ativar modo escuro'} title={theme === 'dark' ? 'Mudar para modo claro' : 'Mudar para modo escuro'}>
+              <span aria-hidden="true">{theme === 'dark' ? '☀' : '◐'}</span><span>{theme === 'dark' ? 'Modo claro' : 'Modo escuro'}</span>
+            </button>
             <span className="top-status"><span className={connected ? 'dot green' : 'dot'}></span>{status}</span>
             <button className="top-icon" type="button" title={(slaAlertCount ? slaAlertCount + ' alerta(s) de tempo de atendimento' : 'Nenhum alerta de tempo') + '. Abre o Atendimento, onde os alertas aparecem nas conversas.'} aria-label={(slaAlertCount ? slaAlertCount + ' alerta(s) de tempo' : 'Nenhum alerta de tempo') + ': ir para o Atendimento'} onClick={() => navigateModule('inbox')}><Bell size={18}/>{slaAlertCount > 0 && <i>{slaAlertCount}</i>}</button>
             <div className="top-user"><div className="avatar top-avatar">{(user.name || '?').slice(0,1).toUpperCase()}</div><div><b>{user.name}</b><small>{isAdmin ? 'Administrador' : 'Atendente'}</small></div><button type="button" title="Sair" aria-label="Sair" onClick={onLogout}><LogOut size={18}/></button></div>
