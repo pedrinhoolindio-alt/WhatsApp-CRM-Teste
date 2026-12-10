@@ -72,6 +72,7 @@ describe('mensagens recebidas', () => {
   test('fileLength declarado acima do limite é recusado antes de chamar o Baileys', async () => {
     const env = makeEnv({ maxBytes: 1000 });
     await env.processIncomingMessage(imageItem('BIGDECL', 2000), 'notify', {});
+    await env.processIncomingMessage(imageItem('BIGDECL2', Number.MAX_SAFE_INTEGER * 100), 'notify', {});
     assert.equal(env.downloads(), 0);
     assert.equal(env.mediaFiles.size, 0);
     assert.deepEqual(fs.readdirSync(env.dir), []);
