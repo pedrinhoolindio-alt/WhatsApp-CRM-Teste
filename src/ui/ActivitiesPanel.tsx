@@ -21,7 +21,7 @@ type Props = {
   onOpenClient?: (client: ClientOption) => void;
 };
 
-function digits(value: string) { return value.replace(/\\D/g, ''); }
+function digits(value: string) { return value.replace(/\D/g, ''); }
 function when(value?: string | null) {
   if (!value) return 'Sem prazo';
   const date = new Date(value);
