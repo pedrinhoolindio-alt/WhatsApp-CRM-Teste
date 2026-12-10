@@ -414,8 +414,10 @@ Esta seção fecha os contratos mínimos identificados na revisão da PR. Ela n�
 Campos mínimos propostos:
 - `id`, `customerId`, `purposeCode` e descrição versionada da finalidade;
 - `channel` (whatsapp, email, sms, phone ou other);
-- `action` (opt_in, opt_out, granted, withdrawn ou updated), sem confundir preferência de canal com base legal;
-- `legalBasisCode` e referência da avaliação que autorizou seu uso, quando aplicável;
+- `preferenceEvent` (opt_in, opt_out ou preference_updated), para registrar exclusivamente a manifestação do titular sobre aquela finalidade/canal;
+- `legalBasisCode` e referência da avaliação que autorizou o tratamento, quando aplicável, independentemente da preferência registrada;
+- `consentEvent` (consent_given, consent_withdrawn ou consent_updated), somente quando a hipótese de tratamento for consentimento; não usar esse campo para representar outras bases legais;
+- `currentPreference` e `currentConsentStatus` como estados derivados do histórico, nunca como substitutos dos eventos imutáveis;
 - `sourceType`, `sourceReference` e evidência mínima verificável da manifestação;
 - `noticeVersion` e `noticePresentedAt`, quando houver aviso apresentado;
 - `occurredAt`, `recordedAt`, `recordedBy` e `correlationId`;
@@ -424,10 +426,11 @@ Campos mínimos propostos:
 Regras:
 1. Opt-out deve ser respeitado para a finalidade/canal correspondente e impedir novos envios daquela categoria, inclusive em campanhas e fluxos automatizados.
 2. Uma revogação ou alteração não apaga o evento anterior; registra novo evento ligado ao anterior.
-3. Ausência de registro não significa consentimento.
-4. Não exigir consentimento quando a base legal aplicável for outra; a base e a finalidade precisam ser documentadas pela organização.
-5. Mensagens de atendimento operacional não devem ser bloqueadas automaticamente por uma preferência de marketing, salvo se a regra aprovada definir isso expressamente.
-6. A interface deve mostrar finalidade, canal, origem e data, sem transformar a ausência de informação em autorização.
+3. Ausência de registro não significa consentimento nem opt-in.
+4. `consent_given` só pode ser registrado quando consentimento for a base legal aplicável e houver evidência da manifestação; `granted` não deve ser usado como estado genérico de tratamento autorizado.
+5. Não exigir consentimento quando a base legal aplicável for outra; registrar a base e a finalidade aprovadas pela organização, sem converter isso em consentimento presumido.
+6. Mensagens de atendimento operacional não devem ser bloqueadas automaticamente por uma preferência de marketing, salvo se a regra aprovada definir isso expressamente.
+7. A interface deve mostrar separadamente preferência por canal/finalidade, status de consentimento quando aplicável, base legal, origem e data.
 
 ### 20.2 Proteção de CustomerIdentifier
 
@@ -494,11 +497,11 @@ Aprovação de um provedor não autoriza automaticamente todas as categorias de 
 Fusão não apaga nem reescreve eventos de origem. A operação deve gerar um registro imutável de fusão contendo:
 - `mergeId`, pessoa sobrevivente e pessoas incorporadas;
 - snapshot/referência dos vínculos afetados antes da operação;
-- motivo, solicitante, aprovador, data e versão dos registros;
+- motivo, solicitante, aprovador distinto, data e versão dos registros;
 - identificadores e aliases preservados;
 - lista das associações reatribuídas e resultado por item.
 
-A fusão exige prévia, confirmação explícita e permissão `customers.merge`. A execução deve ser atômica ou possuir compensação segura e auditada para falhas parciais.
+A fusão exige prévia, justificativa e confirmação explícita. A pessoa solicitante deve possuir `customers.merge`; a aprovação deve ser realizada por usuário distinto do solicitante, com permissão administrativa específica, atribuída somente ao administrador geral após validação no ADR-002. O solicitante não pode aprovar a própria operação. Se a arquitetura de permissões não permitir separar esses papéis, a fusão permanece bloqueada até ajuste do ADR-002. A execução deve ser atômica ou possuir compensação segura e auditada para falhas parciais.
 
 O desfazimento não apaga o registro de fusão: cria operação compensatória vinculada ao `mergeId`, restaura associações quando não houver conflito posterior e encaminha conflitos para revisão humana. Se houver eventos posteriores que impeçam restauração automática, a operação deve parar sem sobrescrever dados e apresentar relatório de reconciliação. Nenhuma fusão irreversível é permitida nesta fase.
 
@@ -524,6 +527,7 @@ Regras:
 
 A fase 360.1 não começa até que estejam aprovados:
 - matriz de finalidade, base legal e retenção;
+- segregação de funções na fusão, com solicitante e aprovador distintos, e regra de autorização administrativa;
 - contrato de proteção e acesso a identificadores;
 - política de provedores de IA, mesmo que a IA permaneça desabilitada inicialmente;
 - contrato de fusão reversível;
