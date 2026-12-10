@@ -160,7 +160,7 @@ export function getIncomingMediaDescriptor(message: any): { kind: MediaKind; ori
     originalName,
     mimetype,
     extension: extensionForIncomingMedia(candidate.kind, mimetype, originalName),
-    ...(Number.isSafeInteger(declaredFileLength) && declaredFileLength >= 0 ? { fileLength: declaredFileLength } : {})
+    ...(Number.isFinite(declaredFileLength) && declaredFileLength >= 0 ? { fileLength: declaredFileLength } : {})
   };
 }
 
