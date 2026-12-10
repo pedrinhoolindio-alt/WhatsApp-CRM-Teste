@@ -2,10 +2,10 @@
 // passo e linha do tempo das etapas. Só leitura: os negócios vêm de /api/deals, que já devolve
 // apenas o que o atendente pode ver; edição continua no Pipeline.
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, BriefcaseBusiness, CalendarClock, History, MessageCircle, Phone, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BriefcaseBusiness, CalendarClock, History, MessageCircle, Phone, RefreshCw } from 'lucide-react';
 import { labelOf, nextStepText, ownerLabel, type UiDeal, type UiDealOrigin, type UiDealStage } from './deals-view';
-import { clientName, clientTimeline, dealsOfClient, formatWhen, furthestStage, nextClientStep, type UiClient } from './client-view';
-import { ActivitiesPanel } from './ActivitiesPanel';
+import { activityTimeline, clientName, clientTimeline, dealsOfClient, formatWhen, furthestStage, mergeTimeline, nextClientStep, type UiClient } from './client-view';
+import { ActivitiesPanel, type Activity } from './ActivitiesPanel';
 
 type Props = {
   client: UiClient;
@@ -19,6 +19,7 @@ type Props = {
 
 export function ClientDetail({ client, user, members = [], onBack, onChat, chatDisabled, onOpenPipeline }: Props) {
   const [deals, setDeals] = useState<UiDeal[]>([]);
+  const [activities, setActivities] = useState<Activity[]>([]);
   const [stages, setStages] = useState<UiDealStage[]>([]);
   const [origins, setOrigins] = useState<UiDealOrigin[]>([]);
   const [loading, setLoading] = useState(true);
@@ -44,7 +45,11 @@ export function ClientDetail({ client, user, members = [], onBack, onChat, chatD
   useEffect(() => { void load(); }, [client.id]);
 
   const mine = useMemo(() => dealsOfClient(deals, client), [deals, client]);
-  const timeline = useMemo(() => clientTimeline(mine, stages), [mine, stages]);
+  const person = (id: string | null) => !id ? 'ninguém' : id === user.id ? 'Você' : members.find(member => member.id === id)?.name ?? 'Outro atendente';
+  const dealName = (id: string | null) => { const deal = mine.find(item => item.id === id); return deal ? deal.course || deal.name : 'Cliente'; };
+  const timeline = useMemo(() => mergeTimeline(clientTimeline(mine, stages), activityTimeline(activities, dealName, person)), [mine, stages, activities, members, user.id]);
+  const pending = activities.filter(item => item.kind === 'task' && !item.doneAt);
+  const overdue = pending.filter(item => item.overdue);
   const next = useMemo(() => nextClientStep(mine), [mine]);
   const nextText = next ? nextStepText(next) : null;
   const stage = useMemo(() => furthestStage(mine, stages), [mine, stages]);
@@ -73,6 +78,7 @@ export function ClientDetail({ client, user, members = [], onBack, onChat, chatD
       <div className="client-kpi"><small>Negócios</small><strong>{loading ? '…' : mine.length}</strong></div>
       <div className="client-kpi"><small>Etapa mais avançada</small><strong>{stage ? stage.label : '—'}</strong></div>
       <div className={`client-kpi${nextText?.late ? ' late' : ''}`}><small><CalendarClock size={13}/> Próximo passo</small><strong>{nextText ? nextText.text : 'Nenhum agendado'}</strong></div>
+      <div className={`client-kpi${overdue.length ? ' late' : ''}`}><small><AlertTriangle size={13}/> Atividades pendentes</small><strong>{loading ? '…' : overdue.length ? `${pending.length} (${overdue.length} atrasada${overdue.length > 1 ? 's' : ''})` : pending.length}</strong></div>
     </div>
 
     <div className="client-grid">
@@ -93,12 +99,12 @@ export function ClientDetail({ client, user, members = [], onBack, onChat, chatD
       <div className="client-card">
         <div className="client-card-head"><h3><History size={16}/> Linha do tempo</h3></div>
         {loading ? <p className="client-empty">Carregando…</p> : timeline.length === 0 ? <p className="client-empty">Sem movimentações no funil ainda.</p> :
-          <ol className="client-timeline">{timeline.map(item => <li key={`${item.dealId}-${item.at}-${item.text}`} className={item.kind}>
+          <ol className="client-timeline">{timeline.map((item, index) => <li key={`${index}-${item.at}-${item.text}`} className={item.kind}>
             <span className="client-timeline-dot"/>
-            <div><b>{item.text}</b><small>{item.dealName} · {formatWhen(item.at)}</small></div>
+            <div><b>{item.text}</b>{item.detail && <p>{item.detail}</p>}<small>{[item.dealName, item.who, formatWhen(item.at)].filter(Boolean).join(' · ')}</small></div>
           </li>)}</ol>}
       </div>
     </div>
-    <ActivitiesPanel clientKey={clientKey} clientName={name} clientDeals={mine.map(deal => ({ id: deal.id, course: deal.course, name: deal.name }))} currentUserId={user.id} isAdmin={user.role === 'admin' && user.kind !== 'user'} members={members}/>
+    <ActivitiesPanel clientKey={clientKey} clientName={name} clientDeals={mine.map(deal => ({ id: deal.id, course: deal.course, name: deal.name }))} currentUserId={user.id} isAdmin={user.role === 'admin' && user.kind !== 'user'} members={members} onItemsChange={setActivities}/>
   </section>;
 }
