@@ -11,8 +11,8 @@ CRM web de atendimento pelo WhatsApp, com backend Node.js persistente, interface
 - Kanban como visão do status mantido pelo servidor, com migração assistida do quadro antigo.
 - Vários atendentes com permissões configuráveis pelo administrador geral.
 - Auditoria de operações sensíveis e consulta restrita ao administrador geral.
-- Dashboard comercial e indicadores de atendimento: TME, TMA, TPR e cliente sem resposta; alertas em tempo real e configurações de horário/limites.
-- Dashboard comercial com visão de negócios e atividades; saúde separada do processo, armazenamento e conexão WhatsApp.
+- Dashboard comercial com visão de negócios e atividades; indicadores de atendimento TME, TMA, TPR e cliente sem resposta; alertas em tempo real e configurações de horário/limites.
+- Saúde separada do processo, armazenamento e conexão WhatsApp.
 - Espelho opcional de contatos, conversas, mensagens e anexos no OneDrive/Excel via Power Automate.
 
 ## Requisitos
