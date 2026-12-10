@@ -301,7 +301,11 @@ describe('tela: controles conforme as caixas (revisão do #94)', () => {
     assert.equal(source.split('{editContacts && <button').length - 1, 2, 'os dois botões "Editar contato"');
     assert.equal(source.split('beginEditContact(').length - 1, 3, 'definição + os dois botões');
     assert.match(source, /function beginEditContact[^{]*\{\s*if \(!editContacts\) return;/);
-    assert.equal(source.split("{showReports && <button").length - 1, 2, 'as duas entradas de Relatórios');
+    // Menu lateral: os itens passam por moduleAllowed (Relatórios some sem reports.view);
+    // atalho da Visão geral: botão condicionado a showReports.
+    assert.match(source, /navItems\.filter\(item => moduleAllowed\(user, item\.id\)\)/, 'menu lateral filtrado pelas caixas');
+    assert.match(source, /\{ id: 'reports', label: 'Relatórios'/, 'Relatórios é um item do menu');
+    assert.equal(source.split("{showReports && <button").length - 1, 1, 'o atalho de Relatórios na Visão geral');
     assert.match(source, /activeModule === 'reports' && showReports \?/);
     assert.match(source, /if \(!moduleAllowed\(user, module\)\) return;/);
     assert.ok(source.includes('statusChoices(user, active) : [\'queue\' as const]).map(status => <option'));
