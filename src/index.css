@@ -430,3 +430,11 @@ button.module-kpi:hover{border-color:var(--primary);transform:translateY(-1px)}
 .lead-queue-empty{text-align:center!important;padding:34px!important;color:var(--muted)!important}
 .inbox-back-button{align-self:flex-start;margin:8px 0;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink-2);padding:8px 12px;font-size:12px}
 @media(max-width:720px){.lead-queue-page{padding:12px}.lead-queue-toolbar{align-items:stretch;flex-direction:column}.lead-queue-toolbar .search-box{max-width:none}.lead-queue-table{min-width:760px}}
+
+
+/* Identidade provisória PULSE CRM */
+.brand{min-height:58px}
+.pulse-brand-full{display:block;width:196px;height:auto;max-height:52px;object-fit:contain;object-position:left center}
+.pulse-brand-mark{display:none;width:42px;height:42px;object-fit:contain}
+.sidebar-collapsed .pulse-brand-full{display:none}
+.sidebar-collapsed .pulse-brand-mark{display:block}
