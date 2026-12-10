@@ -210,3 +210,171 @@ button.module-kpi:hover{border-color:#4c9b73;transform:translateY(-1px)}
   background: rgba(239, 68, 68, .12);
 }
 .kanban-sla-pill { margin: 0 10px 8px; align-self: flex-start; }
+
+
+/* ConversaCRM — atualização visual SaaS (sem alterar fluxos ou permissões) */
+:root{
+  font-family:'DM Sans',sans-serif;
+  color:#182b25;
+  background:#f4f7f5;
+  font-synthesis:none;
+  text-rendering:optimizeLegibility;
+}
+body{background:#f4f7f5;color:#182b25}
+.app-shell{background:#f4f7f5;color:#182b25}
+.sidebar{
+  width:252px;background:#fff;border-right:1px solid #e5ece8;
+  padding:24px 16px 18px;box-shadow:5px 0 24px rgba(24,48,38,.035)
+}
+.brand{padding:0 9px 25px}
+.brand-icon{background:#087f5b;box-shadow:0 7px 18px rgba(8,127,91,.2);border-radius:13px}
+.brand strong{color:#17352a;font-size:19px}
+.brand strong span{color:#0b9b70}
+.brand small{color:#82948b;font-size:9px;letter-spacing:1.25px}
+.profile-row{background:#f8faf9;border:1px solid #e8efeb;border-radius:12px;margin-bottom:25px;padding:11px 10px}
+.user-avatar{background:#e0f2e9;color:#087f5b}
+.profile-copy b,.user-footer b{color:#20372d;font-size:11px}
+.profile-copy small,.user-footer small{color:#82948b}
+.side-label{color:#9aa9a2;font-size:9px;letter-spacing:1.35px}
+.nav-item{color:#62756b;border-radius:9px;padding:11px 12px;font-size:12px;transition:background .16s,color .16s}
+.nav-item:hover{background:#f2f7f4;color:#087f5b}
+.nav-item.selected{background:#e8f5ee;color:#087f5b;font-weight:700}
+.nav-count{background:#d2efdf;color:#087f5b;font-weight:700}
+.connection-card{background:#f5faf7;border:1px solid #deeee4;border-radius:12px}
+.connection-title{color:#264437}
+.connection-state{color:#648275}
+.connection-card p{color:#81958a}
+.connect-btn{background:#087f5b;border-radius:8px}
+.connect-btn:hover{background:#066b4d}
+.disconnect-btn{background:#fff0ee;color:#b44e43;border:1px solid #f4d7d2;border-radius:8px}
+.user-footer{border-top:1px solid #e8efeb}
+.small-avatar{background:#e8e5ff;color:#6155a5}
+.main-panel{padding:28px 30px 16px;gap:0}
+.breadcrumb{color:#93a39a}
+.breadcrumb b{color:#41594d}
+.topbar h1{color:#18372a;font-size:25px;letter-spacing:-.9px}
+.topbar p{color:#82948b;font-size:12px}
+.top-status{background:#fff;border:1px solid #e5ede8;color:#587064;box-shadow:0 2px 8px rgba(24,48,38,.035)}
+.inbox{
+  border:1px solid #e3ebe6;border-radius:15px;background:#fff;
+  box-shadow:0 12px 35px rgba(27,55,42,.06);max-height:calc(100vh - 176px)
+}
+.conversation-list{border-right:1px solid #edf1ee;background:#fff}
+.list-head h2{color:#20392e;font-size:14px}
+.list-head span{color:#91a097}
+.icon-button{background:#f7faf8;border:1px solid #e5ede8;color:#62776b;border-radius:8px}
+.icon-button:hover{background:#eaf5ee;color:#087f5b}
+.search-box{background:#f7faf8;border:1px solid #e6eee9;border-radius:9px;color:#8a9a91}
+.search-box input{color:#20392e}
+.search-box input::placeholder{color:#a1aea7}
+.filter-tabs{border-bottom:1px solid #edf1ee}
+.filter-tabs button{color:#8a9a91}
+.filter-tabs button.active{color:#087f5b;border-bottom-color:#0b9b70;font-weight:700}
+.conversation-item{border-bottom:1px solid #f0f3f1;color:#253b30}
+.conversation-item:hover{background:#f7fbf8}
+.conversation-item.active{background:#edf7f1;box-shadow:inset 3px 0 #0b9b70}
+.contact-avatar{background:#e0f2e9;color:#087f5b}
+.conversation-title b{color:#243a30;font-size:11px}
+.conversation-title time{color:#9aa79f}
+.conversation-preview span{color:#87978e}
+.conversation-preview i{background:#0b9b70}
+.chat-panel{background:#fbfdfb}
+.chat-header{border-bottom:1px solid #eaf0ec;background:#fff}
+.chat-person b{color:#233b30;font-size:12px}
+.chat-person small{color:#82948b}
+.chat-actions button,.attach{color:#7d9185}
+.chat-actions button:hover,.attach:hover{color:#087f5b;background:#edf7f1;border-radius:8px}
+.messages-area{
+  background-color:#f5f8f6;
+  background-image:radial-gradient(#dce8e0 .7px,transparent .7px);
+  background-size:20px 20px
+}
+.date-chip{background:#fff;color:#75887d;border:1px solid #e6eee9;box-shadow:0 2px 5px rgba(20,50,35,.04)}
+.message-bubble{background:#fff;color:#294036;border:1px solid #e8efeb;box-shadow:0 3px 10px rgba(30,55,42,.045);border-radius:12px 12px 12px 4px}
+.mine .message-bubble{background:#dcf5e7;color:#174b35;border:1px solid #ccebd9;border-radius:12px 12px 4px 12px}
+.message-bubble span{color:#6e9280}
+.composer{background:#fff;border:1px solid #e2ebe5;border-radius:12px;box-shadow:0 3px 12px rgba(20,50,35,.04);padding:6px 8px}
+.composer input{color:#20392e;font-size:11px}
+.composer input::placeholder{color:#9aa9a1}
+.send-button{background:#087f5b;border-radius:9px}
+.send-button:hover{background:#066b4d}
+.connect-hint{color:#82948b}
+.details-panel{background:#fff;border-left:1px solid #edf1ee}
+.details-title{color:#294237;border-bottom:1px solid #edf1ee}
+.details-title svg{color:#82948b}
+.details-empty{border-bottom:1px solid #edf1ee}
+.details-symbol{background:#e8f5ee;color:#087f5b}
+.details-empty b{color:#294237}
+.details-empty small{color:#8b9b92}
+.detail-section{border-bottom:1px solid #edf1ee}
+.detail-section>span{color:#87998f}
+.detail-section p small{color:#8a9b91}
+.detail-section p b{color:#2b4437}
+.tag-add{border:1px dashed #b8d8c5;background:#f6fbf7;color:#087f5b;border-radius:8px}
+.tag-add:hover{background:#eaf6ee}
+.detail-section select,.detail-section textarea{color:#243b30!important;background:#f8fbf9!important;border-color:#dce8e0!important}
+.observation-hint,.observation-actions small{color:#82948b}
+.observation-input{background:#f8fbf9;color:#243b30;border-color:#dce8e0;border-radius:9px}
+.observation-input:focus{border-color:#0b9b70;box-shadow:0 0 0 3px rgba(11,155,112,.1)}
+.observation-actions button{background:#e8f5ee;border-color:#cce7d7;color:#087f5b;border-radius:8px}
+.app-footer{color:#91a097}
+.error-banner{background:#fff3f1;border-color:#f4d5cf;color:#a7463b}
+.no-chat{color:#8a9b91}
+.no-chat h3{color:#40584b}
+.no-chat p{color:#899a91}
+.modal-backdrop{background:rgba(18,36,27,.52);backdrop-filter:blur(4px)}
+.qr-modal{background:#fff;border:1px solid #e4ece7;color:#20392e;box-shadow:0 24px 80px rgba(16,40,27,.2);border-radius:18px}
+.qr-icon{background:#e8f5ee;color:#087f5b}
+.qr-top button{color:#71857a}
+.qr-modal h2{color:#20392e}
+.qr-modal>p{color:#71857a}
+.cancel-qr{background:#f6faf7;border-color:#dfe9e3;color:#536b5e;border-radius:8px}
+.contact-edit-input{background:#f8fbf9;color:#20392e;border-color:#dce8e0}
+.contact-edit-input:focus{border-color:#0b9b70}
+.contact-edit-actions button{background:#f6faf7;color:#536b5e;border-color:#dfe9e3}
+.contact-edit-actions button:last-child,.new-contact-submit{background:#087f5b;border-color:#087f5b;color:#fff}
+.contact-edit-hint{color:#82948b}
+.new-contact-label{color:#536b5e}
+.module-page{background:#f4f7f5}
+.module-welcome h2,.module-section h2{color:#20392e}
+.module-welcome p,.module-section>p,.module-section>div>p{color:#82948b}
+.module-live{background:#fff;border:1px solid #e2ebe5;color:#527263}
+.module-kpi{background:#fff;border:1px solid #e4ece7;border-radius:15px;color:#20392e;box-shadow:0 5px 18px rgba(24,48,38,.045)}
+.module-kpi:hover{border-color:#9acdb0;box-shadow:0 9px 22px rgba(24,48,38,.08)}
+.module-kpi small{color:#82948b}
+.module-kpi strong{color:#173b2b;font-size:30px}
+.module-kpi>span{color:#087f5b}
+.module-section{background:#fff;border:1px solid #e4ece7;border-radius:15px;box-shadow:0 5px 18px rgba(24,48,38,.035)}
+.module-section h3{color:#294237}
+.module-shortcuts button{background:#f7faf8;border:1px solid #e4ece7;color:#365144;border-radius:10px}
+.module-shortcuts button svg{color:#087f5b}
+.module-shortcuts button:hover{background:#edf7f1;border-color:#b9ddc7}
+.module-recent button{border-color:#edf1ee;color:#294237}
+.module-recent small,.module-recent button>span:nth-child(2){color:#82948b}
+.module-empty{background:#f7fbf8;border-color:#c9dfd1;color:#087f5b}
+.module-empty b{color:#294237}
+.module-empty span{color:#82948b}
+.module-setting-row{background:#f8fbf9;border-color:#e1ebe4}
+.module-setting-row b{color:#294237}
+.module-setting-row small{color:#82948b}
+.module-setting-row strong{color:#087f5b}
+.module-setting-row button{background:#e8f5ee;border-color:#cce7d7;color:#087f5b}
+.sla-alert-pill{color:#9a5b08;background:#fff8e8;border-color:#f2dfb2}
+.sla-alert-pill.breach{color:#b33b36;background:#fff0ef;border-color:#f0cfcc}
+.kanban-page{background:#f4f7f5}
+.kanban-column{background:#fff;border:1px solid #e3ebe6;border-radius:13px}
+.kanban-card{background:#fff;border:1px solid #e3ebe6;border-radius:11px;box-shadow:0 3px 10px rgba(24,48,38,.045)}
+.kanban-card-person b{color:#294237}
+.kanban-card-person small,.kanban-card-preview{color:#82948b}
+.kanban-card-meta{color:#087f5b}
+.kanban-move-label{border-color:#edf1ee;color:#60766a}
+.kanban-move-label select{background:#f8fbf9;color:#294237;border-color:#dce8e0}
+@media(max-width:1100px){.main-panel{padding:22px 20px 14px}}
+@media(max-width:720px){
+  .sidebar{width:66px;background:#fff;padding:17px 8px}
+  .main-panel{padding:16px 10px}
+  .topbar{align-items:flex-start;gap:10px}
+  .topbar h1{font-size:20px}
+  .inbox{border-radius:12px}
+  .module-page{background:#f4f7f5}
+}
