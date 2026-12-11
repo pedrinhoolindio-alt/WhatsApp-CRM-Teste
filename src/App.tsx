@@ -14,6 +14,7 @@ import { DealsPipeline } from './ui/DealsPipeline';
 import { HeatmapReport } from './ui/HeatmapReport';
 import { WelcomeSettings } from './ui/WelcomeSettings';
 import { KnowledgeSettings } from './ui/KnowledgeSettings';
+import { ContactAvatar } from './ui/ContactAvatar';
 import { ChatClocks, CustomerWaitHint, CustomerWaitSettings, ListClock, SlaBoard, useSlaClocks } from './ui/SlaClocks';
 import { CommercialDashboard } from './ui/CommercialDashboard';
 import { ClientDetail } from './ui/ClientDetail';
@@ -203,6 +204,16 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     document.documentElement.setAttribute('data-theme', theme);
     try { localStorage.setItem('pulse-crm-theme', theme); } catch { /* preferência apenas nesta sessão */ }
   }, [theme]);
+  // Acessibilidade (baixa visão): tamanho do texto e alto contraste, escolha de cada atendente.
+  const [fontScale, setFontScale] = useState<'md' | 'lg' | 'xl'>(() => {
+    try { const v = localStorage.getItem('pulse-crm-font'); return v === 'lg' || v === 'xl' ? v : 'md'; } catch { return 'md'; }
+  });
+  const [highContrast, setHighContrast] = useState(() => { try { return localStorage.getItem('pulse-crm-contrast') === 'high'; } catch { return false; } });
+  useEffect(() => {
+    document.documentElement.setAttribute('data-font', fontScale);
+    document.documentElement.setAttribute('data-contrast', highContrast ? 'high' : 'normal');
+    try { localStorage.setItem('pulse-crm-font', fontScale); localStorage.setItem('pulse-crm-contrast', highContrast ? 'high' : 'normal'); } catch { /* só nesta sessão */ }
+  }, [fontScale, highContrast]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof localStorage !== 'undefined' && localStorage.getItem('crm-sidebar-collapsed') === '1');
   useEffect(() => { try { localStorage.setItem('crm-sidebar-collapsed', sidebarCollapsed ? '1' : '0'); } catch { /* sem armazenamento: só não lembra */ } }, [sidebarCollapsed]);
   const [draggedKanbanId, setDraggedKanbanId] = useState('');
@@ -832,7 +843,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   return (
     <div className={"app-shell" + (sidebarCollapsed ? " sidebar-collapsed" : "")} data-theme={theme}>
       <aside className="sidebar">
-        <div className="brand"><div className="pulse-brand-lockup" aria-label="PULSE CRM"><span className="pulse-brand-emblem">P</span><span className="pulse-brand-word">PULSE<small>CRM</small></span></div><button type="button" className="sidebar-toggle" onClick={() => setSidebarCollapsed(value => !value)} aria-label={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'} aria-expanded={!sidebarCollapsed} title={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}>{sidebarCollapsed ? <PanelLeftOpen size={17}/> : <PanelLeftClose size={17}/>}</button></div>
+        <div className="brand"><div className="pulse-brand-lockup" role="img" aria-label="PULSE CRM"><img className="pulse-logo-full" src="/pulse-logo.png" alt="" width={176} height={52}/><img className="pulse-logo-p" src="/pulse-p.png" alt="" width={40} height={40}/></div><button type="button" className="sidebar-toggle" onClick={() => setSidebarCollapsed(value => !value)} aria-label={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'} aria-expanded={!sidebarCollapsed} title={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}>{sidebarCollapsed ? <PanelLeftOpen size={17}/> : <PanelLeftClose size={17}/>}</button></div>
         <nav className="side-nav" aria-label="Menu principal">
           {navItems.filter(item => moduleAllowed(user, item.id)).map(({ id, label, Icon, count }) => (
             <button key={id} title={label} className={"nav-item " + (activeModule === id || (id === 'conversations' && activeModule === 'kanban') ? "selected" : "")} aria-current={activeModule === id ? 'page' : undefined} onClick={() => { navigateModule(id); if (id === 'contacts') openContacts(); }}>
@@ -856,6 +867,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
         <header className="topbar">
           <label className="top-search"><Search size={17}/><input aria-label="Buscar conversas e contatos" placeholder="Buscar conversas e contatos..." value={search} onChange={e => { setSearch(e.target.value); if (activeModule !== 'inbox') navigateModule('inbox'); }}/></label>
           <div className="top-actions">
+            <button className="theme-toggle a11y-toggle" type="button" onClick={() => setFontScale(v => v === 'md' ? 'lg' : v === 'lg' ? 'xl' : 'md')} aria-label={'Tamanho do texto: ' + (fontScale === 'md' ? 'normal' : fontScale === 'lg' ? 'grande' : 'muito grande') + '. Clique para mudar.'} title="Aumentar o tamanho do texto"><span aria-hidden="true">A+</span><span>{fontScale === 'md' ? 'Texto normal' : fontScale === 'lg' ? 'Texto grande' : 'Texto maior'}</span></button>
+            <button className={'theme-toggle a11y-toggle' + (highContrast ? ' on' : '')} type="button" aria-pressed={highContrast} onClick={() => setHighContrast(v => !v)} title="Alto contraste para baixa visão"><span aria-hidden="true">◐</span><span>Alto contraste</span></button>
             <button className="theme-toggle" type="button" onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? 'Ativar modo claro' : 'Ativar modo escuro'} title={theme === 'dark' ? 'Mudar para modo claro' : 'Mudar para modo escuro'}>
               <span aria-hidden="true">{theme === 'dark' ? '☀' : '◐'}</span><span>{theme === 'dark' ? 'Modo claro' : 'Modo escuro'}</span>
             </button>
@@ -892,7 +905,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
                 <div className="kanban-column-cards">
                   {cards.map(c => <div className={"kanban-card " + (draggedKanbanId === c.id ? "kanban-card-dragging" : "")} key={c.id} title={c.observations?.trim() ? 'Observações: ' + c.observations.trim() : undefined} draggable={!kanbanBusy && stageChoices(user, c).length > 1} onDragStart={e => { setDraggedKanbanId(c.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.id); }} onDragEnd={() => { setDraggedKanbanId(""); setKanbanDropTarget(null); }}>
                     <button type="button" className="kanban-card-open" onClick={() => openFromKanban(c.id)} aria-label={c.observations?.trim() ? 'Abrir conversa com ' + c.name + '. Observações: ' + c.observations.trim() : 'Abrir conversa com ' + c.name}>
-                      <span className="kanban-card-person"><span className="avatar contact-avatar">{(c.name || '?').slice(0,1).toUpperCase()}</span><span><b>{c.name || c.phone}</b><small>{c.phone}</small></span></span>
+                      <span className="kanban-card-person"><ContactAvatar id={c.id} name={c.name || '?'} size={30}/><span><b>{c.name || c.phone}</b><small>{c.phone}</small></span></span>
                       <span className="kanban-card-preview">{c.lastMessage || 'Sem mensagens'}</span>
                       <span className="kanban-card-meta">{c.unread > 0 ? c.unread + ' não lida(s)' : 'Abrir conversa'} · {c.time}</span>{Boolean(slaAlertsByConversation[c.id]?.length) && <span className={'sla-alert-pill kanban-sla-pill ' + (slaAlertsByConversation[c.id].some(a => a.level === 'breach') ? 'breach' : '')} title={slaAlertTitle(slaAlertsByConversation[c.id])}>SLA · {slaAlertsByConversation[c.id].length}</span>}
                     </button>
@@ -959,7 +972,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
             <div className="filter-tabs"><button className="active">Todas</button><button onClick={() => setError('Filtro de não lidas será incluído na próxima etapa.')}>Não lidas</button></div>
             <div className="conversation-items">
               {filtered.map(c => <button key={c.id} className={'conversation-item ' + (activeId === c.id ? 'active' : '')} onClick={() => openConversation(c.id)}>
-                <div className="avatar contact-avatar">{c.name.slice(0,1).toUpperCase()}</div><div className="conversation-copy"><div className="conversation-title"><b>{c.name}{c.heat && <span className={"heat-chip heat-" + c.heat} title={c.stagePoint ? "Etapa: " + c.stagePoint : undefined}>{c.heat === "quente" ? "🔥" : c.heat === "morna" ? "🌤️" : "❄️"}</span>}</b><time>{c.time}</time></div><div className="conversation-preview"><span>{c.lastMessage}</span>{c.unread > 0 && <i>{c.unread}</i>}<ListClock clock={slaClocks.clocks[c.id]} fetchedAt={slaClocks.fetchedAt} limits={slaClocks.customerWait}/></div>{isQueuedLead(c) && <div className="list-claim-row"><span className="new-lead-tag">Novo lead na fila</span>{can('queue.claim') && <span role="button" tabIndex={0} className={'list-claim-button' + (assignmentBusy ? ' busy' : '')} onClick={event => { event.stopPropagation(); if (!assignmentBusy) void claimActiveConversation(c.id); }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); if (!assignmentBusy) void claimActiveConversation(c.id); } }}>{assignmentBusy ? 'Aguarde...' : 'Pegar'}</span>}</div>}</div>
+                <ContactAvatar id={c.id} name={c.name} size={44}/><div className="conversation-copy"><div className="conversation-title"><b>{c.name}{c.heat && <span className={"heat-chip heat-" + c.heat} title={c.stagePoint ? "Etapa: " + c.stagePoint : undefined}>{c.heat === "quente" ? "🔥" : c.heat === "morna" ? "🌤️" : "❄️"}</span>}</b><time>{c.time}</time></div><div className="conversation-preview"><span>{c.lastMessage}</span>{c.unread > 0 && <i>{c.unread}</i>}<ListClock clock={slaClocks.clocks[c.id]} fetchedAt={slaClocks.fetchedAt} limits={slaClocks.customerWait}/></div>{isQueuedLead(c) && <div className="list-claim-row"><span className="new-lead-tag">Novo lead na fila</span>{can('queue.claim') && <span role="button" tabIndex={0} className={'list-claim-button' + (assignmentBusy ? ' busy' : '')} onClick={event => { event.stopPropagation(); if (!assignmentBusy) void claimActiveConversation(c.id); }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); if (!assignmentBusy) void claimActiveConversation(c.id); } }}>{assignmentBusy ? 'Aguarde...' : 'Pegar'}</span>}</div>}</div>
               </button>)}
               {filtered.length === 0 && <div className="empty-list">Nenhuma conversa encontrada.</div>}
             </div>
@@ -980,7 +993,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
                 </label>
                 <div className="close-dialog-actions"><button type="button" onClick={() => setCloseDialog(null)}>Cancelar</button><button type="submit" className="danger" disabled={!closeDialog.reason || assignmentBusy}>{assignmentBusy ? 'Encerrando...' : 'Encerrar'}</button></div>
               </form></div>}
-              <div className="chat-header"><div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div><div className="chat-person"><b>{active.name}{active.heat && <span className={"heat-chip heat-" + active.heat} title={(active.stagePoint ? "Etapa: " + active.stagePoint + ". " : "") + (active.heatReason || "")}>{active.heat === "quente" ? "🔥 Quente" : active.heat === "morna" ? "🌤️ Morna" : "❄️ Fria"}</span>}</b><small>{active.phone}{active.stagePoint ? " · " + active.stagePoint : ""}</small><ChatClocks clock={slaClocks.clocks[active.id]} fetchedAt={slaClocks.fetchedAt} limits={slaClocks.customerWait}/></div><div className="chat-actions">{active.status !== 'closed' && statusChoices(user, active).includes('closed') && <button type="button" className="chat-close-button" title="Encerrar este atendimento" disabled={assignmentBusy} onClick={() => setCloseDialog({ reason: '', note: '' })}>Encerrar</button>}<button type="button" className={"chat-copilot-button" + (copilotOpen ? " active" : "")} title={copilotOpen ? 'Fechar Copiloto' : 'Abrir Copiloto do atendente'} aria-label="Copiloto do atendente" aria-expanded={copilotOpen} onClick={() => setCopilotOpen(value => !value)}><Zap size={17}/> Copiloto</button><button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
+              <div className="chat-header"><ContactAvatar id={active.id} name={active.name} size={42}/><div className="chat-person"><b>{active.name}{active.heat && <span className={"heat-chip heat-" + active.heat} title={(active.stagePoint ? "Etapa: " + active.stagePoint + ". " : "") + (active.heatReason || "")}>{active.heat === "quente" ? "🔥 Quente" : active.heat === "morna" ? "🌤️ Morna" : "❄️ Fria"}</span>}</b><small>{active.phone}{active.stagePoint ? " · " + active.stagePoint : ""}</small><ChatClocks clock={slaClocks.clocks[active.id]} fetchedAt={slaClocks.fetchedAt} limits={slaClocks.customerWait}/></div><div className="chat-actions">{active.status !== 'closed' && statusChoices(user, active).includes('closed') && <button type="button" className="chat-close-button" title="Encerrar este atendimento" disabled={assignmentBusy} onClick={() => setCloseDialog({ reason: '', note: '' })}>Encerrar</button>}<button type="button" className={"chat-copilot-button" + (copilotOpen ? " active" : "")} title={copilotOpen ? 'Fechar Copiloto' : 'Abrir Copiloto do atendente'} aria-label="Copiloto do atendente" aria-expanded={copilotOpen} onClick={() => setCopilotOpen(value => !value)}><Zap size={17}/> Copiloto</button><button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
               {copilotOpen && <div className="copilot-popover"><div className="copilot-popover-head"><b>Copiloto do atendente</b><button type="button" onClick={() => setCopilotOpen(false)} aria-label="Fechar copiloto">×</button></div><CopilotPanel conversationId={active?.id} disabled={!active || Boolean(active.preview)} hasTextMessages={Boolean(active?.messages.some(item => item.text.trim()))} socket={socket} embedded onUseSuggestion={value => { setMessage(value); setCopilotOpen(false); }}/></div>}
               <div className="messages-area">
                 <div className="date-chip">HOJE</div>
@@ -1116,24 +1129,35 @@ export default function App() {
     window.location.reload();
   }
 
-  if (checking) return <div style={{minHeight:'100vh',display:'grid',placeItems:'center',background:'#0b1220',color:'#fff'}}>Carregando ConversaCRM...</div>;
+  if (checking) return <div className="login-loading"><img src="/pulse-logo.png" alt="" width={220} height={65}/><span>Carregando PULSE CRM...</span></div>;
   if (!user) return (
-    <main style={{minHeight:'100vh',display:'grid',placeItems:'center',background:'radial-gradient(circle at top,#1d3b67,#0b1220 65%)',padding:24,color:'#fff'}}>
-      <form onSubmit={submitLogin} style={{width:'100%',maxWidth:420,boxSizing:'border-box',background:'#111c2e',border:'1px solid #2b3b55',borderRadius:18,padding:32,boxShadow:'0 24px 80px #0006'}}>
-        <div style={{display:'flex',alignItems:'center',gap:12,marginBottom:26}}><div style={{background:'#2458e6',borderRadius:12,padding:12}}><MessageCircle size={26}/></div><div><h1 style={{fontSize:25,margin:0}}>ConversaCRM</h1><small style={{color:'#9fb0c8'}}>Acesso da equipe</small></div></div>
-        <h2 style={{fontSize:20,marginBottom:8}}>Entrar na plataforma</h2>
-        <p style={{color:'#9fb0c8',fontSize:14,marginBottom:24}}>Use seu usuário individual para acessar os atendimentos.</p>
-        <label style={{display:'block',fontSize:13,marginBottom:7}}>E-mail</label>
-        <input type="email" required autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:16}}/>
-        <label style={{display:'block',fontSize:13,marginBottom:7}}>Senha</label>
-        <input type="password" required autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:18}}/>
-        {codeField.show && <>
-          <label htmlFor="crm-totp" style={{display:'block',fontSize:13,marginBottom:7}}>{codeField.label}</label>
-          <input id="crm-totp" type="text" required={codeField.required} inputMode="numeric" autoComplete="one-time-code" pattern={codeField.pattern} maxLength={6} placeholder="000000" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:18,letterSpacing:4}}/>
-        </>}
-        {error && <p role="alert" style={{color:'#ff8c8c',fontSize:13}}>{error}</p>}
-        <button type="submit" disabled={busy} style={{width:'100%',padding:14,border:0,borderRadius:9,background:'#2458e6',color:'#fff',fontWeight:700,cursor:'pointer'}}>{busy?'Entrando...':'Entrar'}</button>
-      </form>
+    <main className="login-page">
+      <section className="login-hero" aria-hidden="true">
+        <div className="login-hero-brand"><img src="/pulse-logo.png" alt="PULSE CRM" width={300} height={89}/></div>
+        <div className="login-hero-copy">
+          <h2>Atendimento e vendas no mesmo ritmo.</h2>
+          <p>WhatsApp, funil de oportunidades, SLA ao vivo e um copiloto de IA que ajuda sua equipe a fechar mais.</p>
+          <ul><li>Fila de leads e atendimento em tempo real</li><li>Calor do negócio e respostas sugeridas</li><li>Painel do supervisor com SLA</li></ul>
+        </div>
+      </section>
+      <section className="login-panel">
+        <form onSubmit={submitLogin} className="login-card">
+          <div className="login-card-brand"><img src="/pulse-p.png" alt="" width={44} height={44}/><div><b>PULSE CRM</b><small>Acesso da equipe</small></div></div>
+          <h1>Entrar na plataforma</h1>
+          <p className="login-sub">Use seu usuário individual para acessar os atendimentos.</p>
+          <label htmlFor="crm-email">E-mail</label>
+          <input id="crm-email" type="email" required autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} placeholder="voce@empresa.com"/>
+          <label htmlFor="crm-password">Senha</label>
+          <input id="crm-password" type="password" required autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••••"/>
+          {codeField.show && <>
+            <label htmlFor="crm-totp">{codeField.label}</label>
+            <input id="crm-totp" className="login-code" type="text" required={codeField.required} inputMode="numeric" autoComplete="one-time-code" pattern={codeField.pattern} maxLength={6} placeholder="000000" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}/>
+          </>}
+          {error && <p role="alert" className="login-error">{error}</p>}
+          <button type="submit" disabled={busy} className="btn-primary login-submit">{busy?'Entrando...':'Entrar'}</button>
+          <small className="login-foot">Conexão protegida · cada acesso fica registrado na auditoria</small>
+        </form>
+      </section>
     </main>
   );
   // F1.8 (ADR-002, PR 3): conta de usuário. Primeiro troca a senha temporária; depois aguarda

@@ -1001,3 +1001,279 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .customer-wait-fields{display:flex;gap:12px;flex-wrap:wrap}
 .customer-wait-fields label{display:flex;flex-direction:column;gap:4px;flex:1;min-width:220px}
 .customer-wait-fields input{padding:7px 9px;border:1px solid var(--line,#d1d5db);border-radius:8px;background:transparent;color:inherit;max-width:120px}
+
+/* =====================================================================================
+ * PULSE CRM 3.0 — visual profissional (referências: HubSpot, Pipedrive, Attio).
+ * Superfícies planas, bordas finas, tipografia Inter, laranja PULSE só para ação e foco.
+ * Barra lateral sempre escura; conteúdo claro ou escuro conforme o tema do atendente.
+ * Este bloco vem por último de propósito: substitui os gradientes e botões "3D" anteriores.
+ * ===================================================================================== */
+:root .app-shell{
+  --brand:#F26B2E;--brand-hover:#E0571B;--brand-press:#C94A12;--brand-soft:rgba(242,107,46,.12);--brand-ink:#C2410C;
+  --primary:var(--brand);--primary-hover:var(--brand-hover);--primary-soft:var(--brand-soft);--primary-ink:var(--brand-ink);
+  --bg:#0E1525;--surface:#141D30;--surface-2:#1A2439;--surface-3:#212C44;--line:#263149;--line-strong:#34405B;
+  --ink:#E9EEF6;--ink-2:#C5CEDC;--muted:#8F9BB0;--faint:#6B778C;
+  --success:#22C55E;--success-soft:rgba(34,197,94,.14);--warning:#F59E0B;--warning-soft:rgba(245,158,11,.14);--danger:#EF4444;--danger-soft:rgba(239,68,68,.14);
+  --radius:12px;--radius-sm:8px;
+  --shadow:0 1px 2px rgba(0,0,0,.25);--shadow-lg:0 12px 32px rgba(0,0,0,.35);
+  --nav-bg:#0A101E;--nav-line:#1C2539;--nav-text:#A3AEC2;--nav-muted:#6C7891;
+  font-family:Inter,'DM Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  background:var(--bg);color:var(--ink);letter-spacing:-.006em
+}
+:root[data-theme="light"] .app-shell{
+  --brand-ink:#C2410C;--brand-soft:#FFF1EA;
+  --bg:#F5F6FA;--surface:#FFFFFF;--surface-2:#F9FAFC;--surface-3:#F2F4F7;--line:#E6E8EF;--line-strong:#D0D5DD;
+  --ink:#101828;--ink-2:#344054;--muted:#667085;--faint:#98A2B3;
+  --success:#12B76A;--success-soft:#ECFDF3;--warning:#F79009;--warning-soft:#FFFAEB;--danger:#F04438;--danger-soft:#FEF3F2;
+  --shadow:0 1px 2px rgba(16,24,40,.05);--shadow-lg:0 12px 32px rgba(16,24,40,.10);
+}
+body{font-family:Inter,'DM Sans',system-ui,sans-serif}
+:root .app-shell,:root[data-theme="light"] .app-shell{background:var(--bg)}
+:root .app-shell h1,:root .app-shell h2,:root .app-shell h3,:root[data-theme="light"] .app-shell h1,:root[data-theme="light"] .app-shell h2,:root[data-theme="light"] .app-shell h3{font-family:Inter,sans-serif;color:var(--ink);letter-spacing:-.02em}
+:root .app-shell .page-head h1{font-size:24px;font-weight:700}
+:root .app-shell .page-head p,:root .app-shell .breadcrumb,:root .app-shell .muted,:root[data-theme="light"] .app-shell .page-head p,:root[data-theme="light"] .app-shell .muted{color:var(--muted)}
+
+/* Barra lateral */
+:root .app-shell .sidebar,:root[data-theme="light"] .app-shell .sidebar{background:var(--nav-bg);border-right:1px solid var(--nav-line);box-shadow:none;color:#fff;padding:20px 12px 16px}
+:root .app-shell .brand{padding:0 6px 22px}
+.pulse-brand-logo{width:36px;height:36px;flex:none;border-radius:10px;box-shadow:0 6px 18px rgba(242,107,46,.35)}
+:root .app-shell .pulse-brand-word,:root[data-theme="light"] .app-shell .brand .pulse-brand-word{font:800 19px/1 Inter,sans-serif;font-style:normal;letter-spacing:-.03em;background:none;-webkit-background-clip:initial;background-clip:initial;color:#fff;-webkit-text-fill-color:#fff;filter:none}
+:root .app-shell .pulse-brand-word small{font:700 10px/1 Inter,sans-serif;letter-spacing:.14em;color:var(--brand);-webkit-text-fill-color:var(--brand);margin-left:2px}
+.sidebar-collapsed .pulse-brand-logo{margin:0 auto}
+:root .app-shell .sidebar .brand .sidebar-toggle,:root[data-theme="light"] .app-shell .sidebar .brand .sidebar-toggle{background:transparent;border:1px solid var(--nav-line);color:var(--nav-muted);box-shadow:none}
+:root .app-shell .sidebar .brand .sidebar-toggle:hover,:root[data-theme="light"] .app-shell .sidebar .brand .sidebar-toggle:hover{background:rgba(255,255,255,.06);color:#fff;border-color:var(--nav-line)}
+:root .app-shell .nav-item,:root[data-theme="light"] .app-shell .nav-item{position:relative;color:var(--nav-text);border:0;border-radius:8px;padding:9px 12px;font-size:13.5px;font-weight:500;gap:12px;background:none;box-shadow:none;text-shadow:none;transform:none;transition:background .15s,color .15s}
+:root .app-shell .nav-item svg{opacity:.85}
+:root .app-shell .nav-item:hover,:root[data-theme="light"] .app-shell .nav-item:hover{background:rgba(255,255,255,.05);color:#fff;border:0;transform:none}
+:root .app-shell .nav-item.selected,:root[data-theme="light"] .app-shell .nav-item.selected{background:rgba(242,107,46,.14);color:#fff;border:0;box-shadow:none;text-shadow:none}
+:root .app-shell .nav-item.selected::before{content:'';position:absolute;left:-12px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--brand)}
+:root .app-shell .nav-item.selected svg{color:var(--brand);opacity:1}
+:root .app-shell .nav-count,:root .app-shell .nav-item.selected .nav-count{background:var(--brand);color:#fff;font-weight:700;font-size:11px;padding:1px 7px}
+:root .app-shell .connection-card,:root[data-theme="light"] .app-shell .connection-card{background:rgba(255,255,255,.03);border:1px solid var(--nav-line);box-shadow:none;border-radius:10px}
+:root .app-shell .connection-title,:root[data-theme="light"] .app-shell .connection-title{color:#fff}
+:root .app-shell .connection-card p,:root[data-theme="light"] .app-shell .connection-card p{color:var(--nav-muted)}
+
+/* Barra superior */
+:root .app-shell .topbar,:root[data-theme="light"] .app-shell .topbar{height:64px;border-bottom:1px solid var(--line)}
+:root .app-shell .top-search,:root[data-theme="light"] .app-shell .top-search,
+:root .app-shell .search-box,:root[data-theme="light"] .app-shell .search-box{background:var(--surface);border:1px solid var(--line);box-shadow:none;border-radius:8px;height:38px}
+:root .app-shell .top-search:focus-within,:root .app-shell .search-box:focus-within{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-soft)}
+:root .app-shell .top-search input,:root .app-shell .search-box input{color:var(--ink)}
+:root .app-shell .top-status,:root[data-theme="light"] .app-shell .top-status{background:var(--surface);border:1px solid var(--line);box-shadow:none;color:var(--muted);border-radius:999px;font-weight:500}
+:root .app-shell .top-icon,:root[data-theme="light"] .app-shell .top-icon{background:var(--surface);border:1px solid var(--line);box-shadow:none;color:var(--ink-2);width:38px;height:38px}
+:root .app-shell .top-icon:hover,:root[data-theme="light"] .app-shell .top-icon:hover{background:var(--surface-3);border-color:var(--line-strong);color:var(--ink)}
+:root .app-shell .top-icon i{background:var(--brand)}
+:root .app-shell .top-user,:root[data-theme="light"] .app-shell .top-user{background:none;border:0;border-left:1px solid var(--line);box-shadow:none;border-radius:0}
+:root .app-shell .top-user b,:root[data-theme="light"] .app-shell .top-user b{color:var(--ink)}
+:root .app-shell .top-user small,:root[data-theme="light"] .app-shell .top-user small{color:var(--muted)}
+:root .app-shell .theme-toggle,:root[data-theme="light"] .app-shell .theme-toggle{background:var(--surface);border:1px solid var(--line);box-shadow:none;color:var(--ink-2);border-radius:8px;font-weight:500;font-size:13px;transform:none}
+:root .app-shell .theme-toggle:hover{border-color:var(--line-strong);background:var(--surface-3)}
+:root .app-shell .theme-toggle span:first-child{color:var(--brand)}
+:root .app-shell .contact-avatar,:root .app-shell .top-avatar,:root[data-theme="light"] .app-shell .contact-avatar,:root[data-theme="light"] .app-shell .top-avatar{background:var(--brand-soft);color:var(--brand-ink);border:0;box-shadow:none}
+:root .app-shell .contact-avatar.pulse-avatar,:root[data-theme="light"] .app-shell .contact-avatar.pulse-avatar{color:#fff;border:0;overflow:hidden;font-weight:600;letter-spacing:.02em}
+.pulse-avatar img{width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit}
+
+/* Cartões, seções e listas: planos, borda fina, sombra mínima */
+:root .app-shell .module-section,:root .app-shell .module-kpi,:root .app-shell .module-empty,:root .app-shell .contacts-table,:root .app-shell .inbox,:root .app-shell .conversation-list,:root .app-shell .chat-panel,:root .app-shell .lead-queue-table-wrap,:root .app-shell .kanban-column,
+:root[data-theme="light"] .app-shell .module-section,:root[data-theme="light"] .app-shell .module-kpi,:root[data-theme="light"] .app-shell .module-empty,:root[data-theme="light"] .app-shell .contacts-table,:root[data-theme="light"] .app-shell .inbox,:root[data-theme="light"] .app-shell .conversation-list,:root[data-theme="light"] .app-shell .chat-panel,:root[data-theme="light"] .app-shell .lead-queue-page,:root[data-theme="light"] .app-shell .lead-queue-table-wrap,:root[data-theme="light"] .app-shell .kanban-column{background:var(--surface);border:1px solid var(--line);color:var(--ink);box-shadow:var(--shadow);border-radius:var(--radius)}
+:root .app-shell .module-page,:root .app-shell .lead-queue-page,:root .app-shell .kanban-page,:root .app-shell .contacts-page{background:transparent}
+:root .app-shell .module-section h2{font-size:18px;font-weight:700}
+:root .app-shell .module-section p,:root[data-theme="light"] .app-shell .module-section p{color:var(--muted)}
+:root .app-shell .module-kpi,:root[data-theme="light"] .app-shell .module-kpi{padding:18px 20px}
+:root .app-shell .module-kpi small,:root[data-theme="light"] .app-shell .module-kpi small{color:var(--muted);font-size:12.5px;font-weight:500;text-transform:none;letter-spacing:0}
+:root .app-shell .module-kpi strong,:root[data-theme="light"] .app-shell .module-kpi strong{font-family:Inter,sans-serif;font-size:28px;font-weight:700;color:var(--ink);letter-spacing:-.03em}
+:root .app-shell .module-kpi span,:root[data-theme="light"] .app-shell .module-kpi span{color:var(--muted)}
+:root .app-shell .conversation-item,:root[data-theme="light"] .app-shell .conversation-item{border-bottom:1px solid var(--line);color:var(--ink)}
+:root .app-shell .conversation-item:hover,:root[data-theme="light"] .app-shell .conversation-item:hover{background:var(--surface-3)}
+:root .app-shell .conversation-item.active,:root[data-theme="light"] .app-shell .conversation-item.active{background:var(--brand-soft);box-shadow:inset 3px 0 0 var(--brand)}
+:root .app-shell .chat-header,:root .app-shell .list-head,:root .app-shell .filter-tabs{border-color:var(--line)}
+:root .app-shell .list-head h2{font-size:17px;font-weight:700}
+:root .app-shell input,:root .app-shell select,:root .app-shell textarea,:root[data-theme="light"] .app-shell input,:root[data-theme="light"] .app-shell select,:root[data-theme="light"] .app-shell textarea{background-color:var(--surface);color:var(--ink);border-color:var(--line-strong)}
+:root .app-shell input::placeholder,:root .app-shell textarea::placeholder{color:var(--faint)}
+:root .app-shell .top-search input,:root .app-shell .search-box input,:root .app-shell .composer input{background:transparent}
+
+/* Abas */
+:root .app-shell .lead-queue-tabs,:root[data-theme="light"] .app-shell .lead-queue-tabs{background:var(--surface-3);border:1px solid var(--line);box-shadow:none;border-radius:10px;padding:3px}
+:root .app-shell .lead-queue-tabs button,:root[data-theme="light"] .app-shell .lead-queue-tabs button{color:var(--muted);border-radius:7px;font-weight:600;background:none;box-shadow:none;border:0}
+:root .app-shell .lead-queue-tabs button.active,:root[data-theme="light"] .app-shell .lead-queue-tabs button.active{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(16,24,40,.12)}
+:root .app-shell .filter-tabs button.active,:root[data-theme="light"] .app-shell .filter-tabs button.active{color:var(--brand);border-bottom-color:var(--brand)}
+
+/* Tabelas */
+:root .app-shell .lead-queue-table,:root[data-theme="light"] .app-shell .lead-queue-table{color:var(--ink)}
+:root .app-shell .lead-queue-table th,:root[data-theme="light"] .app-shell .lead-queue-table th{background:var(--surface-2);color:var(--muted);border-bottom:1px solid var(--line);font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+:root .app-shell .lead-queue-table td,:root[data-theme="light"] .app-shell .lead-queue-table td{border-bottom:1px solid var(--line);color:var(--ink-2)}
+:root .app-shell .lead-queue-table tbody tr:hover,:root[data-theme="light"] .app-shell .lead-queue-table tbody tr:hover{background:var(--surface-3)}
+:root .app-shell .lead-queue-empty,:root .app-shell .empty-list,:root .app-shell .kanban-empty,:root .app-shell .contacts-empty{color:var(--muted)}
+
+/* ----- Botões: hierarquia clara (principal, secundário, perigo, ícone) ----- */
+:root .app-shell button{transition:background .15s,border-color .15s,color .15s,box-shadow .15s}
+:root .app-shell .connect-btn,:root .app-shell .lead-claim-button,:root .app-shell .module-section button,:root .app-shell .module-shortcuts button,:root .app-shell .contacts-page-head button,:root .app-shell .contact-chat-button,:root .app-shell .lead-queue-toolbar>button,:root .app-shell .module-kpi button,:root .app-shell .btn-primary,:root .app-shell .deals-new,:root .app-shell .send-button,:root .app-shell .new-contact-submit,
+:root[data-theme="light"] .app-shell .connect-btn,:root[data-theme="light"] .app-shell .lead-claim-button,:root[data-theme="light"] .app-shell .module-section button,:root[data-theme="light"] .app-shell .contacts-page-head button,:root[data-theme="light"] .app-shell .contact-chat-button,:root[data-theme="light"] .app-shell .lead-queue-toolbar>button{
+  background:var(--brand)!important;border:1px solid var(--brand)!important;color:#fff!important;font-weight:600!important;text-shadow:none;box-shadow:0 1px 2px rgba(16,24,40,.08)!important;border-radius:8px!important;filter:none;transform:none!important;letter-spacing:0
+}
+:root .app-shell .connect-btn:hover,:root .app-shell .lead-claim-button:hover,:root .app-shell .module-section button:hover,:root .app-shell .module-shortcuts button:hover,:root .app-shell .contacts-page-head button:hover,:root .app-shell .contact-chat-button:hover,:root .app-shell .lead-queue-toolbar>button:hover,:root .app-shell .module-kpi button:hover,:root .app-shell .btn-primary:hover,:root .app-shell .deals-new:hover,:root .app-shell .send-button:hover{background:var(--brand-hover)!important;border-color:var(--brand-hover)!important;filter:none;transform:none!important;box-shadow:0 1px 2px rgba(16,24,40,.08),0 0 0 3px var(--brand-soft)!important}
+:root .app-shell .connect-btn:active,:root .app-shell .lead-claim-button:active,:root .app-shell .module-section button:active,:root .app-shell .contacts-page-head button:active,:root .app-shell .contact-chat-button:active,:root .app-shell .lead-queue-toolbar>button:active,:root .app-shell .btn-primary:active{background:var(--brand-press)!important;transform:none!important;box-shadow:none!important}
+:root .app-shell button:disabled{opacity:.5;filter:none;cursor:not-allowed;box-shadow:none!important}
+/* Secundários: botões dentro de cartões que não são a ação principal */
+:root .app-shell .module-welcome-actions button+button,:root .app-shell .module-setting-row button,:root .app-shell button.secondary,:root .app-shell .knowledge-settings button.secondary,:root .app-shell .module-section .welcome-actions button{
+  background:var(--surface)!important;border:1px solid var(--line-strong)!important;color:var(--ink-2)!important;box-shadow:0 1px 2px rgba(16,24,40,.05)!important
+}
+:root .app-shell .module-welcome-actions button+button:hover,:root .app-shell .module-setting-row button:hover,:root .app-shell button.secondary:hover,:root .app-shell .module-section .welcome-actions button:hover{background:var(--surface-3)!important;border-color:var(--line-strong)!important;color:var(--ink)!important;box-shadow:0 1px 2px rgba(16,24,40,.05)!important}
+:root .app-shell .module-section .welcome-actions button{background:var(--brand)!important;border-color:var(--brand)!important;color:#fff!important}
+:root .app-shell button.danger,:root .app-shell .knowledge-settings button.danger{color:var(--danger)!important}
+/* Botões de ícone */
+:root .app-shell .icon-button,:root .app-shell .chat-actions button,:root .app-shell .attach,:root[data-theme="light"] .app-shell .icon-button,:root[data-theme="light"] .app-shell .chat-actions button,:root[data-theme="light"] .app-shell .attach{background:var(--surface);border:1px solid var(--line);color:var(--ink-2);box-shadow:none;border-radius:8px}
+:root .app-shell .icon-button:hover,:root .app-shell .chat-actions button:hover,:root .app-shell .attach:hover,:root[data-theme="light"] .app-shell .icon-button:hover,:root[data-theme="light"] .app-shell .chat-actions button:hover,:root[data-theme="light"] .app-shell .attach:hover{background:var(--surface-3);border-color:var(--line-strong);color:var(--ink)}
+:root .app-shell .chat-actions .chat-copilot-button{background:var(--brand-soft);border-color:transparent;color:var(--brand-ink);font-weight:600}
+:root .app-shell .chat-actions .chat-copilot-button:hover,:root .app-shell .chat-actions .chat-copilot-button.active{background:var(--brand);color:#fff;border-color:var(--brand)}
+:root .app-shell .chat-actions .chat-close-button{background:var(--surface);border-color:var(--line-strong);color:var(--ink-2);font-weight:600}
+:root .app-shell .chat-actions .chat-close-button:hover{border-color:var(--danger);color:var(--danger);background:var(--danger-soft)}
+:root .app-shell .error-banner,:root[data-theme="light"] .app-shell .error-banner{background:var(--danger-soft);border-color:transparent;color:var(--danger)}
+:root .app-shell .app-footer{color:var(--faint)}
+
+/* Cabeçalho do chat com foto */
+:root .app-shell .chat-header .pulse-avatar{box-shadow:0 0 0 2px var(--surface),0 0 0 3px var(--line)}
+
+/* =============================== Tela de login =============================== */
+.login-loading{min-height:100vh;display:grid;place-items:center;align-content:center;gap:14px;background:#0B1324;color:#C5CEDC;font:500 14px Inter,system-ui,sans-serif}
+.login-page{min-height:100vh;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(420px,.85fr);background:#F5F6FA;font-family:Inter,system-ui,sans-serif;color:#101828}
+.login-hero{position:relative;overflow:hidden;background:#0B1324 url('/login-bg.svg') center/cover no-repeat;color:#fff;display:flex;flex-direction:column;justify-content:space-between;padding:44px 56px}
+.login-hero::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(11,19,36,.15) 0%,rgba(11,19,36,.05) 40%,rgba(11,19,36,.85) 100%);pointer-events:none}
+.login-hero>*{position:relative;z-index:1}
+.login-hero-brand{display:flex;align-items:center;gap:12px;font:800 22px/1 Inter,sans-serif;letter-spacing:-.03em}
+.login-hero-brand small{font-size:11px;letter-spacing:.16em;color:#FF9A5A;margin-left:4px;font-weight:700}
+.login-hero-brand img{border-radius:12px;box-shadow:0 8px 24px rgba(242,107,46,.4)}
+.login-hero-copy{max-width:520px}
+.login-hero-copy h2{font:700 38px/1.12 Inter,sans-serif;letter-spacing:-.035em;margin:0 0 14px;color:#fff}
+.login-hero-copy p{font-size:16px;line-height:1.6;color:#C5CEDC;margin:0 0 22px}
+.login-hero-copy ul{list-style:none;padding:0;margin:0;display:grid;gap:10px}
+.login-hero-copy li{display:flex;align-items:center;gap:10px;font-size:14.5px;color:#E3E8F0}
+.login-hero-copy li::before{content:'';width:20px;height:20px;flex:none;border-radius:50%;background:rgba(242,107,46,.2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 10.5l2.5 2.5L14 7.5' fill='none' stroke='%23FF9A5A' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/20px no-repeat}
+.login-panel{display:grid;place-items:center;padding:40px 24px}
+.login-card{width:100%;max-width:400px;display:flex;flex-direction:column}
+.login-card-brand{display:none;align-items:center;gap:12px;margin-bottom:28px}
+.login-card-brand img{border-radius:11px}
+.login-card-brand b{display:block;font-size:18px;letter-spacing:-.02em}
+.login-card-brand small{color:#667085;font-size:13px}
+.login-card h1{font:700 28px/1.2 Inter,sans-serif;letter-spacing:-.03em;margin:0 0 8px;color:#101828}
+.login-sub{color:#667085;font-size:15px;margin:0 0 28px;line-height:1.5}
+.login-card label{font-size:13.5px;font-weight:600;color:#344054;margin-bottom:6px}
+.login-card input{width:100%;height:44px;padding:0 14px;margin-bottom:18px;border:1px solid #D0D5DD;border-radius:8px;background:#fff;color:#101828;font:400 15px Inter,sans-serif;box-shadow:0 1px 2px rgba(16,24,40,.05);outline:none;transition:border-color .15s,box-shadow .15s}
+.login-card input::placeholder{color:#98A2B3}
+.login-card input:focus{border-color:#F26B2E;box-shadow:0 0 0 4px rgba(242,107,46,.15)}
+.login-card .login-code{letter-spacing:6px;font-variant-numeric:tabular-nums}
+.login-error{background:#FEF3F2;color:#B42318;border:1px solid #FECDCA;border-radius:8px;padding:10px 12px;font-size:13.5px;margin:0 0 16px}
+.login-submit{height:46px;border:0;border-radius:8px;background:#F26B2E;color:#fff;font:600 15px Inter,sans-serif;cursor:pointer;box-shadow:0 1px 2px rgba(16,24,40,.08);transition:background .15s,box-shadow .15s}
+.login-submit:hover{background:#E0571B;box-shadow:0 0 0 4px rgba(242,107,46,.18)}
+.login-submit:active{background:#C94A12}
+.login-submit:disabled{opacity:.6;cursor:default}
+.login-foot{margin-top:18px;text-align:center;color:#98A2B3;font-size:12.5px}
+@media(max-width:900px){
+  .login-page{grid-template-columns:1fr}
+  .login-hero{display:none}
+  .login-panel{background:#0B1324 url('/login-bg.svg') center/cover no-repeat}
+  .login-card{background:#fff;padding:32px 26px;border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,.35)}
+  .login-card-brand{display:flex}
+}
+/* Acesso rápido: cartões secundários, não quatro botões laranja */
+:root .app-shell .module-shortcuts button,:root[data-theme="light"] .app-shell .module-shortcuts button{background:var(--surface)!important;border:1px solid var(--line)!important;color:var(--ink)!important;font-weight:600!important;box-shadow:var(--shadow)!important;justify-content:flex-start;text-align:left;padding:14px 16px}
+:root .app-shell .module-shortcuts button svg{color:var(--brand)}
+:root .app-shell .module-shortcuts button:hover{background:var(--surface)!important;border-color:var(--brand)!important;color:var(--ink)!important;box-shadow:0 0 0 3px var(--brand-soft)!important}
+/* Voltar é ação secundária */
+:root .app-shell .contacts-page-head button,:root[data-theme="light"] .app-shell .contacts-page-head button{background:var(--surface)!important;border:1px solid var(--line-strong)!important;color:var(--ink-2)!important}
+:root .app-shell .contacts-page-head button:hover{background:var(--surface-3)!important;color:var(--ink)!important;box-shadow:none!important}
+
+/* =====================================================================================
+ * Acessibilidade (baixa visão e daltonismo) — WCAG AA: texto ≥ 4,5:1, ícones/bordas ≥ 3:1.
+ * Estados nunca só por cor: SLA mostra símbolo + texto; foco sempre visível.
+ * Atendente escolhe: tamanho do texto (A+) e alto contraste, no topo da tela.
+ * ===================================================================================== */
+:root .app-shell{
+  --brand-btn:#C2410C;--brand-btn-hover:#9A3412;--brand-ink:#FDBA74;--faint:#9AA6BA;--muted:#A3AEC2;--nav-muted:#9AA6BA;--nav-text:#C9D2E0;
+  font-size:15px
+}
+:root[data-theme="light"] .app-shell{--brand-ink:#9A3412;--muted:#4B5565;--faint:#5D6B82;--ink-2:#1F2A3D}
+/* Botão principal: laranja escuro, texto branco com contraste 5,2:1 */
+:root .app-shell .connect-btn,:root .app-shell .lead-claim-button,:root .app-shell .module-section button,:root .app-shell .contact-chat-button,:root .app-shell .lead-queue-toolbar>button,:root .app-shell .module-kpi button,:root .app-shell .btn-primary,:root .app-shell .deals-new,:root .app-shell .send-button,:root .app-shell .new-contact-submit,:root .app-shell .module-section .welcome-actions button,
+:root[data-theme="light"] .app-shell .connect-btn,:root[data-theme="light"] .app-shell .lead-claim-button,:root[data-theme="light"] .app-shell .module-section button,:root[data-theme="light"] .app-shell .contact-chat-button,:root[data-theme="light"] .app-shell .lead-queue-toolbar>button{background:var(--brand-btn)!important;border-color:var(--brand-btn)!important;color:#fff!important}
+:root .app-shell .connect-btn:hover,:root .app-shell .lead-claim-button:hover,:root .app-shell .module-section button:hover,:root .app-shell .contact-chat-button:hover,:root .app-shell .lead-queue-toolbar>button:hover,:root .app-shell .btn-primary:hover,:root .app-shell .deals-new:hover,:root .app-shell .send-button:hover{background:var(--brand-btn-hover)!important;border-color:var(--brand-btn-hover)!important}
+:root .app-shell .list-claim-button,:root .app-shell .chat-claim-bar button{background:#15803D}
+:root .app-shell .list-claim-button:hover,:root .app-shell .chat-claim-bar button:hover{background:#166534}
+.login-submit{background:#C2410C}.login-submit:hover{background:#9A3412}
+.login-hero-copy p{color:#DCE3EE}.login-sub,.login-card-brand small{color:#4B5565}.login-foot{color:#5D6B82}
+/* Tamanhos mínimos legíveis */
+:root .app-shell .nav-item{font-size:14.5px}
+:root .app-shell .lead-queue-table th{font-size:12.5px}
+:root .app-shell .lead-queue-table td,:root .app-shell .sla-board-table{font-size:14px}
+:root .app-shell .sla-timer{font-size:13px}
+:root .app-shell .sla-timer.compact{font-size:12.5px}
+:root .app-shell .conversation-preview span,:root .app-shell .conversation-title time{font-size:13.5px}
+:root .app-shell small{font-size:max(12.5px,.86em)}
+/* Foco sempre visível (azul: distinguível por quem não vê laranja/vermelho) */
+:root .app-shell :focus-visible,.login-card :focus-visible{outline:3px solid #2563EB!important;outline-offset:2px!important;box-shadow:0 0 0 5px rgba(37,99,235,.25)!important}
+/* SLA: símbolo + texto além da cor; cores com contraste nos dois temas */
+:root .app-shell .sla-timer .sla-timer-dot{width:auto;height:auto;background:none;font-weight:800;line-height:1;animation:none}
+:root .app-shell .sla-ok .sla-timer-dot::before{content:'✓'}
+:root .app-shell .sla-attention .sla-timer-dot::before{content:'!'}
+:root .app-shell .sla-breach .sla-timer-dot::before{content:'‼'}
+:root .app-shell .sla-timer.sla-breach{animation:sla-breach-pulse 1.6s ease-in-out infinite}
+@keyframes sla-breach-pulse{50%{box-shadow:0 0 0 3px rgba(220,38,38,.35)}}
+@media (prefers-reduced-motion:reduce){:root .app-shell .sla-timer.sla-breach{animation:none}}
+:root[data-theme="light"] .app-shell .sla-timer.sla-ok{color:#166534;background:#DCFCE7;border-color:#15803D}
+:root[data-theme="light"] .app-shell .sla-timer.sla-attention{color:#854D0E;background:#FEF9C3;border-color:#A16207}
+:root[data-theme="light"] .app-shell .sla-timer.sla-breach{color:#991B1B;background:#FEE2E2;border-color:#B91C1C}
+:root[data-theme="light"] .app-shell .sla-timer.sla-neutral{color:#1F2A3D;background:#EEF1F6;border-color:#5D6B82}
+:root[data-theme="light"] .app-shell .sla-text-ok{color:#166534}:root[data-theme="light"] .app-shell .sla-text-attention{color:#854D0E}:root[data-theme="light"] .app-shell .sla-text-breach{color:#991B1B}
+:root:not([data-theme="light"]) .app-shell .sla-timer.sla-ok{color:#86EFAC;background:rgba(34,197,94,.16);border-color:#4ADE80}
+:root:not([data-theme="light"]) .app-shell .sla-timer.sla-attention{color:#FDE68A;background:rgba(234,179,8,.16);border-color:#FACC15}
+:root:not([data-theme="light"]) .app-shell .sla-timer.sla-breach{color:#FCA5A5;background:rgba(239,68,68,.18);border-color:#F87171}
+:root:not([data-theme="light"]) .app-shell .sla-timer.sla-neutral{color:#E2E8F0;background:rgba(148,163,184,.16);border-color:#94A3B8}
+:root:not([data-theme="light"]) .app-shell .sla-text-ok{color:#86EFAC}:root:not([data-theme="light"]) .app-shell .sla-text-attention{color:#FDE68A}:root:not([data-theme="light"]) .app-shell .sla-text-breach{color:#FCA5A5}
+:root:not([data-theme="light"]) .app-shell .new-lead-tag{color:#FDE68A;background:rgba(234,179,8,.16)}
+:root[data-theme="light"] .app-shell .new-lead-tag{color:#854D0E;background:#FEF9C3}
+/* Controles de acessibilidade no topo */
+:root .app-shell .a11y-toggle span:first-child{font-weight:800;color:var(--ink)}
+:root .app-shell .a11y-toggle.on{background:var(--ink)!important;color:var(--bg)!important;border-color:var(--ink)!important}
+:root .app-shell .a11y-toggle.on span:first-child{color:var(--bg)}
+@media(max-width:1100px){:root .app-shell .a11y-toggle span:last-child{display:none}}
+/* Tamanho do texto */
+html[data-font="lg"]{zoom:1.12}
+html[data-font="xl"]{zoom:1.25}
+/* Alto contraste */
+html[data-contrast="high"][data-theme="light"] .app-shell{
+  --bg:#FFFFFF;--surface:#FFFFFF;--surface-2:#FFFFFF;--surface-3:#F1F1F1;--line:#1A1A1A;--line-strong:#000000;
+  --ink:#000000;--ink-2:#000000;--muted:#1A1A1A;--faint:#262626;--brand-btn:#9A3412;--brand-btn-hover:#7C2D12;--brand-ink:#7C2D12;--brand-soft:#FFEDD5;--shadow:none
+}
+html[data-contrast="high"]:not([data-theme="light"]) .app-shell{
+  --bg:#000000;--surface:#000000;--surface-2:#0A0A0A;--surface-3:#1A1A1A;--line:#E5E5E5;--line-strong:#FFFFFF;
+  --ink:#FFFFFF;--ink-2:#FFFFFF;--muted:#E5E5E5;--faint:#D4D4D4;--brand-ink:#FFD5B5;--brand-soft:rgba(255,170,110,.22);--shadow:none
+}
+html[data-contrast="high"] .app-shell{--nav-bg:#000;--nav-line:#FFFFFF;--nav-text:#FFFFFF;--nav-muted:#E5E5E5}
+html[data-contrast="high"] .app-shell .nav-item.selected{background:#FFFFFF!important;color:#000!important}
+html[data-contrast="high"] .app-shell .nav-item.selected svg{color:#000!important}
+html[data-contrast="high"] .app-shell .module-section,html[data-contrast="high"] .app-shell .module-kpi,html[data-contrast="high"] .app-shell .conversation-list,html[data-contrast="high"] .app-shell .chat-panel,html[data-contrast="high"] .app-shell .lead-queue-table-wrap,html[data-contrast="high"] .app-shell .kanban-column{border-width:2px}
+html[data-contrast="high"] .app-shell .sla-timer{border-width:2px;font-weight:700}
+html[data-contrast="high"] .app-shell a{text-decoration:underline}
+/* Logo oficial PULSE CRM (metálico): completo no menu aberto, só o "P" no menu recolhido */
+:root .app-shell .pulse-brand-lockup{height:56px;display:flex;align-items:center}
+.pulse-logo-full{display:block;width:176px;height:auto;max-height:54px;object-fit:contain;object-position:left center;filter:drop-shadow(0 2px 6px rgba(0,0,0,.45))}
+.pulse-logo-p{display:none;width:40px;height:40px;object-fit:contain}
+.sidebar-collapsed .pulse-logo-full{display:none}
+.sidebar-collapsed .pulse-logo-p{display:block;margin:0 auto}
+.login-hero-brand img{width:300px;height:auto;border-radius:0;box-shadow:none;filter:drop-shadow(0 6px 18px rgba(0,0,0,.5))}
+.login-loading img{width:220px;height:auto}
+.login-card-brand img{border-radius:0}
+/* Menu recolhido: só ícones centralizados (nome aparece ao passar o mouse), sem texto vazando */
+:root .app-shell.sidebar-collapsed .sidebar{width:72px!important;min-width:72px;padding-left:10px;padding-right:10px;overflow:hidden}
+:root .app-shell.sidebar-collapsed .brand{flex-direction:column;align-items:center;gap:10px;padding:0}
+:root .app-shell.sidebar-collapsed .sidebar-toggle{position:static!important;width:36px;height:30px;margin:0 auto}
+:root .app-shell.sidebar-collapsed .nav-item{font-size:0!important;justify-content:center!important;gap:0!important;padding:11px 0!important;position:relative;color:transparent}
+:root .app-shell.sidebar-collapsed .nav-item svg{width:21px;height:21px;color:var(--nav-text)}
+:root .app-shell.sidebar-collapsed .nav-item.selected svg{color:var(--brand-ink,#FDBA74)}
+:root .app-shell.sidebar-collapsed .nav-item .nav-count{display:block!important;position:absolute;top:5px;right:8px;min-width:9px;width:9px;height:9px;padding:0;font-size:0;border-radius:50%;border:2px solid var(--nav-bg,#0A101E)}
+:root .app-shell.sidebar-collapsed .connection-card{padding:8px 6px}
+:root .app-shell.sidebar-collapsed .connection-card p,:root .app-shell.sidebar-collapsed .connection-title b,:root .app-shell.sidebar-collapsed .connection-state{display:none}
+:root .app-shell.sidebar-collapsed .connect-btn,:root .app-shell.sidebar-collapsed .disconnect-btn{font-size:0!important;width:100%;height:38px;padding:0!important;justify-content:center}
+:root .app-shell.sidebar-collapsed .pulse-brand-lockup{height:44px;justify-content:center}
+.sidebar,.sidebar .nav-item{transition:width .18s ease,padding .18s ease}
+@media (prefers-reduced-motion:reduce){.sidebar,.sidebar .nav-item{transition:none}}
