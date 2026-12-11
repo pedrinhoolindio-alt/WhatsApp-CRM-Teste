@@ -1137,7 +1137,7 @@ body{font-family:Inter,'DM Sans',system-ui,sans-serif}
 /* =============================== Tela de login =============================== */
 .login-loading{min-height:100vh;display:grid;place-items:center;align-content:center;gap:14px;background:#0B1324;color:#C5CEDC;font:500 14px Inter,system-ui,sans-serif}
 .login-page{min-height:100vh;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(420px,.85fr);background:#F5F6FA;font-family:Inter,system-ui,sans-serif;color:#101828}
-.login-hero{position:relative;overflow:hidden;background:#0B1324 url('/login-bg.svg') center/cover no-repeat;color:#fff;display:flex;flex-direction:column;justify-content:space-between;padding:44px 56px}
+.login-hero{position:relative;overflow:hidden;background:#0B1324;color:#fff;display:flex;flex-direction:column;justify-content:space-between;padding:44px 56px}
 .login-hero::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(11,19,36,.15) 0%,rgba(11,19,36,.05) 40%,rgba(11,19,36,.85) 100%);pointer-events:none}
 .login-hero>*{position:relative;z-index:1}
 .login-hero-brand{display:flex;align-items:center;gap:12px;font:800 22px/1 Inter,sans-serif;letter-spacing:-.03em}
@@ -1171,7 +1171,7 @@ body{font-family:Inter,'DM Sans',system-ui,sans-serif}
 @media(max-width:900px){
   .login-page{grid-template-columns:1fr}
   .login-hero{display:none}
-  .login-panel{background:#0B1324 url('/login-bg.svg') center/cover no-repeat}
+  .login-panel{background:#0B1324}
   .login-card{background:#fff;padding:32px 26px;border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,.35)}
   .login-card-brand{display:flex}
 }
@@ -1256,10 +1256,18 @@ html[data-contrast="high"] .app-shell .sla-timer{border-width:2px;font-weight:70
 html[data-contrast="high"] .app-shell a{text-decoration:underline}
 /* Logo oficial PULSE CRM (metálico): completo no menu aberto, só o "P" no menu recolhido */
 :root .app-shell .pulse-brand-lockup{height:56px;display:flex;align-items:center}
-.pulse-logo-full{display:block;width:176px;height:auto;max-height:54px;object-fit:contain;object-position:left center;filter:drop-shadow(0 2px 6px rgba(0,0,0,.45))}
-.pulse-logo-p{display:none;width:40px;height:40px;object-fit:contain}
-.sidebar-collapsed .pulse-logo-full{display:none}
-.sidebar-collapsed .pulse-logo-p{display:block;margin:0 auto}
+/* Logo nova (vetor, a mesma da tela de login): completa no menu aberto, só o "P" no menu recolhido */
+:root .app-shell .pulse-brand-lockup{min-width:0;overflow:hidden}
+.pl-logo-sidebar{gap:6px}
+.pl-logo-sidebar .pl-logo-mark{width:34px;filter:drop-shadow(0 4px 10px rgba(242,107,46,.25))}
+.pl-logo-sidebar .pl-logo-rule{margin:3px 0}
+.pl-logo-sidebar .pl-logo-text b{font-size:17px}
+.pl-logo-sidebar .pl-logo-text small{margin-top:5px;font-size:6.2px;letter-spacing:.06em;color:#C9D2E0}
+.pl-logo-sidebar .pl-logo-mark{width:30px}
+.sidebar-collapsed .pl-logo-sidebar .pl-logo-rule,.sidebar-collapsed .pl-logo-sidebar .pl-logo-text{display:none}
+.sidebar-collapsed .pl-logo-sidebar{margin:0 auto}
+.pl-logo-loading .pl-logo-mark{width:72px}.pl-logo-loading .pl-logo-text b{font-size:40px}.pl-logo-loading .pl-logo-text small{font-size:11px}
+.login-loading{background:#080B12}
 .login-hero-brand img{width:300px;height:auto;border-radius:0;box-shadow:none;filter:drop-shadow(0 6px 18px rgba(0,0,0,.5))}
 .login-loading img{width:220px;height:auto}
 .login-card-brand img{border-radius:0}

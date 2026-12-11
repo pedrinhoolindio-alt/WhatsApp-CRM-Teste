@@ -844,7 +844,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   return (
     <div className={"app-shell" + (sidebarCollapsed ? " sidebar-collapsed" : "")} data-theme={theme}>
       <aside className="sidebar">
-        <div className="brand"><div className="pulse-brand-lockup" role="img" aria-label="PULSE CRM"><img className="pulse-logo-full" src="/pulse-logo.png" alt="" width={176} height={52}/><img className="pulse-logo-p" src="/pulse-p.png" alt="" width={40} height={40}/></div><button type="button" className="sidebar-toggle" onClick={() => setSidebarCollapsed(value => !value)} aria-label={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'} aria-expanded={!sidebarCollapsed} title={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}>{sidebarCollapsed ? <PanelLeftOpen size={17}/> : <PanelLeftClose size={17}/>}</button></div>
+        <div className="brand"><div className="pulse-brand-lockup"><PulseLogo className="pl-logo-sidebar"/></div><button type="button" className="sidebar-toggle" onClick={() => setSidebarCollapsed(value => !value)} aria-label={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'} aria-expanded={!sidebarCollapsed} title={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}>{sidebarCollapsed ? <PanelLeftOpen size={17}/> : <PanelLeftClose size={17}/>}</button></div>
         <nav className="side-nav" aria-label="Menu principal">
           {navItems.filter(item => moduleAllowed(user, item.id)).map(({ id, label, Icon, count }) => (
             <button key={id} title={label} className={"nav-item " + (activeModule === id || (id === 'conversations' && activeModule === 'kanban') ? "selected" : "")} aria-current={activeModule === id ? 'page' : undefined} onClick={() => { navigateModule(id); if (id === 'contacts') openContacts(); }}>
@@ -1131,7 +1131,7 @@ export default function App() {
     window.location.reload();
   }
 
-  if (checking) return <div className="login-loading"><img src="/pulse-logo.png" alt="" width={220} height={65}/><span>Carregando PULSE CRM...</span></div>;
+  if (checking) return <div className="login-loading"><PulseLogo className="pl-logo-loading"/><span>Carregando PULSE CRM...</span></div>;
   if (!user) return (
     <div className="pl-page">
       <main className="pl-stagebox">
