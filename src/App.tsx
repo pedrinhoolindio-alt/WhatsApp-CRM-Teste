@@ -510,19 +510,35 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     if (!message.trim() || !active) return;
     const text = message.trim();
     setMessage('');
+    // A mensagem aparece na hora (com relógio). O WhatsApp pode levar vários segundos para
+    // confirmar o envio; antes, nada aparecia na tela até essa confirmação.
+    const chatId = active.id;
+    const tempId = 'local-' + Date.now();
+    const time = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const optimistic: Message = { id: tempId, fromMe: true, text, time, deliveryStatus: 'pending' };
+    setConversations(prev => prev.map(c => c.id === chatId ? { ...c, lastMessage: text, time, messages: [...c.messages, optimistic] } : c));
     try {
-      const signature = textSendSignature(active.id, text);
+      const signature = textSendSignature(chatId, text);
       const idempotencyKey = sendKeysRef.current.keyFor(signature);
       const response = await apiFetch('/api/messages/send', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-        body: JSON.stringify({ jid: active.id, to: active.phone, text })
+        body: JSON.stringify({ jid: chatId, to: active.phone, text })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Falha ao enviar mensagem.');
       sendKeysRef.current.confirm(signature);
-      const msg: Message = { id: data.id || String(Date.now()), fromMe: true, text, time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), deliveryStatus: 'pending' };
-      setConversations(prev => prev.map(c => c.id === active.id ? { ...c, lastMessage: text, time: msg.time, messages: [...c.messages, msg] } : c));
-    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao enviar.'); setMessage(text); }
+      const realId = data.id || tempId;
+      // O eco do WhatsApp pode ter chegado antes da resposta: nesse caso fica só o eco.
+      setConversations(prev => prev.map(c => c.id !== chatId ? c : {
+        ...c,
+        messages: c.messages.some(m => m.id === realId && m.id !== tempId)
+          ? c.messages.filter(m => m.id !== tempId)
+          : c.messages.map(m => m.id === tempId ? { ...m, id: realId, deliveryStatus: 'sent' } : m)
+      }));
+    } catch (e) {
+      setConversations(prev => prev.map(c => c.id === chatId ? { ...c, messages: c.messages.filter(m => m.id !== tempId) } : c));
+      setError(e instanceof Error ? e.message : 'Falha ao enviar.'); setMessage(text);
+    }
   }
 
   async function sendAttachment() {
