@@ -23,6 +23,7 @@
 import { createHash } from 'crypto';
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import { currentUser } from '../auth.js';
+import type { DurableSendLedger } from './durable-send-ledger.js';
 
 export const IDEMPOTENCY_TTL_MS = 10 * 60_000;
 export const IDEMPOTENCY_MAX_ENTRIES = 1_000;
@@ -74,7 +75,7 @@ export const fingerprintOf = (...parts: unknown[]) => {
  * Middleware para uma rota de envio. `fingerprint` resume o conteúdo do pedido (destino, texto,
  * arquivo): a mesma chave com outro conteúdo é recusada.
  */
-export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: (req: Request) => string): RequestHandler {
+export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: (req: Request) => string, ledger?: DurableSendLedger): RequestHandler {
   return async (req: Request, res: Response, next: NextFunction) => {
     const key = req.get('Idempotency-Key');
     if (key === undefined) return next();
@@ -84,6 +85,21 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
     const user = currentUser(req);
     const cacheKey = `${scope}\u0000${user?.id ?? ''}\u0000${key}`;
     const print = fingerprint(req);
+    if (ledger) {
+      try {
+        const durable = ledger.begin(cacheKey, print);
+        if (durable.kind === 'conflict') return res.status(422).json({ error: 'Esta chave de envio já foi usada para outro conteúdo.' });
+        if (durable.kind === 'pending') return res.status(409).json({ error: 'O resultado do envio anterior é incerto. Confira a conversa no WhatsApp antes de tentar novamente; o CRM não repetirá o envio automaticamente.' });
+        if (durable.kind === 'completed') {
+          res.set('Idempotent-Replayed', 'true');
+          return res.status(durable.entry.result!.status).json(durable.entry.result!.body);
+        }
+      } catch (error) {
+        console.error('[CRM][send-ledger] Não foi possível reservar a chave de envio:', error);
+        res.set('Retry-After', '5');
+        return res.status(503).json({ error: 'Não foi possível registrar a intenção de envio com segurança. Nenhuma mensagem foi enviada.' });
+      }
+    }
     const existing = cache.entries.get(cacheKey);
     if (existing) {
       if (existing.fingerprint !== print) return res.status(422).json({ error: 'Esta chave de envio já foi usada para outro conteúdo.' });
@@ -118,12 +134,16 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
       if (!entry.done && entry.expiresAt === Infinity) {
         const result = { status: res.statusCode, body };
         if (result.status >= 200 && result.status < 300) {
+          // A resposta confirmada precisa estar durável antes de chegar ao navegador.
+          ledger?.complete(cacheKey, print, result);
           entry.result = result;
           entry.done = true;
           entry.expiresAt = cache.now() + cache.ttlMs;
           settle(result);
         } else {
-          // Falhou: libera a chave para nova tentativa.
+          // Só erros 4xx são pré-condições recusadas antes do envio. 5xx permanece ambíguo:
+          // o WhatsApp pode ter aceitado a mensagem antes da falha local.
+          if (result.status < 500) ledger?.release(cacheKey, print);
           if (cache.entries.get(cacheKey) === entry) cache.entries.delete(cacheKey);
           entry.expiresAt = 0;
           settle(null);
@@ -136,6 +156,7 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
     // a rota pode ainda estar enviando.
     res.once('finish', () => {
       if (entry.done || entry.expiresAt !== Infinity) return;
+      // Sem resposta HTTP conclusiva, mantemos a intenção durável como ambígua.
       if (cache.entries.get(cacheKey) === entry) cache.entries.delete(cacheKey);
       entry.expiresAt = 0;
       settle(null);
