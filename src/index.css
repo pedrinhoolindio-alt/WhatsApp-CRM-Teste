@@ -1478,3 +1478,10 @@ html[data-contrast="high"] .app-shell a{text-decoration:underline}
   .pl-scroll-track,.pl-hint,.pl-progress{display:none}
   .pl-tile,.pl-chip,.pl-dash,.pl-field,.pl-submit{transition:none}
 }
+
+/* Reações do WhatsApp: emoji sobre a borda de baixo do balão, como no aplicativo */
+.message-bubble{position:relative}
+.message-row:has(.message-reactions){margin-bottom:14px}
+.message-reactions{position:absolute;bottom:-14px;left:10px;display:inline-flex;gap:2px;padding:2px 6px;border-radius:999px;background:var(--surface,#fff);border:1px solid var(--line,#e4e9f2);box-shadow:0 1px 3px rgba(11,20,26,.18);font-size:15px;line-height:1.2}
+.mine .message-reactions{left:auto;right:10px}
+:root:not([data-theme="light"]) .app-shell .message-reactions{background:#1F2733;border-color:#3A4658}

@@ -49,6 +49,7 @@ type Message = {
   deliveryErrorCode?: string;
   attachment?: MessageAttachment;
   attachmentError?: string;
+  reactions?: { fromMe: boolean; emoji: string }[];
 };
 
 function formatAttachmentSize(bytes: number): string {
@@ -496,9 +497,13 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
         : {
             ...conversation,
             messages: conversation.messages.map(msg => msg.id === update.id
-              ? { ...msg, attachment: update.attachment || msg.attachment, attachmentError: update.attachmentError || msg.attachmentError }
+              ? { ...msg, attachment: update.attachment || msg.attachment, attachmentError: update.attachmentError || msg.attachmentError, reactions: Array.isArray(update.reactions) ? update.reactions : msg.reactions }
               : msg)
           }));
+    });
+    socket.on('whatsapp:conversation-removed', (update: any) => {
+      if (!update?.chatId) return;
+      setConversations(prev => prev.filter(conversation => conversation.id !== update.chatId));
     });
     socket.on('whatsapp:contact-updated', (update: any) => {
       setConversations(prev => prev.map(c => c.id === update.chatId ? {
@@ -546,7 +551,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
       socket.disconnect();
       socket.off('whatsapp:status');
       socket.off('whatsapp:qr'); socket.off('whatsapp:connected'); socket.off('whatsapp:disconnected');
-      socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:message-updated'); socket.off('whatsapp:contact-updated'); socket.off('whatsapp:message-status'); socket.off('whatsapp:history'); socket.off('crm:sla-alerts');
+      socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:message-updated'); socket.off('whatsapp:conversation-removed'); socket.off('whatsapp:contact-updated'); socket.off('whatsapp:message-status'); socket.off('whatsapp:history'); socket.off('crm:sla-alerts');
     };
   }, [hostedDemoPreview]);
 
@@ -1030,6 +1035,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
                       if (deliveryStatus === 'delivered' || deliveryStatus === 'read' || deliveryStatus === 'played') return <span title={deliveryStatus === 'read' || deliveryStatus === 'played' ? 'Lida' : 'Entregue'}><CheckCheck size={14} /></span>;
                       return <span title={deliveryStatus === 'pending' ? 'Aguardando confirmação do WhatsApp' : 'Enviada ao WhatsApp'}><Check size={14} /></span>;
                     })()}</span>
+                    {m.reactions && m.reactions.length > 0 && <span className="message-reactions" role="img" aria-label={'Reações: ' + m.reactions.map(r => r.emoji + (r.fromMe ? ' (equipe)' : ' (cliente)')).join(', ')}>{m.reactions.map(r => <span key={r.fromMe ? 'me' : 'them'} title={r.fromMe ? 'Reação da equipe' : 'Reação do cliente'}>{r.emoji}</span>)}</span>}
                   </div>
                 </div>)}
               </div>

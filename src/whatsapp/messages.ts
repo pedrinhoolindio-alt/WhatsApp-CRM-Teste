@@ -202,3 +202,43 @@ export function isEphemeralMessage(message: any): boolean {
 
   return false;
 }
+
+/** Parte do usuário de um JID ("5585...:12@s.whatsapp.net" → "5585..."), com o domínio. */
+function jidUser(jid: string | undefined): { user: string; lid: boolean } | null {
+  if (typeof jid !== 'string' || !jid.includes('@')) return null;
+  const [left, domain] = jid.split('@');
+  const user = left.split(':')[0];
+  if (!user) return null;
+  return { user, lid: domain === 'lid' || domain === 'hosted.lid' };
+}
+
+/**
+ * Conversa do número conectado com ele mesmo ("Mensagem para mim"). Não vira atendimento.
+ * Compara número com número e LID com LID (são espaços de identificadores diferentes).
+ */
+export function isOwnChat(jids: Array<string | undefined>, me: { id?: string; lid?: string } | undefined | null): boolean {
+  if (!me) return false;
+  const ownPhone = jidUser(me.id); const ownLid = jidUser(me.lid);
+  return jids.some(jid => {
+    const target = jidUser(jid);
+    if (!target) return false;
+    if (target.lid) return Boolean(ownLid && ownLid.user === target.user);
+    return Boolean(ownPhone && !ownPhone.lid && ownPhone.user === target.user);
+  });
+}
+
+export type MessageReaction = { fromMe: boolean; emoji: string };
+
+/** Reação do WhatsApp (reactionMessage), já desembrulhada. null quando a mensagem não é reação. */
+export function getReaction(message: any): { targetId: string; emoji: string } | null {
+  const reaction = unwrapMessage(message).reactionMessage;
+  if (!reaction) return null;
+  const targetId = typeof reaction.key?.id === 'string' ? reaction.key.id : '';
+  return { targetId, emoji: typeof reaction.text === 'string' ? reaction.text : '' };
+}
+
+/** Uma reação por lado (cliente ou equipe), como no WhatsApp; emoji vazio remove a reação. */
+export function applyReaction(current: MessageReaction[] | undefined, fromMe: boolean, emoji: string): MessageReaction[] {
+  const others = (current || []).filter(reaction => reaction.fromMe !== fromMe);
+  return emoji ? [...others, { fromMe, emoji: Array.from(emoji).slice(0, 8).join('') }] : others;
+}

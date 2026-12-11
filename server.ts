@@ -40,7 +40,7 @@ import { acquireSessionLock, SessionLockedError, SESSION_LOCK_HEARTBEAT_MS, type
 import { readReconnectDelays, decideAfterClose, type ReconnectStopReason } from './src/whatsapp/reconnect.js';
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
-import { formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
+import { formatTime, isOwnChat, toPublicMediaAttachment } from './src/whatsapp/messages.js';
 import { takeEarlyStatus } from './src/whatsapp/early-status.js';
 import { fillGreetingGender } from './src/crm/name-gender.js';
 import { EMPTY_KNOWLEDGE, knowledgeForPrompt, normalizeKnowledge, type KnowledgeBase } from './src/crm/knowledge.js';
@@ -781,6 +781,15 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
         reconnectAttempts = 0;
         reconnectInfo = null;
         console.log('[Baileys][connection.update] Conexão ABERTA com sucesso!');
+        // A conversa do número com ele mesmo ("Mensagem para mim") não é atendimento: tira do
+        // CRM a que tenha entrado antes desta regra. As mensagens continuam no celular.
+        for (const id of [...conversations.keys()]) {
+          if (!isOwnChat([id], currentSocket.user)) continue;
+          conversations.delete(id);
+          if (assignments.delete(id)) { try { saveAssignments(); } catch { console.error('[CRM] Falha ao gravar a fila sem a conversa do próprio número.'); } }
+          io.emit('whatsapp:conversation-removed', { chatId: id });
+          console.log('[CRM] Conversa do próprio número retirada dos atendimentos.');
+        }
         io.emit('whatsapp:connected');
         emitStatus();
       }
