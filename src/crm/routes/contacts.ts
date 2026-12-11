@@ -95,6 +95,33 @@ export function contactRoutes({ whatsapp, contacts, conversations, upsertContact
       ((phone && (conversation.phone || '').replace(/\D/g, '') === phone) || conversation.id === contact.jid));
   }
 
+  // Foto de perfil do WhatsApp: URL é consultada sob demanda e nunca persistida.
+  // O mesmo controle de visibilidade da conversa/contato protege esta rota.
+  router.get('/api/contacts/:id/avatar', async (req, res) => {
+    const id = String(req.params.id || '');
+    const conversation = conversations.get(id) || [...conversations.values()].find(item => item.id === id);
+    const contact = contacts.get(id) || [...contacts.values()].find(item => item.jid === id || (conversation?.phone && item.phone === conversation.phone));
+    const actor = currentUser(req);
+    const visible = (conversation && canViewConversation(actor, conversation)) || (contact && visibleContact(actor, contact));
+    if (!visible) {
+      // F1.8: conversa ou contato que existe fora do alcance gera uma linha `denied` na auditoria.
+      if (conversation || contact) auditDenied(audit, actor, 'contacts.avatar', conversation ? { type: 'conversation', id: conversation.id } : { type: 'contact', id: contact!.id }, conversation?.id);
+      return res.status(404).json({ error: 'Foto não disponível.' });
+    }
+    const socket = whatsapp.socket();
+    if (!socket || !whatsapp.connected()) return res.status(404).json({ error: 'Foto não disponível.' });
+    const jid = conversation?.id?.includes('@') ? conversation.id : contact?.jid || '';
+    if (!jid) return res.status(404).json({ error: 'Foto não disponível.' });
+    try {
+      const url = await socket.profilePictureUrl(jid, 'image');
+      if (!url || typeof url !== 'string' || !/^https:\/\//i.test(url)) return res.status(404).json({ error: 'Foto não disponível.' });
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      return res.json({ url });
+    } catch {
+      return res.status(404).json({ error: 'Foto não disponível.' });
+    }
+  });
+
   router.get('/api/contacts', (req, res) => {
     const actor = currentUser(req);
     res.json([...contacts.values()].filter(contact => visibleContact(actor, contact)));

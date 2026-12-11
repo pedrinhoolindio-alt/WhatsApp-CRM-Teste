@@ -153,3 +153,51 @@ describe('rotas de envio', () => {
     } finally { env.setConnected(true); }
   });
 });
+
+describe('foto de perfil (GET /api/contacts/:id/avatar)', () => {
+  let env, srv, calls, denied, picture;
+  before(async () => {
+    env = makeEnv();
+    calls = []; denied = []; picture = 'https://pps.whatsapp.net/v/foto.jpg';
+    const socket = { profilePictureUrl: async (jid, kind) => { calls.push([jid, kind]); if (picture instanceof Error) throw picture; return picture; } };
+    env.deps.whatsapp = { socket: () => socket, connected: () => true };
+    env.deps.audit = { denied: entry => denied.push(entry) };
+    srv = await listen(env);
+  });
+  after(() => srv.close());
+  const avatar = (id, user) => send(srv.base, 'GET', '/api/contacts/' + encodeURIComponent(id) + '/avatar', user);
+
+  test('quem vê a conversa recebe a URL https, com cache privado, e nada é gravado', async () => {
+    const res = await avatar(JID, 'ag1');
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { url: 'https://pps.whatsapp.net/v/foto.jpg' });
+    assert.equal(res.headers.get('cache-control'), 'private, max-age=300');
+    assert.deepEqual(calls.at(-1), [JID, 'image']);
+    assert.equal(env.contacts.size, 0);
+    assert.equal(JSON.stringify([...env.conversations.values()]).includes('pps.whatsapp.net'), false);
+  });
+
+  test('atendente sem acesso: 404, WhatsApp não é consultado e a recusa vai para a auditoria', async () => {
+    const before = calls.length;
+    assert.equal((await avatar(JID, 'ag2')).status, 404);
+    assert.equal(calls.length, before);
+    assert.equal(denied.length, 1);
+    assert.equal(denied[0].details.route, 'contacts.avatar');
+    assert.deepEqual(denied[0].target, { type: 'conversation', id: JID });
+  });
+
+  test('id desconhecido: 404 sem auditoria e sem consulta', async () => {
+    const before = calls.length; const deniedBefore = denied.length;
+    assert.equal((await avatar('5500000000000@s.whatsapp.net', 'admin')).status, 404);
+    assert.equal(calls.length, before);
+    assert.equal(denied.length, deniedBefore);
+  });
+
+  test('sem foto, URL não https ou erro do WhatsApp: 404 (o App mostra as iniciais)', async () => {
+    try {
+      picture = undefined; assert.equal((await avatar(JID, 'admin')).status, 404);
+      picture = 'http://inseguro.test/x.jpg'; assert.equal((await avatar(JID, 'admin')).status, 404);
+      picture = new Error('item-not-found'); assert.equal((await avatar(JID, 'admin')).status, 404);
+    } finally { picture = 'https://pps.whatsapp.net/v/foto.jpg'; }
+  });
+});

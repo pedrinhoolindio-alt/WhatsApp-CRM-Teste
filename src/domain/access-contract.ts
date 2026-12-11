@@ -385,6 +385,7 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/conversations/:id/status': { access: 'scoped', rule: 'decideTransition (409 transição inválida)' },
   'PUT /api/conversations/:id/observations': { access: 'scoped', rule: 'conversationAccess full; só quem vê a conversa completa pode ler ou alterar observações' },
   'GET /api/media/:id': { access: 'scoped', rule: 'conversationAccess full da conversa do anexo, senão 404' },
+  'GET /api/contacts/:id/avatar': { access: 'scoped', rule: 'conversa/contato precisa estar visível por canViewConversation ou visibleContact antes de consultar a foto' },
   'GET /api/contacts': { access: 'scoped', rule: 'canViewAllContacts, senão só contatos de conversas com acesso full' },
   'POST /api/contacts/start': { access: 'scoped', rule: 'conversa nova entra na fila; conversa existente segue conversationAccess' },
   'PUT /api/contacts/:id': { access: 'scoped', rule: 'canEditContact e contato visível, senão 404' },

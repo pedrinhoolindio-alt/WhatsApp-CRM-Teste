@@ -47,6 +47,7 @@ const ROUTES = [
   ['POST', '/api/conversations/:id/status', 'sessao'],
   ['PUT', '/api/conversations/:id/observations', 'sessao'],
   ['GET', '/api/media/:id', 'sessao'],
+  ['GET', '/api/contacts/:id/avatar', 'sessao'],
   ['GET', '/api/contacts', 'sessao'],
   ['POST', '/api/contacts/start', 'sessao'],
   ['PUT', '/api/contacts/:id', 'sessao'],
