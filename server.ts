@@ -37,6 +37,7 @@ import { readyHandler, healthDetailsHandler } from './src/ops/health.js';
 import { auditMediaStore, describeMediaAudit, unreferencedMedia, ensureMediaDirPrivate, type MediaAuditReport } from './src/crm/media-integrity.js';
 import { createOutgoingMediaRegistry } from './src/crm/outgoing-media.js';
 import { createConversationAliases } from './src/whatsapp/conversation-identity.js';
+import { acquireDataDirLock } from './src/ops/instance-lock.js';
 import { acquireSessionLock, SessionLockedError, SESSION_LOCK_HEARTBEAT_MS, type SessionLock } from './src/whatsapp/session-lock.js';
 import { readReconnectDelays, decideAfterClose, type ReconnectStopReason } from './src/whatsapp/reconnect.js';
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
@@ -81,6 +82,25 @@ const makeWASocket: typeof baileysMakeWASocket =
 const baileysLogger = P({ level: 'silent' });
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// R-5 (PR #141): um único processo por pasta de dados, antes de ler ou gravar qualquer arquivo dela.
+const dataDirLock = (() => {
+  const dataDir = process.env.CRM_DATA_DIR || path.join(__dirname, 'data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  try {
+    return acquireDataDirLock(dataDir, {
+      onLost: () => {
+        console.error('[CRM] A trava da pasta de dados passou para outro processo. Encerrando para não sobrescrever os dados dele.');
+        process.exit(1);
+      }
+    });
+  } catch (error) {
+    console.error('[CRM]', error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+})();
+process.once('exit', () => { try { dataDirLock.stop(); } catch { /* saída: só arrumação */ } });
+
 const app = express();
 app.disable('x-powered-by');
 const server = http.createServer(app);
@@ -439,7 +459,7 @@ const resolveRecipientJidFromPhone = createRecipientResolver({ socket: () => soc
 let liveCopilot: ReturnType<typeof createLiveCopilot> | null = null;
 const { processIncomingMessage } = createIncomingHandlers({
   mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations,
-  processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases,
+  processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases, sendLedger: durableSendLedger,
   recordQueueEntry: (conversationId, at) => {
     // Só cria o marco inicial. Histórico antigo sem timestamp não recebe horário inventado.
     if (assignments.has(conversationId)) return;
@@ -797,7 +817,8 @@ app.get('/api/health/details', healthDetailsHandler(() => ({
   mirror: storage.mirror ? storage.mirror.status() : null,
   media: mediaAudit,
   whatsapp: { connected: isConnected, connecting: isStarting, hasQr: Boolean(latestQr), reconnect: reconnectInfo, diagnosisError: lastConnectionDiagnosis?.error ?? null },
-  audit: auditLog.status()
+  audit: auditLog.status(),
+  sendLedger: durableSendLedger.stats()
 }), currentUser));
 
 app.get('/api/whatsapp/status', whatsappStatusHandler(() => ({
