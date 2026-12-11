@@ -1,25 +1,25 @@
-// F1.7: envio idempotente. Um clique repetido, um duplo envio do navegador ou uma nova tentativa
-// depois de a resposta se perder (rede caiu, aba recarregada) não podem mandar a mesma mensagem
-// duas vezes ao contato. O cliente manda o cabeçalho Idempotency-Key (um id por envio, reusado
-// nas novas tentativas do mesmo envio):
-// - mesma chave e mesmo conteúdo, envio concluído com sucesso → devolve a mesma resposta, sem
-//   reenviar (cabeçalho Idempotent-Replayed: true);
-// - mesma chave enquanto o primeiro envio ainda está em andamento → espera por ele (até 30 s) e
-//   devolve o mesmo resultado; se ele falhar, 409 e a chave fica livre para nova tentativa; se
-//   ainda não terminou, 409 e a chave continua reservada (um envio em andamento nunca é
-//   descartado, nem pela idade);
-// - mesma chave com outro conteúdo → 422 (chave reaproveitada por engano);
-// - falha (resposta fora de 2xx) não fica guardada: a nova tentativa envia de fato.
-// - até 1.000 chaves; se todas forem de envios ainda em andamento, a chave nova recebe 503
-//   (Retry-After) em vez de o cache crescer sem limite.
+// F1.7: envio idempotente com proteção em memória e registro durável.
+// Um clique repetido, duplo envio do navegador ou nova tentativa após perda da resposta
+// não devem mandar a mesma mensagem duas vezes. O cliente envia Idempotency-Key, reutilizada
+// nas tentativas do mesmo envio:
+// - mesma chave e conteúdo, envio concluído → reproduz a resposta, sem reenviar;
+// - mesma chave enquanto o envio está em andamento → aguarda até 30 s; se não concluir,
+//   responde 409 e mantém a chave reservada;
+// - mesma chave após reinício com intenção pendente → responde 409 como resultado ambíguo;
+//   o operador deve conferir a conversa no WhatsApp antes de qualquer nova tentativa;
+// - mesma chave e conteúdo diferente → 422;
+// - falha 4xx de pré-condição → libera a chave, pois o envio não foi aceito pela rota;
+// - falha 5xx ou ausência de resposta conclusiva → mantém a intenção durável como ambígua;
+// - respostas 2xx confirmadas são persistidas antes de chegar ao navegador e podem ser
+//   reproduzidas após reinício.
 // A chave vale por usuário e por rota. Sem o cabeçalho, nada muda.
 //
-// Limite da garantia (não é "exatamente uma vez"): o resultado fica só em memória, por 10
-// minutos. Se o processo cair depois de o WhatsApp aceitar a mensagem e antes de a rota responder,
-// ou se o servidor reiniciar, a mesma chave deixa de ser reconhecida e uma nova tentativa envia
-// de novo. Nessa janela não dá para saber se o WhatsApp aceitou; o servidor nunca repete um envio
-// por conta própria, só quando o usuário tenta de novo. Registrar o envio de forma durável antes
-// de chamar o WhatsApp, com reconciliação na partida, fica para uma fatia própria.
+// Limite da garantia (não é "exatamente uma vez"): se a conexão cair durante o envio,
+// não há como saber automaticamente se o WhatsApp aceitou a mensagem. O CRM bloqueia
+// o reenvio automático nesse caso e exige conferência humana. O livro durável fica em
+// data/send-ledger.json; intenções pendentes não expiram automaticamente. Resultados
+// concluídos expiram após 24 horas. O cache em memória continua acelerando repetições
+// enquanto o processo está ativo.
 import { createHash } from 'crypto';
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import { currentUser } from '../auth.js';
@@ -101,7 +101,6 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
       return res.status(result.status).json(result.body);
     }
 
-
     if (cache.entries.size >= cache.maxEntries) {
       // Tudo ocupado por envios em andamento: recusa a chave nova em vez de crescer sem limite.
       res.set('Retry-After', '5');
@@ -153,9 +152,9 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
       }
       return json(body);
     };
-    // A rota respondeu sem passar por res.json (ex.: erro inesperado tratado pelo Express): conta
-    // como falha e libera a chave. Navegador que desistiu ('close' antes de 'finish') não libera:
-    // a rota pode ainda estar enviando.
+    // A rota respondeu sem passar por res.json (ex.: erro inesperado tratado pelo Express)
+    // ou o navegador desistiu antes de 'finish': o resultado não é conclusivo. Mantemos a
+    // intenção durável pendente para bloquear reenvio automático após a possível aceitação.
     res.once('finish', () => {
       if (entry.done || entry.expiresAt !== Infinity) return;
       // Sem resposta HTTP conclusiva, mantemos a intenção durável como ambígua.
