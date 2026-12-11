@@ -840,3 +840,7 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 :root[data-theme="dark"] .app-shell .chat-panel .chat-person small{color:#8696a0}
 :root[data-theme="dark"] .app-shell .chat-panel .composer input:not([type=file]){background:#2a3942;color:#e9edef}
 :root[data-theme="dark"] .app-shell .chat-panel .composer .attach{color:#8696a0}
+
+/* Card de negócio: clicar abre a conversa; editar o negócio fica num botão próprio. */
+.deal-card-edit{margin:6px 0 0;padding:4px 8px;font-size:12px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}
+.deal-card-edit:hover{color:var(--primary);border-color:var(--primary)}

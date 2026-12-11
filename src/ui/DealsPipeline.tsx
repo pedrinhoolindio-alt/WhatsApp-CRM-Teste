@@ -8,7 +8,7 @@ import {
   labelOf, nextStepText, ownerLabel, type DealFilters, type DealForm, type UiDeal, type UiDealOrigin, type UiDealStage
 } from './deals-view';
 
-type Props = { user: { id: string } };
+type Props = { user: { id: string }; onOpenConversation?: (deal: UiDeal) => boolean };
 type Editing = { mode: 'new' } | { mode: 'edit'; deal: UiDeal };
 
 async function api(input: string, init: RequestInit = {}) {
@@ -18,7 +18,7 @@ async function api(input: string, init: RequestInit = {}) {
   return { response, data };
 }
 
-export function DealsPipeline({ user }: Props) {
+export function DealsPipeline({ user, onOpenConversation }: Props) {
   const [deals, setDeals] = useState<UiDeal[]>([]);
   const [stages, setStages] = useState<UiDealStage[]>([]);
   const [origins, setOrigins] = useState<UiDealOrigin[]>([]);
@@ -124,11 +124,12 @@ export function DealsPipeline({ user }: Props) {
                   return <div key={deal.id} className={'deal-card' + (dragged === deal.id ? ' dragging' : '')} draggable={!busy}
                     onDragStart={e => { setDragged(deal.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', deal.id); }}
                     onDragEnd={() => { setDragged(''); setDropTarget(''); }}>
-                    <button type="button" className="deal-card-open" onClick={() => openEdit(deal)} aria-label={'Abrir negócio de ' + deal.name}>
+                    <button type="button" className="deal-card-open" onClick={() => { if (!onOpenConversation?.(deal)) openEdit(deal); }} aria-label={'Abrir conversa de ' + deal.name} title="Abrir a conversa">
                       <span className="deal-card-top"><span className="avatar deal-avatar">{deal.name.slice(0, 1).toUpperCase()}</span><span><b>{deal.name}</b><small>{deal.course || 'Curso não informado'}</small></span></span>
                       <span className="deal-card-tags"><i>{labelOf(origins, deal.origin)}</i><i className="owner">{ownerLabel(deal.ownerId, user.id)}</i></span>
                       {next && <span className={'deal-card-next' + (next.late ? ' late' : '')}>{next.late ? 'Atrasado: ' : 'Próximo: '}{next.text}</span>}
                     </button>
+                    <button type="button" className="deal-card-edit" onClick={() => openEdit(deal)}>Editar negócio</button>
                     <label className="deal-card-stage">Etapa
                       <select value={deal.stage} disabled={busy} onChange={e => void moveTo(deal, e.target.value)} aria-label={'Etapa de ' + deal.name}>
                         {stages.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
