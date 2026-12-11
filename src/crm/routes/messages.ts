@@ -37,9 +37,11 @@ export type MessageRoutesDeps = {
   conversationAliases?: ConversationAliases;
   /** F1.8 (PR 5): intenção antes do envio (falha fechada) e resultado depois; recusas de escopo. */
   audit?: AuditLog;
+  /** Guarda a mensagem enviada na conversa logo após a confirmação, sem esperar o eco. */
+  onSent?: (conversationId: string, messageId: string, text: string) => void;
 };
 
-export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry(), conversationAliases = createConversationAliases(), audit }: MessageRoutesDeps) {
+export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry(), conversationAliases = createConversationAliases(), audit, onSent }: MessageRoutesDeps) {
   const router = express.Router();
   // O envio já foi confirmado pelo WhatsApp: falha ao persistir o marco não desfaz a mensagem.
   const noteReply = (conversationId: string) => {
@@ -199,6 +201,7 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
       }
       step.ok({ messageId: sent.key.id });
       noteReply(linkedConversation.id);
+      onSent?.(linkedConversation.id, sent.key.id, text.trim());
       res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp' });
     } catch (error) {
       step?.error('send_failed');

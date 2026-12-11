@@ -41,6 +41,7 @@ import { readReconnectDelays, decideAfterClose, type ReconnectStopReason } from 
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import { formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
+import { takeEarlyStatus } from './src/whatsapp/early-status.js';
 import { publicWhatsAppError, WHATSAPP_PUBLIC_ERRORS } from './src/whatsapp/public-error.js';
 import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, socketSessionUser, login as loginUser, logout as logoutUser, whoAmI, createUser, ownerUser, currentUser, verifyOwnerReauth, changePassword, configureUserAccounts, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
 import { UsersStore } from './src/accounts/users-store.js';
@@ -300,6 +301,24 @@ const conversationAccess = createConversationAccess({ conversations, assignments
 function canViewConversation(user: CrmUser, conversation: StoredConversation) { return conversationAccess.canView(user, conversation); }
 function visibleConversations(user: CrmUser) { return conversationAccess.visible(user); }
 /** Eventos de conversa só para quem a vê por completo (shouldDeliverConversationEvent). */
+/** Guarda na conversa uma mensagem que o próprio CRM enviou, sem depender do eco do WhatsApp
+ * (o eco às vezes não chega). Se o eco chegar depois, ele encontra o mesmo id e é ignorado. */
+function storeSentMessage(conversationId: string, id: string, text: string) {
+  const conversation = conversations.get(conversationId);
+  if (!conversation || !id || conversation.messages.some(saved => saved.id === id)) return;
+  const now = Date.now();
+  const message = { id, fromMe: true, text, time: formatTime(now), at: new Date(now).toISOString(), deliveryStatus: 'sent' as any };
+  conversation.messages.push(message);
+  conversation.lastMessage = text;
+  conversation.time = message.time;
+  emitConversationEvent('whatsapp:message', { chatId: conversationId, phone: conversation.phone, name: conversation.name, ...message }, conversationId);
+  const early = takeEarlyStatus(id);
+  if (early) {
+    message.deliveryStatus = early.statusName as any;
+    emitConversationEvent('whatsapp:message-status', { id, statusName: early.statusName, errorCode: early.errorCode }, conversationId);
+  }
+}
+
 function emitConversationEvent(event: string, payload: any, chatId: string) {
   const conversation = conversations.get(chatId); if (!conversation) return;
   for (const client of io.sockets.sockets.values()) {
@@ -942,6 +961,7 @@ async function sendWelcome(conversationId: string, at: string) {
   try {
     const sent = await sock.sendMessage(conversationId, { text: welcomeSettings.text.trim() });
     if (sent) cacheMessageForRetry(sent);
+    if (sent?.key?.id) storeSentMessage(conversationId, sent.key.id, welcomeSettings.text.trim());
     console.log('[CRM][boas-vindas] Mensagem automática enviada a um novo atendimento.');
   } catch (error) { console.error('[CRM][boas-vindas] Falha ao enviar a mensagem automática.', error); }
 }
@@ -1075,7 +1095,7 @@ app.use(messageRoutes({ recordReply: (conversationId, at) => {
   if (!record) return;
   assignments.set(conversationId, withReply(record, at));
   saveAssignments();
-}, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog }));
+}, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog, onSent: storeSentMessage }));
 
 io.use(async (socket, next) => {
   try {
