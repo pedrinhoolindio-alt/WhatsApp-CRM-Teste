@@ -353,6 +353,15 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     finally { setAssignmentBusy(false); }
   }
 
+  // Conversa aberta (por qualquer caminho: Pegar, Meus atendimentos, Negócios) fica lida,
+  // inclusive quando chega mensagem nova com ela aberta.
+  useEffect(() => {
+    if (!active || !active.unread || active.preview || activeModule !== 'inbox' || inboxView !== 'chat') return;
+    const id = active.id;
+    setConversations(prev => prev.map(c => c.id === id ? { ...c, unread: 0 } : c));
+    void apiFetch('/api/conversations/' + encodeURIComponent(id) + '/read', { method: 'POST' }).catch(() => undefined);
+  }, [active?.id, active?.unread, activeModule, inboxView]);
+
   useEffect(() => { setContactName(active?.name || ''); setContactPhone(active?.phone || ''); setEditingContact(false); }, [activeId]);
 
   const filtered = useMemo(() => conversations.filter(c =>
@@ -789,6 +798,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   function openConversation(id: string) {
     setActiveId(id);
     setConversations(prev => prev.map(c => c.id === id ? { ...c, unread: 0 } : c));
+    void apiFetch('/api/conversations/' + encodeURIComponent(id) + '/read', { method: 'POST' }).catch(() => undefined);
   }
 
   return (

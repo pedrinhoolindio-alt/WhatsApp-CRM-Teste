@@ -42,6 +42,16 @@ export type ContactRoutesDeps = {
 export function contactRoutes({ whatsapp, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases = createConversationAliases(), audit, assignToStarter }: ContactRoutesDeps) {
   const router = express.Router();
 
+  // Conversa aberta na tela = lida. Sem isto o contador vivia só no navegador e voltava a
+  // aparecer a cada atualização da lista.
+  router.post('/api/conversations/:id/read', (req, res) => {
+    const id = String(req.params.id ?? '');
+    const conversation = conversations.get(id) ?? conversations.get(conversationAliases.get(id) ?? '');
+    if (!conversation || !canViewConversation(currentUser(req), conversation)) return res.status(404).json({ error: 'Conversa não encontrada.' });
+    if (conversation.unread !== 0) { conversation.unread = 0; conversations.set(conversation.id, conversation); }
+    return res.json({ ok: true });
+  });
+
   router.post('/api/contacts/start', async (req, res) => {
     if (!whatsapp.socket() || !whatsapp.connected()) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
     const phone = typeof req.body?.phone === 'string' ? req.body.phone.replace(/\D/g, '') : '';
