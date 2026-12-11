@@ -22,7 +22,8 @@ import { messageMarkersOf, serviceEventForTransition } from '../../domain/servic
 
 export type ConversationRoutesDeps = {
   /** Atendimento ficou com alguém (Pegar): vira negócio no funil. */
-  onAssigned?: (conversationId: string, userId: string) => void;
+  /** Atendimento ficou com alguém (pegar ou transferir): o negócio acompanha. actorId = quem fez. */
+  onAssigned?: (conversationId: string, userId: string, actorId: string) => void;
   conversations: Map<string, StoredConversation>;
   assignments: Map<string, AssignmentRecord>;
   saveAssignments: () => void;
@@ -164,7 +165,7 @@ export function conversationRoutes({ onAssigned, assignments, saveAssignments, e
     put(conversation.id, { assignedTo: user.id, assignedName: user.name, assignedAt: new Date().toISOString(), status: 'in_progress' }, user.id);
     if (!saved(res)) return step.error('save_failed');
     step.ok({ statusBefore: describe(current).status, statusAfter: 'in_progress', assignedAfter: user.id });
-    onAssigned?.(conversation.id, user.id);
+    onAssigned?.(conversation.id, user.id, user.id);
     emitConversationHistory();
     return res.json({ ok: true, conversation: withAssignment(conversation) });
   });
@@ -187,6 +188,7 @@ export function conversationRoutes({ onAssigned, assignments, saveAssignments, e
     else put(conversation.id, { assignedTo: destination.id, assignedName: destination.name, assignedAt: new Date().toISOString(), status: 'in_progress' }, user.id);
     if (!saved(res)) return step.error('save_failed');
     step.ok({ assignedBefore: describe(current).assignedTo, assignedAfter: destination?.id ?? null, statusBefore: describe(current).status, statusAfter: destination ? 'in_progress' : 'queue' });
+    if (destination) onAssigned?.(conversation.id, destination.id, user.id);
     emitConversationHistory();
     return res.json({ ok: true, conversation: withAssignment(conversation) });
   });

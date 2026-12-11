@@ -35,6 +35,8 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = Object.free
   'deals.create': 'Negócio criado',
   'deals.update': 'Negócio alterado',
   'deals.stage': 'Etapa do negócio alterada',
+  'deals.sale': 'Venda concluída registrada',
+  'distribution.update': 'Distribuição de leads alterada',
   'activities.create': 'Atividade registrada',
   'activities.update': 'Atividade alterada',
   'activities.delete': 'Nota excluída',

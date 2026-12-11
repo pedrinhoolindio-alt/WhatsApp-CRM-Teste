@@ -37,6 +37,27 @@ function PermissionBoxes({ catalog, value, onChange, disabled }: { catalog: Acco
   </div>;
 }
 
+type Distribution = { mode: 'manual' | 'auto'; maxConcurrent: number };
+const DEFAULT_DIST: Distribution = { mode: 'manual', maxConcurrent: 5 };
+
+/** Como o lead chega para o atendente: automático (com limite) ou manual (puxa da fila). */
+function DistributionFields({ value, onChange, disabled, name }: { value: Distribution; onChange: (next: Distribution) => void; disabled?: boolean; name: string }) {
+  return <fieldset className="distribution-box" disabled={disabled}>
+    <legend>Como os leads chegam</legend>
+    <label><input type="radio" name={name} checked={value.mode === 'manual'} onChange={() => onChange({ ...value, mode: 'manual' })}/>
+      <span><b>Manual</b>: o atendente pega os leads na Caixa de entrada quando quiser.</span></label>
+    <label><input type="radio" name={name} checked={value.mode === 'auto'} onChange={() => onChange({ ...value, mode: 'auto' })}/>
+      <span><b>Automático</b>: o lead novo vai sozinho para quem tiver menos atendimentos abertos (só para quem está conectado ao CRM).</span></label>
+    {value.mode === 'auto' && <label><span>Máximo de atendimentos ao mesmo tempo:</span>
+      <input type="number" min={1} max={50} step={1} value={value.maxConcurrent} aria-label="Máximo de atendimentos ao mesmo tempo"
+        onChange={e => onChange({ ...value, maxConcurrent: Math.max(1, Math.min(50, Math.round(Number(e.target.value) || 1))) })}/></label>}
+  </fieldset>;
+}
+
+function distributionText(value: Distribution) {
+  return value.mode === 'auto' ? `Leads: automático, até ${value.maxConcurrent} ao mesmo tempo` : 'Leads: manual (pega da fila)';
+}
+
 export function AccountsAdmin() {
   const [catalog, setCatalog] = useState<AccountsCatalog | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -53,6 +74,24 @@ export function AccountsAdmin() {
   const [confirmCode, setConfirmCode] = useState('');
   const [temporary, setTemporary] = useState<{ name: string; email: string; password: string; hours: number } | null>(null);
   const [armedDeactivate, setArmedDeactivate] = useState('');
+  const [distribution, setDistribution] = useState<Record<string, Distribution>>({});
+  const [newDistribution, setNewDistribution] = useState<Distribution>(DEFAULT_DIST);
+  const [editDistribution, setEditDistribution] = useState<Distribution>(DEFAULT_DIST);
+
+  async function loadDistribution() {
+    const result = await request('GET', '/api/admin/distribution');
+    if (result.ok && result.data?.users && typeof result.data.users === 'object') setDistribution(result.data.users);
+  }
+  const distOf = (id: string): Distribution => distribution[id] ?? DEFAULT_DIST;
+
+  /** Salva o modo de distribuição de uma conta (auditado no servidor). */
+  async function saveDistribution(id: string, name: string, value: Distribution, quiet = false) {
+    const result = await request('PUT', `/api/admin/distribution/${encodeURIComponent(id)}`, value);
+    if (!result.ok) { setError(result.data.error || 'Não foi possível salvar a distribuição de leads.'); return false; }
+    if (!quiet) setMessage(`Distribuição de leads de ${name} salva.`);
+    await loadDistribution();
+    return true;
+  }
 
   async function load() {
     const result = await request('GET', '/api/admin/users');
@@ -64,6 +103,7 @@ export function AccountsAdmin() {
 
   useEffect(() => {
     load();
+    loadDistribution();
     fetch('/api/auth/options', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(options => setCodeRequired(Boolean(options?.totp))).catch(() => setCodeRequired(false));
   }, []);
 
@@ -88,7 +128,11 @@ export function AccountsAdmin() {
       if (typeof result.data.temporaryPassword === 'string') {
         setTemporary({ name, email: result.data.user?.email ?? '', password: result.data.temporaryPassword, hours: catalog?.temporaryPasswordHours ?? 24 });
       }
-      if (next.action === 'create') { setNewName(''); setNewEmail(''); setNewPermissions([...(catalog?.templates.atendente ?? [])]); }
+      if (next.action === 'create') {
+        const createdId = result.data.user?.id;
+        if (createdId && newDistribution.mode === 'auto' && (next.permissions ?? []).includes('queue.claim')) await saveDistribution(createdId, name, newDistribution, true);
+        setNewName(''); setNewEmail(''); setNewPermissions([...(catalog?.templates.atendente ?? [])]); setNewDistribution(DEFAULT_DIST);
+      }
       if (next.action === 'permissions' || next.action === 'rename') setEditing(null);
       setPending(null); setConfirmPassword(''); setConfirmCode(''); setArmedDeactivate('');
       await load();
@@ -135,6 +179,7 @@ export function AccountsAdmin() {
         <input style={input} type="email" placeholder="E-mail (login)" value={newEmail} onChange={e => setNewEmail(e.target.value)} required maxLength={254} />
       </div>
       <PermissionBoxes catalog={catalog} value={newPermissions} onChange={setNewPermissions} disabled={busy} />
+      {newPermissions.includes('queue.claim') && <DistributionFields name="new-distribution" value={newDistribution} onChange={setNewDistribution} disabled={busy} />}
       <div style={row}><button type="submit" className="tag-add" disabled={busy || catalog.users.length >= catalog.limit}>Cadastrar e gerar senha temporária</button></div>
     </form>
 
@@ -150,16 +195,19 @@ export function AccountsAdmin() {
             <strong>{ACCOUNT_STATE_LABELS[state]}</strong>
           </div>
           <small>{account.permissions.length ? account.permissions.map(code => catalog.permissions.find(p => p.code === code)?.label ?? code).join(' · ') : 'Nenhuma caixa marcada'}</small>
+          {account.permissions.includes('queue.claim') && <div><small><b>{distributionText(distOf(account.id))}</b></small></div>}
           {isEditing ? <div>
             <div style={row}><input style={{ ...input, maxWidth: 320 }} value={editing.name} onChange={e => setEditing({ ...editing, name: e.target.value })} maxLength={100} />
               <button type="button" className="tag-add" disabled={busy || !editing.name.trim() || editing.name.trim() === account.name} onClick={() => start({ action: 'rename', account, name: editing.name.trim() })}>Salvar nome</button></div>
             <PermissionBoxes catalog={catalog} value={editing.permissions} onChange={permissions => setEditing({ ...editing, permissions })} disabled={busy} />
+            {account.permissions.includes('queue.claim') && <><DistributionFields name={'distribution-' + account.id} value={editDistribution} onChange={setEditDistribution} disabled={busy} />
+              <div style={row}><button type="button" className="tag-add" disabled={busy || (editDistribution.mode === distOf(account.id).mode && editDistribution.maxConcurrent === distOf(account.id).maxConcurrent)} onClick={async () => { setBusy(true); setMessage(''); setError(''); try { await saveDistribution(account.id, account.name, editDistribution); } catch { setError('Sem conexão com o servidor. Tente de novo.'); } finally { setBusy(false); } }}>Salvar distribuição de leads</button></div></>}
             <div style={row}>
               <button type="button" className="tag-add" disabled={busy} onClick={() => start({ action: 'permissions', account, permissions: editing.permissions })}>Salvar permissões</button>
               <button type="button" className="tag-add" disabled={busy} onClick={() => setEditing(null)}>Fechar</button>
             </div>
           </div> : <div style={row}>
-            <button type="button" className="tag-add" disabled={busy} onClick={() => setEditing({ id: account.id, name: account.name, permissions: [...account.permissions] })}>Editar</button>
+            <button type="button" className="tag-add" disabled={busy} onClick={() => { setEditing({ id: account.id, name: account.name, permissions: [...account.permissions] }); setEditDistribution(distOf(account.id)); }}>Editar</button>
             {account.active && <button type="button" className="tag-add" disabled={busy} onClick={() => start({ action: 'reset_password', account })}>Gerar nova senha</button>}
             {account.active && <button type="button" className="tag-add" disabled={busy} onClick={() => start({ action: 'revoke_sessions', account })}>Encerrar sessões</button>}
             {account.active && <button type="button" className="tag-add" disabled={busy} onClick={() => start({ action: 'unlock', account })}>Zerar espera de tentativas</button>}
