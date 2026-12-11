@@ -38,6 +38,18 @@ export type ConversationRoutesDeps = {
 
 const NOT_FOUND = { error: 'Conversa não encontrada.' };
 
+export const CLOSE_REASONS = [
+  { id: 'matriculado', label: 'Matriculado / venda realizada' },
+  { id: 'vai_retornar', label: 'Vai pensar / retorna depois' },
+  { id: 'sem_interesse', label: 'Sem interesse' },
+  { id: 'sem_resposta', label: 'Sem resposta do cliente' },
+  { id: 'preco', label: 'Preço / condição de pagamento' },
+  { id: 'horario', label: 'Horário ou local não atende' },
+  { id: 'concorrente', label: 'Escolheu outra instituição' },
+  { id: 'informacao', label: 'Só queria informação' },
+  { id: 'outro', label: 'Outro' }
+] as const;
+
 export function conversationRoutes({ onAssigned, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access, assignableUser, audit }: ConversationRoutesDeps) {
   const router = express.Router();
 
@@ -185,6 +197,9 @@ export function conversationRoutes({ onAssigned, assignments, saveAssignments, e
     if (!conversation) return res.status(404).json(NOT_FOUND);
     const status = req.body?.status as ConversationStatus;
     if (!STATUSES.includes(status)) return res.status(400).json({ error: 'Status inválido.' });
+    // Motivo (lista fixa) e observação do encerramento; a tela de conversa sempre pede o motivo.
+    const closeReason = typeof req.body?.closeReason === 'string' && CLOSE_REASONS.some(item => item.id === req.body.closeReason) ? req.body.closeReason as string : null;
+    const closeNote = typeof req.body?.closeNote === 'string' ? req.body.closeNote.trim().slice(0, 1000) : '';
     const current = assignments.get(conversation.id);
     const expected = req.body?.expectedVersion;
     if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0)) return res.status(400).json({ error: 'Versão inválida.' });
@@ -210,6 +225,10 @@ export function conversationRoutes({ onAssigned, assignments, saveAssignments, e
       put(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' }, user.id);
     } else {
       put(conversation.id, { assignedTo: current?.assignedTo ?? null, assignedName: current?.assignedName ?? null, assignedAt: current?.assignedAt ?? null, status }, user.id);
+      if (status === 'closed') {
+        const record = assignments.get(conversation.id)!;
+        assignments.set(conversation.id, { ...record, closeReason: closeReason ?? undefined, closeNote: closeNote || undefined });
+      }
     }
     if (!saved(res)) return step.error('save_failed');
     const after = assignments.get(conversation.id);

@@ -105,6 +105,8 @@ export function loadAssignmentsFile(file: string, target: Map<string, Assignment
       ...(typeof item.firstReplyAt === 'string' ? { firstReplyAt: item.firstReplyAt } : {}),
       ...(typeof item.lastCustomerMessageAt === 'string' ? { lastCustomerMessageAt: item.lastCustomerMessageAt } : {}),
       ...(typeof item.lastReplyAt === 'string' ? { lastReplyAt: item.lastReplyAt } : {}),
+      ...(typeof item.closeReason === 'string' ? { closeReason: item.closeReason.slice(0, 60) } : {}),
+      ...(typeof item.closeNote === 'string' ? { closeNote: item.closeNote.slice(0, 1000) } : {}),
       ...(item.serviceEvents !== undefined ? { serviceEvents: item.serviceEvents } : {})
     });
   }

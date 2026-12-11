@@ -92,6 +92,18 @@ const SLA_NAMES: Record<SlaAlert['indicator'], string> = { tme: 'TME', tpr: 'TPR
 function slaAlertTitle(items: SlaAlert[]) {
   return items.map(item => `${SLA_NAMES[item.indicator]}: ${item.level === 'breach' ? 'estourado' : 'atenção'}`).join(' · ');
 }
+// Mesma lista do servidor (src/crm/routes/conversations.ts, CLOSE_REASONS).
+const CLOSE_REASONS = [
+  { id: 'matriculado', label: 'Matriculado / venda realizada' },
+  { id: 'vai_retornar', label: 'Vai pensar / retorna depois' },
+  { id: 'sem_interesse', label: 'Sem interesse' },
+  { id: 'sem_resposta', label: 'Sem resposta do cliente' },
+  { id: 'preco', label: 'Preço / condição de pagamento' },
+  { id: 'horario', label: 'Horário ou local não atende' },
+  { id: 'concorrente', label: 'Escolheu outra instituição' },
+  { id: 'informacao', label: 'Só queria informação' },
+  { id: 'outro', label: 'Outro' }
+];
 const statusLabels = { queue: 'Na fila', in_progress: 'Em atendimento', waiting: 'Aguardando cliente', closed: 'Finalizado' } as const;
 const previewTypeLabel: Record<string, string> = { text: 'Mensagem de texto', image: 'Imagem', video: 'Vídeo', audio: 'Áudio', document: 'Documento', sticker: 'Figurinha', none: 'Sem mensagens' };
 
@@ -152,6 +164,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const showReports = moduleAllowed(user, 'reports');
   const [conversations, setConversations] = useState<Conversation[]>(initialConversations);
   const [activeId, setActiveId] = useState('demo-1');
+  const [closeDialog, setCloseDialog] = useState<{ reason: string; note: string } | null>(null);
   const [message, setMessage] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [sendingAttachment, setSendingAttachment] = useState(false);
@@ -336,12 +349,12 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     finally { setSavingObservation(false); }
   }
 
-  async function changeConversationStatus(status: string): Promise<boolean> {
+  async function changeConversationStatus(status: string, extra: Record<string, string> = {}): Promise<boolean> {
     if (!active) return false;
     setAssignmentBusy(true); setError('');
     try {
       const response = await apiFetch('/api/conversations/' + encodeURIComponent(active.id) + '/status', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, expectedVersion: active.statusVersion ?? 0 })
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, expectedVersion: active.statusVersion ?? 0, ...extra })
       });
       const data = await response.json();
       if (!response.ok) {
@@ -941,7 +954,20 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 
           <div className="chat-panel">
             {active?.preview ? <div className="no-chat"><MessageCircle size={44}/><h3>{active.name}</h3><p>Conversa na fila de espera. As mensagens aparecem depois que alguém assumir o atendimento.</p>{can('queue.claim') && <button className="tag-add" type="button" onClick={() => claimActiveConversation()} disabled={assignmentBusy}>Assumir atendimento</button>}</div> : active ? <>
-              <div className="chat-header"><div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div><div className="chat-person"><b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions">{active.status !== 'closed' && statusChoices(user, active).includes('closed') && <button type="button" className="chat-close-button" title="Encerrar este atendimento" disabled={assignmentBusy} onClick={() => { if (window.confirm('Encerrar este atendimento?')) void changeConversationStatus('closed').then(ok => { if (ok) setActiveId(''); }); }}>Encerrar</button>}<button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
+              {closeDialog && <div className="close-dialog-backdrop" role="dialog" aria-modal="true" aria-label="Encerrar atendimento"><form className="close-dialog" onSubmit={e => { e.preventDefault(); if (!closeDialog.reason) return; void changeConversationStatus('closed', { closeReason: closeDialog.reason, closeNote: closeDialog.note }).then(ok => { if (ok) { setCloseDialog(null); setActiveId(''); } }); }}>
+                <h3>Encerrar atendimento</h3>
+                <label>Motivo do encerramento
+                  <select required value={closeDialog.reason} onChange={e => setCloseDialog({ ...closeDialog, reason: e.target.value })}>
+                    <option value="">Selecione o motivo...</option>
+                    {CLOSE_REASONS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+                  </select>
+                </label>
+                <label>Observação (opcional)
+                  <textarea rows={4} maxLength={1000} value={closeDialog.note} onChange={e => setCloseDialog({ ...closeDialog, note: e.target.value })} placeholder="Ex.: retornar em janeiro, interessado no curso noturno..."/>
+                </label>
+                <div className="close-dialog-actions"><button type="button" onClick={() => setCloseDialog(null)}>Cancelar</button><button type="submit" className="danger" disabled={!closeDialog.reason || assignmentBusy}>{assignmentBusy ? 'Encerrando...' : 'Encerrar'}</button></div>
+              </form></div>}
+              <div className="chat-header"><div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div><div className="chat-person"><b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions">{active.status !== 'closed' && statusChoices(user, active).includes('closed') && <button type="button" className="chat-close-button" title="Encerrar este atendimento" disabled={assignmentBusy} onClick={() => setCloseDialog({ reason: '', note: '' })}>Encerrar</button>}<button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
               <button type="button" className="copilot-fab" title="Abrir Copiloto do atendente" aria-label="Abrir Copiloto do atendente" aria-expanded={copilotOpen} onClick={() => setCopilotOpen(value => !value)}><Zap size={20}/><span className="copilot-fab-indicator"/></button>
               {copilotOpen && <div className="copilot-popover"><div className="copilot-popover-head"><b>Copiloto do atendente</b><button type="button" onClick={() => setCopilotOpen(false)} aria-label="Fechar copiloto">×</button></div><CopilotPanel conversationId={active?.id} disabled={!active || Boolean(active.preview)} hasTextMessages={Boolean(active?.messages.some(item => item.text.trim()))} socket={socket} onUseSuggestion={value => { setMessage(value); setCopilotOpen(false); }}/></div>}
               <div className="messages-area">

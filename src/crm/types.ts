@@ -79,6 +79,9 @@ export type AssignmentRecord = {
   firstReplyAt?: string;
   lastCustomerMessageAt?: string;
   lastReplyAt?: string;
+  /** Encerramento: motivo (lista fixa) e observação, para os relatórios. */
+  closeReason?: string;
+  closeNote?: string;
 };
 
 export type StoredContact = {

@@ -853,3 +853,14 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .main-panel.chat-mode .inbox{height:calc(100vh - 72px);max-height:none;min-height:0;border-radius:0;border-left:0;border-right:0;border-bottom:0;grid-template-columns:minmax(280px,30%) minmax(0,1fr)}
 .main-panel.chat-mode .inbox.details-open{grid-template-columns:minmax(260px,26%) minmax(0,1fr) 320px}
 .main-panel.chat-mode .chat-header{height:60px}
+
+/* Janela de encerramento: motivo obrigatório e observação. */
+.close-dialog-backdrop{position:fixed;inset:0;background:rgba(5,10,18,.55);display:grid;place-items:center;z-index:60}
+.close-dialog{width:min(440px,92vw);background:var(--surface,#fff);color:var(--ink,#111);border:1px solid var(--line,#ddd);border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:14px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+.close-dialog h3{margin:0;font-size:17px}
+.close-dialog label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600}
+.close-dialog select,.close-dialog textarea{font:inherit;font-weight:400;padding:9px 10px;border-radius:8px;border:1px solid var(--line,#ccc);background:var(--surface-2,#f6f7f9);color:inherit;resize:vertical}
+.close-dialog-actions{display:flex;justify-content:flex-end;gap:8px}
+.close-dialog-actions button{padding:8px 14px;border-radius:8px;border:1px solid var(--line,#ccc);background:transparent;color:inherit;cursor:pointer}
+.close-dialog-actions button.danger{background:#dc2626;border-color:#dc2626;color:#fff}
+.close-dialog-actions button:disabled{opacity:.5;cursor:not-allowed}
