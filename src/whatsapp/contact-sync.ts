@@ -1,6 +1,7 @@
 // Sincronização de contatos e status de mensagens vindos do WhatsApp. Extraído do
 // startWhatsApp no server.ts na F1.4 sem mudar comportamento; o estado chega por injeção.
 import { phoneFromJid } from './messages.js';
+import { rememberEarlyStatus, takeEarlyStatus } from './early-status.js';
 import { contactKey } from '../crm/stores.js';
 import type { DeliveryStatusName, StoredContact, StoredConversation, StoredMessage } from '../crm/types.js';
 
@@ -133,10 +134,16 @@ export function handleMessageStatusUpdates(updates: any[], { conversations, emit
       }
       if (message) break;
     }
-    if (!owner || !message) continue;
+    const errorCode = statusName === 'failed' && stubCodes.length ? stubCodes.join(',') : null;
+    if (!owner || !message) {
+      // Guarda o maior status visto até a mensagem ser gravada (ver early-status.ts).
+      const previous = takeEarlyStatus(messageId);
+      const keep = previous && !nextDeliveryStatus(previous.statusName as DeliveryStatusName, statusName);
+      rememberEarlyStatus(messageId, keep ? previous!.statusName : statusName, keep ? previous!.errorCode : errorCode);
+      continue;
+    }
     if (!nextDeliveryStatus(message.deliveryStatus, statusName)) continue;
 
-    const errorCode = statusName === 'failed' && stubCodes.length ? stubCodes.join(',') : null;
     message.deliveryStatus = statusName;
     if (errorCode) message.deliveryErrorCode = errorCode;
     else delete message.deliveryErrorCode;

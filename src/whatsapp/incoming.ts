@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import type { PublicMediaAttachment, StoredConversation, StoredContact, StoredMediaAttachment } from '../crm/types.js';
 import { trackPartialFile, MEDIA_DIR_MODE, MEDIA_FILE_MODE } from '../crm/media-integrity.js';
 import type { OutgoingMediaRegistry } from '../crm/outgoing-media.js';
+import { takeEarlyStatus } from './early-status.js';
 import { createConversationAliases, resolveConversationId, type ConversationAliases } from './conversation-identity.js';
 import { phoneFromJid, formatTime, messageTimestampMs, extractText, getIncomingMediaDescriptor, toPublicMediaAttachment, isViewOnceMessage, isEphemeralMessage } from './messages.js';
 
@@ -237,6 +238,12 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
           contact,
           ...message
         }, chatId);
+        const early = takeEarlyStatus(messageId);
+        if (early) {
+          message.deliveryStatus = early.statusName as any;
+          if (early.errorCode) message.deliveryErrorCode = early.errorCode;
+          emitConversationEvent('whatsapp:message-status', { id: messageId, statusName: early.statusName, errorCode: early.errorCode }, chatId);
+        }
       } else {
         // Mensagem previamente recebida sem anexo: pode ser reprocessada para recuperar a mídia.
         conversations.set(chatId, conversation);

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 
 type MessageDeliveryStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'played' | 'failed' | 'unknown';
+const DELIVERY_RANK: Record<MessageDeliveryStatus, number> = { unknown: 0, pending: 1, sent: 2, delivered: 3, read: 4, played: 5, failed: 0 };
 type MediaKind = 'image' | 'video' | 'audio' | 'document' | 'sticker';
 type MessageAttachment = {
   id: string;
@@ -462,10 +463,13 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
       if (!update?.id) return;
       const status = (update.statusName || 'unknown') as MessageDeliveryStatus;
       const errorCode = update.errorCode ? String(update.errorCode) : undefined;
-      setMessageStatusById(prev => ({ ...prev, [update.id]: { status, errorCode } }));
+      // O WhatsApp pode avisar "enviada" depois de "entregue" (os avisos chegam fora de ordem):
+      // o status nunca volta para trás, senão a tela ficava com 1 check numa mensagem entregue.
+      const keep = (current?: MessageDeliveryStatus) => status !== 'failed' && current && DELIVERY_RANK[current] > DELIVERY_RANK[status];
+      setMessageStatusById(prev => keep(prev[update.id]?.status) ? prev : ({ ...prev, [update.id]: { status, errorCode } }));
       setConversations(prev => prev.map(conversation => ({
         ...conversation,
-        messages: conversation.messages.map(msg => msg.id === update.id
+        messages: conversation.messages.map(msg => msg.id === update.id && !keep(msg.deliveryStatus)
           ? { ...msg, deliveryStatus: status, deliveryErrorCode: errorCode }
           : msg)
       })));
