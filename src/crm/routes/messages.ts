@@ -82,6 +82,7 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
     const target = conversationForRequest(requestedJid, digits);
     if (target.mismatch) return res.status(409).json({ error: MISMATCH_ERROR });
     let step: AuditedStep | null = null;
+    let sendAttempted = false;
     try {
       let recipientJid = '';
       if (digits.length >= 10 && digits.length <= 15) {
@@ -118,7 +119,6 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
       // Baileys emite do próprio envio: o recebimento usa este arquivo em vez de baixar outro.
       const messageId = newOutgoingMessageId();
       const unregister = outgoingMedia.register(messageId, stored);
-      let sendAttempted = false;
       try {
         mediaFiles.set(id, stored);
         persistMediaIndex();
@@ -144,6 +144,7 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
         throw error;
       }
     } catch (error) {
+      if (!sendAttempted) res.locals.idempotencySafeToRetry = true;
       step?.error('send_failed', { kind });
       const message = publicErrorMessage(error, 'Não foi possível enviar o arquivo.');
       console.error('[WhatsApp][send-media] Falha no envio:', error);
@@ -162,6 +163,7 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
     const target = conversationForRequest(requested, digits);
     if (target.mismatch) return res.status(409).json({ error: MISMATCH_ERROR });
     let step: AuditedStep | null = null;
+    let sendAttempted = false;
 
     try {
       // Sempre que houver telefone real, resolvemos o endereço PN no WhatsApp.
@@ -203,6 +205,7 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
         destinationType: recipientJid.split('@')[1] || 'unknown',
         hasPhone: digits.length > 0
       });
+      sendAttempted = true;
       const sent = await whatsapp.socket()!.sendMessage(recipientJid, { text: text.trim() });
       if (sent) cacheMessageForRetry(sent); // Disponibiliza a mensagem enviada para retries de outros dispositivos.
       if (!sent?.key?.id) {
@@ -213,6 +216,7 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
       noteReply(linkedConversation.id);
       res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp' });
     } catch (error) {
+      if (!sendAttempted) res.locals.idempotencySafeToRetry = true;
       step?.error('send_failed');
       const message = publicErrorMessage(error, 'Não foi possível enviar a mensagem.');
       console.error('[WhatsApp][send] Falha ao resolver ou enviar destinatário:', error);
