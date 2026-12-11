@@ -168,13 +168,13 @@ describe('F1.7 — rota de envio de arquivo', () => {
     } finally { await env.close(); fs.rmSync(env.dir, { recursive: true, force: true }); }
   });
 
-  test('envio que falha desfaz o registro, o índice e o arquivo', async () => {
+  test('falha após iniciar o envio preserva o registro, o índice e o arquivo para reconciliação', async () => {
     const env = await listen({ fail: true });
     try {
       assert.equal((await env.send()).status, 502);
-      assert.equal(env.registry.size(), 0);
-      assert.equal(env.mediaFiles.size, 0);
-      assert.deepEqual(fs.readdirSync(path.join(env.dir, 'media')), []);
+      assert.equal(env.registry.size(), 1, 'o eco tardio ainda pode reconciliar o anexo');
+      assert.equal(env.mediaFiles.size, 1, 'o anexo potencialmente entregue continua indexado');
+      assert.equal(fs.readdirSync(path.join(env.dir, 'media')).length, 1, 'o arquivo não é apagado em resultado ambíguo');
     } finally { await env.close(); fs.rmSync(env.dir, { recursive: true, force: true }); }
   });
 });
