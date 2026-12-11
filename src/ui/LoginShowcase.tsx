@@ -205,6 +205,19 @@ function playVisual(tl: gsap.core.Timeline, scope: HTMLElement, visual: Visual, 
   }
 }
 
+// Partículas de luz subindo ao fundo: [posição %, atraso s, duração s, escala].
+const PARTICLES: Array<[number, number, number, number]> = [
+  [6, 0, 14, 1], [14, 5, 18, .7], [22, 2, 12, 1.2], [31, 8, 16, .8], [39, 3, 20, 1], [47, 11, 15, .6], [55, 1, 17, 1.1],
+  [63, 7, 13, .9], [71, 4, 19, .7], [79, 9, 14, 1.2], [86, 2, 16, .8], [93, 6, 18, 1],
+];
+// Notificações que aparecem ao lado do dashboard, uma de cada vez (o que o CRM realmente faz).
+const TOASTS = [
+  { icon: <WhatsAppGlyph size={16}/>, tone: 'wa', title: 'Nova mensagem', text: 'Ana Souza · agora' },
+  { icon: '✓', tone: 'ok', title: 'Negócio fechado', text: 'Bruno Lima · R$ 2.400' },
+  { icon: '⏱', tone: 'sla', title: '1ª resposta em 38s', text: 'Dentro do prazo' },
+  { icon: '🔥', tone: 'hot', title: 'Lead quente', text: 'Carla Dias · proposta' },
+];
+
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function LoginShowcase() {
@@ -255,6 +268,80 @@ export function LoginShowcase() {
         .to(q('.pl-glow'), { opacity: 0.8, scale: 1, duration: 1.6 }, 8.2);
     });
     return () => { mm.revert(); window.scrollTo(0, 0); };
+  }, []);
+
+  /* ---------- Vida própria: entrada encadeada, flutuação, dados ao vivo e parallax com o mouse ---------- */
+  useLayoutEffect(() => {
+    const el = root.current; if (!el) return;
+    const mm = gsap.matchMedia(); const q = gsap.utils.selector(el);
+    mm.add('(prefers-reduced-motion: no-preference)', () => {
+      // 1. Entrada encadeada (uma vez, ao abrir a tela)
+      const ringPath = q('.pl-ring path')[0] as unknown as SVGPathElement | undefined;
+      const ringLen = ringPath?.getTotalLength?.() || 600;
+      const kpiNum = q('.pl-kpi-num')[0] as HTMLElement | undefined;
+      const kpi = { v: 0 };
+      const intro = gsap.timeline({ defaults: { ease: 'power3.out' } });
+      intro.from(q('.pl-logo-mark'), { rotation: -25, scale: 0.4, autoAlpha: 0, duration: 0.9, ease: 'back.out(1.8)' }, 0)
+        .from(q('.pl-logo-rule'), { scaleY: 0, duration: 0.5 }, 0.3)
+        .from(q('.pl-logo-text b, .pl-logo-text small'), { x: -24, autoAlpha: 0, stagger: 0.1, duration: 0.6 }, 0.35)
+        .from(q('.pl-aurora'), { autoAlpha: 0, duration: 1.6, ease: 'power1.out' }, 0)
+        .from(q('.pl-dash-wrap'), { yPercent: 16, scale: 0.86, autoAlpha: 0, duration: 1.1 }, 0.3)
+        .fromTo(ringPath || {}, { strokeDasharray: ringLen, strokeDashoffset: ringLen }, { strokeDashoffset: 0, duration: 1.4, ease: 'power2.inOut' }, 0.5)
+        .from(q('.pl-line > span'), { yPercent: 110, stagger: 0.12, duration: 0.9 }, 0.45)
+        .from(q('.pl-lead'), { y: 16, autoAlpha: 0, duration: 0.7 }, 0.85)
+        .from(q('.pl-tile-pos'), { scale: 0, autoAlpha: 0, stagger: 0.1, duration: 0.7, ease: 'back.out(2)', clearProps: 'transform' }, 0.75)
+        // os chips também são animados pela rolagem (y): aqui só opacidade e recorte, sem transform
+        .fromTo(q('.pl-chip'), { autoAlpha: 0, clipPath: 'inset(0 100% 0 0 round 14px)' }, { autoAlpha: 1, clipPath: 'inset(0 0% 0 0 round 14px)', stagger: 0.12, duration: 0.7, clearProps: 'clipPath' }, 1)
+        .from(q('.pl-kpi-badge'), { y: 20, scale: 0.8, autoAlpha: 0, duration: 0.6, ease: 'back.out(2)' }, 1.2)
+        .to(kpi, { v: 128, duration: 1.6, ease: 'power2.out', onUpdate: () => { if (kpiNum) kpiNum.textContent = String(Math.round(kpi.v)); } }, 1.2);
+
+      // 2. Movimento contínuo e sutil
+      (q('.pl-float') as HTMLElement[]).forEach((float, i) => {
+        gsap.to(float, { y: -9 - i * 2, rotation: i % 2 ? 2.5 : -2.5, duration: 2.6 + i * 0.45, ease: 'sine.inOut', yoyo: true, repeat: -1, delay: 1.4 + i * 0.25 });
+      });
+      gsap.to(q('.pl-dash-float'), { y: -10, duration: 3.6, ease: 'sine.inOut', yoyo: true, repeat: -1, delay: 1.2 });
+      gsap.fromTo(q('.pl-ring-dot'), { rotation: -88 }, { rotation: 88, svgOrigin: '200 200', duration: 5, ease: 'sine.inOut', yoyo: true, repeat: -1 });
+
+      // 3. Dashboard "ao vivo": barras, rosca, contador e notificações
+      const bars = q('.pl-dash-bars i');
+      const sets = [[38, 55, 46, 72, 88], [52, 40, 68, 60, 94], [44, 70, 58, 84, 76], [60, 48, 74, 66, 98]];
+      const live = gsap.timeline({ repeat: -1, delay: 2.4 });
+      sets.slice(1).concat([sets[0]]).forEach(set => {
+        live.to(bars, { height: (i: number) => `${set[i]}%`, duration: 0.9, ease: 'power2.inOut', stagger: 0.06 }, '+=1.4');
+      });
+      gsap.to(q('.pl-dash-donut'), { '--p': 82, duration: 2.2, ease: 'sine.inOut', yoyo: true, repeat: -1, delay: 2 });
+      const bump = gsap.timeline({ repeat: -1, delay: 4, repeatDelay: 3.2 });
+      bump.call(() => { kpi.v += 1 + Math.round(Math.random() * 2); if (kpiNum) kpiNum.textContent = String(Math.round(kpi.v)); })
+        .fromTo(q('.pl-kpi-num'), { scale: 1.25, color: '#FFB27E' }, { scale: 1, color: '#F5F7FA', duration: 0.6, ease: 'back.out(3)' });
+      const toasts = q('.pl-toast');
+      gsap.set(toasts, { autoAlpha: 0 });
+      const feed = gsap.timeline({ repeat: -1, delay: 2.2 });
+      toasts.forEach(t => {
+        feed.fromTo(t, { y: 22, scale: 0.9, autoAlpha: 0 }, { y: 0, scale: 1, autoAlpha: 1, duration: 0.5, ease: 'back.out(1.8)' })
+          .to(t, { y: -16, autoAlpha: 0, duration: 0.4, ease: 'power2.in' }, '+=2.4');
+      });
+
+      // 4. Parallax e brilho que seguem o mouse (só com mouse de verdade)
+      if (!window.matchMedia('(pointer: fine)').matches) return;
+      const wrap = q('.pl-dash-wrap')[0];
+      gsap.set(wrap, { transformPerspective: 1200 });
+      const rx = gsap.quickTo(wrap, 'rotationX', { duration: 0.9, ease: 'power3' });
+      const ry = gsap.quickTo(wrap, 'rotationY', { duration: 0.9, ease: 'power3' });
+      const tx = gsap.quickTo(q('.pl-tiles'), 'x', { duration: 1, ease: 'power3' });
+      const ty = gsap.quickTo(q('.pl-tiles'), 'y', { duration: 1, ease: 'power3' });
+      const ax = gsap.quickTo(q('.pl-blob'), 'x', { duration: 1.6, ease: 'power2' });
+      const ay = gsap.quickTo(q('.pl-blob'), 'y', { duration: 1.6, ease: 'power2' });
+      const onMove = (e: PointerEvent) => {
+        const r = el.getBoundingClientRect();
+        const nx = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
+        const ny = Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height) * 2 - 1));
+        ry(nx * 7); rx(-ny * 5); tx(nx * 16); ty(ny * 12); ax(-nx * 30); ay(-ny * 22);
+        el.style.setProperty('--mx', `${e.clientX - r.left}px`); el.style.setProperty('--my', `${e.clientY - r.top}px`);
+      };
+      window.addEventListener('pointermove', onMove, { passive: true });
+      return () => window.removeEventListener('pointermove', onMove);
+    });
+    return () => mm.revert();
   }, []);
 
   /* ---------- Clique: destaque animado do recurso ---------- */
@@ -326,14 +413,22 @@ export function LoginShowcase() {
     <section className="pl-hero" ref={root} aria-label="Conheça o PULSE CRM">
       <PulseLogo/>
 
+      <div className="pl-aurora" aria-hidden="true">
+        <span className="pl-blob pl-blob-a"/><span className="pl-blob pl-blob-b"/><span className="pl-blob pl-blob-c"/>
+        <span className="pl-cursor-glow"/>
+        {PARTICLES.map((p, i) => <i key={i} className="pl-particle" style={{ left: `${p[0]}%`, ['--d' as string]: `${p[1]}s`, ['--t' as string]: `${p[2]}s`, ['--s' as string]: p[3] }}/>)}
+      </div>
+
       <div className="pl-stage">
         <span className="pl-glow" aria-hidden="true"/>
         <span className="pl-ring-wrap" aria-hidden="true"><svg className="pl-ring" viewBox="0 0 400 400">
           <defs><linearGradient id="pl-ring-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#FF8A3D" stopOpacity="0"/><stop offset=".55" stopColor="#FF8A3D"/><stop offset="1" stopColor="#FFC08A" stopOpacity=".2"/></linearGradient></defs>
           <path d="M200 8a192 192 0 0 1 0 384" fill="none" stroke="url(#pl-ring-g)" strokeWidth="3" strokeLinecap="round"/>
+          <circle className="pl-ring-dot" cx="392" cy="200" r="5" fill="#FFD2B0"/>
         </svg></span>
 
         <span className="pl-dash-wrap">
+        <span className="pl-dash-float">
         <button {...btn('overview')} className="pl-dash" aria-label="Visão geral do painel: ver animação">
           <span className="pl-dash-side" aria-hidden="true">
             <span className="pl-dash-wa"><WhatsAppGlyph size={20}/></span>
@@ -357,17 +452,25 @@ export function LoginShowcase() {
             <span className="pl-dash-line"><i style={{ width: '72%' }}/></span>
             <span className="pl-dash-line"><i style={{ width: '48%' }}/></span>
           </span>
+          <span className="pl-shine" aria-hidden="true"/>
         </button>
+        <span className="pl-kpi-badge" aria-hidden="true"><small>Atendimentos hoje</small><b className="pl-kpi-num">128</b><em>▲ 12%</em></span>
+        <span className="pl-toasts" aria-hidden="true">
+          {TOASTS.map(t => <span key={t.text} className="pl-toast"><span className={`pl-toast-ico ${t.tone}`}>{t.icon}</span><span><b>{t.title}</b><small>{t.text}</small></span></span>)}
+        </span>
+        </span>
         </span>
 
-        <button {...btn('whatsapp')} className="pl-tile pl-tile-1" aria-label="WhatsApp integrado: ver animação"><span className="pl-wa"><WhatsAppGlyph size={34}/></span></button>
-        <button {...btn('reports')} className="pl-tile pl-tile-2" aria-label="Relatórios: ver animação"><ChartNoAxesColumn size={32} strokeWidth={3} color="#FF8A3D" aria-hidden="true"/></button>
-        <button {...btn('team')} className="pl-tile pl-tile-3" aria-label="Equipe e fila: ver animação"><Users size={32} strokeWidth={2.4} color="#FFFFFF" aria-hidden="true"/></button>
-        <button {...btn('agenda')} className="pl-tile pl-tile-4" aria-label="Atividades e agenda: ver animação"><CalendarDays size={30} strokeWidth={2.4} color="#FFFFFF" aria-hidden="true"/></button>
+        <span className="pl-tiles">
+          <span className="pl-tile-pos pl-tile-1"><span className="pl-float"><button {...btn('whatsapp')} className="pl-tile" aria-label="WhatsApp integrado: ver animação"><span className="pl-wa"><WhatsAppGlyph size={34}/></span><span className="pl-ping" aria-hidden="true">3</span></button></span></span>
+          <span className="pl-tile-pos pl-tile-2"><span className="pl-float"><button {...btn('reports')} className="pl-tile" aria-label="Relatórios: ver animação"><ChartNoAxesColumn size={32} strokeWidth={3} color="#FF8A3D" aria-hidden="true"/></button></span></span>
+          <span className="pl-tile-pos pl-tile-3"><span className="pl-float"><button {...btn('team')} className="pl-tile" aria-label="Equipe e fila: ver animação"><Users size={32} strokeWidth={2.4} color="#FFFFFF" aria-hidden="true"/></button></span></span>
+          <span className="pl-tile-pos pl-tile-4"><span className="pl-float"><button {...btn('agenda')} className="pl-tile" aria-label="Atividades e agenda: ver animação"><CalendarDays size={30} strokeWidth={2.4} color="#FFFFFF" aria-hidden="true"/></button></span></span>
+        </span>
       </div>
 
       <div className="pl-copy">
-        <h2 className="pl-title">Atendimento e vendas<br/>no <em>mesmo ritmo.</em></h2>
+        <h2 className="pl-title"><span className="pl-line"><span>Atendimento e vendas</span></span><span className="pl-line"><span>no <em>mesmo ritmo.</em></span></span></h2>
         <p className="pl-lead">WhatsApp, funil de oportunidades, SLA ao vivo e um copiloto de IA que ajuda sua equipe a fechar mais.</p>
         <div className="pl-chips">
           <button {...btn('realtime')} className="pl-chip"><span><Zap size={22} fill="#FF8A3D" color="#FF8A3D" aria-hidden="true"/></span>Atendimento<br/>em tempo real</button>
