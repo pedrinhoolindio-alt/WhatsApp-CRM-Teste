@@ -28,6 +28,7 @@ import { conversationRoutes } from './src/crm/routes/conversations.js';
 import { mediaRoutes } from './src/crm/routes/media.js';
 import { contactRoutes } from './src/crm/routes/contacts.js';
 import { messageRoutes } from './src/crm/routes/messages.js';
+import { DurableSendLedger } from './src/crm/durable-send-ledger.js';
 import { loadAssignmentsFile, saveAssignmentsFile, loadContactsFile, persistContactsFile, upsertContactIn, loadMediaIndexFile, persistMediaIndexFile } from './src/crm/stores.js';
 import { createRecipientResolver } from './src/whatsapp/recipient.js';
 import { createIncomingHandlers } from './src/whatsapp/incoming.js';
@@ -309,6 +310,8 @@ const DATA_DIR = process.env.CRM_DATA_DIR || path.join(__dirname, 'data');
 const CONTACTS_FILE = path.join(DATA_DIR, 'contacts.json');
 const MEDIA_DIR = process.env.CRM_MEDIA_DIR || path.join(DATA_DIR, 'media');
 const MEDIA_INDEX_FILE = path.join(DATA_DIR, 'media-index.json');
+// F1.7: intenção/resultado dos envios persistidos antes de responder ou chamar novamente o WhatsApp.
+const durableSendLedger = new DurableSendLedger(path.join(DATA_DIR, 'send-ledger.json'));
 const configuredMediaLimitMb = Number(process.env.WHATSAPP_MAX_INCOMING_MEDIA_MB || 50);
 const MAX_INCOMING_MEDIA_BYTES = Math.min(200, Math.max(1, Number.isFinite(configuredMediaLimitMb) ? configuredMediaLimitMb : 50)) * 1024 * 1024;
 const contacts = new Map<string, StoredContact>();
@@ -954,7 +957,7 @@ app.use(messageRoutes({ recordReply: (conversationId, at) => {
   if (!record) return;
   assignments.set(conversationId, withReply(record, at));
   saveAssignments();
-}, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog }));
+}, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, durableSendLedger, audit: auditLog }));
 
 io.use(async (socket, next) => {
   try {
