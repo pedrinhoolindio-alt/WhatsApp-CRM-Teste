@@ -591,6 +591,17 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     }
   }
 
+  // Abre a conversa na tela de atendimento: sem trocar de módulo, a página de Clientes
+  // continuava na frente e parecia que o botão "Conversar" não fazia nada.
+  function showChatFromContacts(id: string) {
+    setSelectedClient(null);
+    setShowContacts(false);
+    setShowKanban(false);
+    setActiveModule('inbox');
+    setInboxView('chat');
+    openConversation(id);
+  }
+
   async function startConversationWithContact(contact: Contact) {
     const phone = (contact.phone || '').replace(/\D/g, '');
     const contactNameToUse = contact.crmName || contact.name || contact.whatsappName || phone;
@@ -606,9 +617,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 
     const existing = conversations.find(item => item.phone.replace(/\D/g, '') === phone);
     if (existing) {
-      setActiveId(existing.id);
-      setConversations(prev => prev.map(item => item.id === existing.id ? { ...item, unread: 0 } : item));
-      setShowContacts(false);
+      showChatFromContacts(existing.id);
       setError('');
       return;
     }
@@ -634,8 +643,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
         messages: []
       };
       setConversations(prev => [conversation, ...prev.filter(item => item.id !== conversation.id && item.phone.replace(/\D/g, '') !== phone)]);
-      setActiveId(conversation.id);
-      setShowContacts(false);
+      showChatFromContacts(conversation.id);
       setMessage('');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Falha ao iniciar conversa.');
