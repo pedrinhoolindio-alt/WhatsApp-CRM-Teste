@@ -278,7 +278,7 @@ function saveAssignments() {
 }
 function withAssignment(conversation: StoredConversation): StoredConversation {
   const a = assignments.get(conversation.id);
-  return { ...conversation, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue', statusVersion: a?.statusVersion ?? 0, statusChangedAt: a?.statusChangedAt ?? null, observations: a?.observations ?? '' };
+  return { ...conversation, assignedTo: a?.assignedTo ?? null, assignedName: a?.assignedName ?? null, assignedAt: a?.assignedAt ?? null, status: a?.status ?? 'queue', statusVersion: a?.statusVersion ?? 0, statusChangedAt: a?.statusChangedAt ?? null, observations: a?.observations ?? '', heat: a?.heat ?? null, heatReason: a?.heatReason ?? '', stagePoint: a?.stagePoint ?? '' } as StoredConversation;
 }
 // F1.8 (ADR-002, PR 4): visibilidade pelo contrato de permissões (src/crm/access.ts).
 // Conversa completa = histórico, contato e anexos; prévia da fila = sem texto nem telefone.
@@ -988,7 +988,23 @@ const copilotService = createCopilotService({
 });
 // Endpoint autenticado: o histórico e as permissões são resolvidos no servidor.
 // O Copiloto permanece inativo por padrão e esta rota nunca envia mensagens ao WhatsApp.
-app.use(copilotRoutes({ conversations, access: conversationAccess, service: copilotService }));
+// Calor do negócio: guarda TEMPERATURA e ETAPA da última análise do Copiloto no atendimento.
+// Ao encerrar, o registro fica com o ponto em que a conversa parou (base do mapa de calor).
+function recordHeat(conversationId: string, text: string) {
+  const heatMatch = /TEMPERATURA\s*:\s*(QUENTE|MORNA|FRIA)\s*[-–—:]?\s*([^\n]*)/i.exec(text);
+  const stageMatch = /ETAPA\s*:\s*([^\n]+)/i.exec(text);
+  if (!heatMatch && !stageMatch) return;
+  const record = assignments.get(conversationId) ?? createQueuedAssignment(new Date().toISOString());
+  assignments.set(conversationId, {
+    ...record,
+    ...(heatMatch ? { heat: heatMatch[1].toLowerCase() as 'quente' | 'morna' | 'fria', heatReason: heatMatch[2].trim().slice(0, 300) } : {}),
+    ...(stageMatch ? { stagePoint: stageMatch[1].trim().replace(/[.*]+$/, '').toLowerCase().slice(0, 60) } : {}),
+    heatAt: new Date().toISOString()
+  });
+  saveAssignments();
+  emitConversationHistory();
+}
+app.use(copilotRoutes({ conversations, access: conversationAccess, service: copilotService, onAnalysis: recordHeat }));
 liveCopilot = createLiveCopilot({
   enabled: aiConfig.enabled,
   waitMs: aiConfig.debounce.waitMs,

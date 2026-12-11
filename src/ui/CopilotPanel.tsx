@@ -14,10 +14,17 @@ function sectionsOf(text: string) {
     const ends = next.map(n => rest.search(new RegExp(n + '\\s*:', 'i'))).filter(i => i >= 0);
     return (ends.length ? rest.slice(0, Math.min(...ends)) : rest).trim();
   };
-  const summary = grab('RESUMO', ['COMO CONDUZIR', 'SUGESTÃO DE RESPOSTA']);
-  const tips = grab('COMO CONDUZIR', ['SUGESTÃO DE RESPOSTA']);
+  const all = ['TEMPERATURA', 'ETAPA', 'RESUMO', 'COMO CONDUZIR', 'SUGESTÃO DE RESPOSTA'];
+  const after = (label: string) => all.slice(all.indexOf(label) + 1);
+  const heatLine = grab('TEMPERATURA', after('TEMPERATURA'));
+  const stage = grab('ETAPA', after('ETAPA'));
+  const summary = grab('RESUMO', after('RESUMO'));
+  const tips = grab('COMO CONDUZIR', after('COMO CONDUZIR'));
   const reply = grab('SUGESTÃO DE RESPOSTA', []);
-  return summary || tips || reply ? { summary, tips, reply } : { summary: '', tips: '', reply: text.trim() };
+  const heatMatch = /^(QUENTE|MORNA|FRIA)\s*[-–—:]?\s*(.*)$/is.exec(heatLine);
+  const heat = heatMatch ? heatMatch[1].toLowerCase() : '';
+  const heatReason = heatMatch ? heatMatch[2].trim() : heatLine;
+  return summary || tips || reply ? { heat, heatReason, stage, summary, tips, reply } : { heat: '', heatReason: '', stage: '', summary: '', tips: '', reply: text.trim() };
 }
 
 export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket, onUseSuggestion, embedded = false }: Props) {
@@ -113,6 +120,8 @@ export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket
           <button type="button" onClick={() => { setSuggestion(null); setError(''); }} aria-label="Descartar sugestão" title="Descartar sugestão"><X size={14}/></button>
         </div>
         {(() => { const part = sectionsOf(suggestion.text); return <>
+          {part.heat && <div className={'copilot-heat heat-' + part.heat}><span>{part.heat === 'quente' ? '🔥 Quente' : part.heat === 'morna' ? '🌤️ Morna' : '❄️ Fria'}</span>{part.heatReason && <small>{part.heatReason}</small>}</div>}
+          {part.stage && <div className="copilot-stage">Etapa: <b>{part.stage}</b></div>}
           {part.summary && <div className="copilot-section"><b>Resumo</b><p className="copilot-text">{part.summary}</p></div>}
           {part.tips && <div className="copilot-section"><b>Como conduzir</b><p className="copilot-text">{part.tips}</p></div>}
           {part.reply && <div className="copilot-section"><b>Sugestão de resposta</b><p className="copilot-text">{part.reply}</p></div>}

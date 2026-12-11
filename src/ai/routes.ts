@@ -17,6 +17,8 @@ export function copilotRoutes(deps: {
   access: AccessControl;
   service: CopilotService;
   getUser?: (req: express.Request) => CrmUser;
+  /** Análise pronta: o servidor guarda o calor do negócio e a etapa da conversa. */
+  onAnalysis?: (conversationId: string, text: string) => void;
 }) {
   const router = express.Router();
   const activeByConversation = new Set<string>();
@@ -81,6 +83,7 @@ export function copilotRoutes(deps: {
         return res.status(404).json({ error: 'Conversa não encontrada.' });
       }
 
+      try { deps.onAnalysis?.(conversationId, suggestion.text); } catch { /* o calor é extra; a sugestão segue */ }
       // Resposta apenas para revisão humana. Esta rota nunca envia mensagens ao WhatsApp.
       return res.json({ suggestion });
     } catch (error) {

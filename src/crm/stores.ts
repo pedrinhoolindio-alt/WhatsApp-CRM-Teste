@@ -107,6 +107,10 @@ export function loadAssignmentsFile(file: string, target: Map<string, Assignment
       ...(typeof item.lastReplyAt === 'string' ? { lastReplyAt: item.lastReplyAt } : {}),
       ...(typeof item.closeReason === 'string' ? { closeReason: item.closeReason.slice(0, 60) } : {}),
       ...(typeof item.closeNote === 'string' ? { closeNote: item.closeNote.slice(0, 1000) } : {}),
+      ...(['quente', 'morna', 'fria'].includes(item.heat) ? { heat: item.heat } : {}),
+      ...(typeof item.heatReason === 'string' ? { heatReason: item.heatReason.slice(0, 300) } : {}),
+      ...(typeof item.stagePoint === 'string' ? { stagePoint: item.stagePoint.slice(0, 60) } : {}),
+      ...(typeof item.heatAt === 'string' ? { heatAt: item.heatAt } : {}),
       ...(item.serviceEvents !== undefined ? { serviceEvents: item.serviceEvents } : {})
     });
   }

@@ -82,6 +82,11 @@ export type AssignmentRecord = {
   /** Encerramento: motivo (lista fixa) e observação, para os relatórios. */
   closeReason?: string;
   closeNote?: string;
+  /** Calor do negócio pela última análise do Copiloto e a etapa em que a conversa estava. */
+  heat?: 'quente' | 'morna' | 'fria';
+  heatReason?: string;
+  stagePoint?: string;
+  heatAt?: string;
 };
 
 export type StoredContact = {
