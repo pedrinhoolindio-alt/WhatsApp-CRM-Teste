@@ -28,7 +28,7 @@ import { conversationRoutes } from './src/crm/routes/conversations.js';
 import { mediaRoutes } from './src/crm/routes/media.js';
 import { contactRoutes } from './src/crm/routes/contacts.js';
 import { messageRoutes } from './src/crm/routes/messages.js';
-import { loadAssignmentsFile, saveAssignmentsFile, loadContactsFile, persistContactsFile, upsertContactIn, loadMediaIndexFile, persistMediaIndexFile } from './src/crm/stores.js';
+import { loadAssignmentsFile, saveAssignmentsFile, loadContactsFile, persistContactsFile, upsertContactIn, loadMediaIndexFile, persistMediaIndexFile, writeJsonAtomically } from './src/crm/stores.js';
 import { createRecipientResolver } from './src/whatsapp/recipient.js';
 import { createIncomingHandlers } from './src/whatsapp/incoming.js';
 import { persistOrRevert, publicErrorMessage, StoreUnavailableError } from './src/crm/durable.js';
@@ -320,6 +320,26 @@ loadAssignmentsOnce();
 
 const DATA_DIR = process.env.CRM_DATA_DIR || path.join(__dirname, 'data');
 const CONTACTS_FILE = path.join(DATA_DIR, 'contacts.json');
+// Conversas e mensagens em disco (modo arquivos locais). Sem isto, cada reinício do CRM
+// esvaziava a Caixa de entrada: os atendimentos continuavam atribuídos, mas a conversa sumia
+// da tela até o cliente mandar outra mensagem.
+const CONVERSATIONS_FILE = path.join(DATA_DIR, 'conversations.json');
+try {
+  if (fs.existsSync(CONVERSATIONS_FILE)) {
+    const saved = JSON.parse(fs.readFileSync(CONVERSATIONS_FILE, 'utf8')) as StoredConversation[];
+    if (Array.isArray(saved)) for (const item of saved) if (item?.id && !conversations.has(item.id)) conversations.set(item.id, { ...item, messages: Array.isArray(item.messages) ? item.messages : [] });
+    console.log(`[CRM] ${conversations.size} conversa(s) restaurada(s) do disco.`);
+  }
+} catch (error) { console.error('[CRM] Falha ao ler conversas salvas; seguindo sem elas.', error); }
+let lastSavedConversations = '';
+setInterval(() => {
+  try {
+    const snapshot = JSON.stringify([...conversations.values()]);
+    if (snapshot === lastSavedConversations) return;
+    writeJsonAtomically(CONVERSATIONS_FILE, JSON.parse(snapshot));
+    lastSavedConversations = snapshot;
+  } catch (error) { console.error('[CRM] Falha ao salvar conversas.', error); }
+}, 3000).unref();
 const MEDIA_DIR = process.env.CRM_MEDIA_DIR || path.join(DATA_DIR, 'media');
 const MEDIA_INDEX_FILE = path.join(DATA_DIR, 'media-index.json');
 const configuredMediaLimitMb = Number(process.env.WHATSAPP_MAX_INCOMING_MEDIA_MB || 50);
