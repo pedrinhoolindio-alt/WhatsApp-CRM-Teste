@@ -8,6 +8,7 @@ import express from 'express';
 import { messageRoutes } from '../src/crm/routes/messages.ts';
 import { createIdempotencyCache } from '../src/crm/idempotency.ts';
 import { DurableSendLedger } from '../src/crm/durable-send-ledger.ts';
+import { AuditUnavailableError } from '../src/ops/audit-log.ts';
 import { handleMessageStatusUpdates, nextDeliveryStatus } from '../src/whatsapp/contact-sync.ts';
 import { createSendKeys, fileSendSignature, textSendSignature } from '../src/crm/send-keys.ts';
 
@@ -188,6 +189,47 @@ describe('F1.7 — envio idempotente', () => {
     assert.equal(env.mediaFiles.size - files, 1);
     assert.equal((await sendFile(srv.base, Buffer.from('outro'), 'chave-arquivo-01')).status, 422);
   });
+});
+
+
+test('auditoria indisponível libera a chave nas rotas de texto e mídia', async () => {
+  const env = makeEnv();
+  const srv = await listen(env);
+  const before = env.sent.length;
+  try {
+    env.deps.audit = {
+      intent() { throw new AuditUnavailableError(); },
+      outcome() {},
+      denied() {}
+    };
+
+    const textKey = 'chave-auditoria-txt';
+    const textFirst = await sendText(srv.base, 'auditoria texto', { key: textKey });
+    assert.equal(textFirst.status, 503);
+    assert.equal(env.sent.length, before, 'texto não pode sair sem auditoria');
+    env.deps.audit = undefined;
+    const textRetry = await sendText(srv.base, 'auditoria texto', { key: textKey });
+    assert.equal(textRetry.status, 200);
+    assert.equal(env.sent.length, before + 1, 'a chave liberada permite uma única tentativa');
+
+    env.deps.audit = {
+      intent() { throw new AuditUnavailableError(); },
+      outcome() {},
+      denied() {}
+    };
+    const mediaKey = 'chave-auditoria-mid';
+    const png = Buffer.from('89504e470d0a1a0a0000', 'hex');
+    const mediaFirst = await sendFile(srv.base, png, mediaKey);
+    assert.equal(mediaFirst.status, 503);
+    assert.equal(env.sent.length, before + 1, 'mídia também não pode sair sem auditoria');
+    env.deps.audit = undefined;
+    const mediaRetry = await sendFile(srv.base, png, mediaKey);
+    assert.equal(mediaRetry.status, 200);
+    assert.equal(env.sent.length, before + 2, 'a mídia com a mesma chave envia uma única vez');
+  } finally {
+    await srv.close();
+    fs.rmSync(env.dir, { recursive: true, force: true });
+  }
 });
 
 test('F1.7 — resultado durável continua protegido após expirar o cache em memória', async () => {
