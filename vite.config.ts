@@ -11,7 +11,9 @@ export default defineConfig(({ mode }) => ({
     __CRM_VERCEL_PREVIEW__: JSON.stringify(process.env.VERCEL_ENV === 'preview')
   },
   server: {
-    host: '0.0.0.0', port: 3000, allowedHosts: true, hmr: false,
+    host: '127.0.0.1', port: 3000, allowedHosts: true, hmr: false,
+    // Segunda barreira (a primeira é src/security/dev-static-guard.ts): nunca servir segredos.
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.baileys_auth/**', '**/.baileys_auth.lock/**', '**/data/**', '**/homolog/**', '**/.git/**'] },
     // A sessão do WhatsApp (.baileys_auth) tem milhares de arquivos que mudam o tempo todo; vigiar
     // essas pastas deixava o servidor de desenvolvimento lento (6 a 9 s por resposta no Windows).
     watch: { ignored: ['**/.baileys_auth/**', '**/.baileys_auth.lock/**', '**/data/**', '**/homolog/**', '**/dist/**', '**/power-automate/**', '**/tests/**', '**/docs/**'] }

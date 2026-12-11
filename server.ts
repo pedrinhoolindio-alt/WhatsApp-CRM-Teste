@@ -53,6 +53,7 @@ import { auditDenied, beginAudit } from './src/crm/audited.js';
 import { auditRoutes } from './src/ops/audit-routes.js';
 import { kanbanMigrationRoutes } from './src/crm/routes/kanban-migration.js';
 import { SettingsStore, settingsRoutes } from './src/crm/routes/settings.js';
+import { createDevStaticGuard } from './src/security/dev-static-guard.js';
 import { DistributionStore, distributionRoutes } from './src/crm/routes/distribution.js';
 import { autoAssignedRecord, openLoadByUser, planDistribution, type DistributionCandidate, type QueuedLead } from './src/domain/lead-distribution.js';
 import { DealsStore, dealRoutes } from './src/crm/routes/deals.js';
@@ -1429,6 +1430,8 @@ async function startServer() {
       server: { middlewareMode: true, hmr: false },
       appType: 'spa'
     });
+    // O Vite dev serviria qualquer arquivo do projeto (sessão do WhatsApp, data/, homolog/).
+    app.use(createDevStaticGuard(__dirname).middleware as express.RequestHandler);
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(__dirname, 'dist');
@@ -1438,7 +1441,10 @@ async function startServer() {
     });
   }
 
-  server.listen(PORT, '0.0.0.0', () => {
+  // Desenvolvimento escuta só no próprio computador (o túnel também usa 127.0.0.1); produção
+  // aceita a rede. CRM_HOST troca isso de propósito (ex.: 0.0.0.0 num contêiner).
+  const HOST = process.env.CRM_HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
+  server.listen(PORT, HOST, () => {
     console.log(`WhatsApp CRM disponível na porta ${PORT}`);
     // Primeiro lê o histórico das planilhas; o espelho começa depois (com ou sem sucesso),
     // para já enxergar as conversas devolvidas e não regravá-las como novas.
