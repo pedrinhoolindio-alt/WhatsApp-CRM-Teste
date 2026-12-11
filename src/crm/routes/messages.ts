@@ -104,7 +104,11 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
       }
       // F1.8 (PR 5): intenção gravada antes de tocar no disco ou no WhatsApp. Sem ela, 503.
       step = beginAudit(audit, res, actor, { action: 'messages.send_media', target: { type: 'conversation', id: linkedConversation.id }, conversationId: linkedConversation.id, details: { kind } });
-      if (!step) return;
+      if (!step) {
+        // A auditoria falhou antes do envio: liberar a chave para uma tentativa segura.
+        res.locals.idempotencySafeToRetry = true;
+        return;
+      }
       // F1.7: o eco do envio (e as respostas) por este endereço entram nesta conversa.
       conversationAliases.link(recipientJid, linkedConversation.id);
       const buffer = req.body as Buffer;
@@ -196,7 +200,11 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
       }
       // F1.8 (PR 5): intenção gravada antes do envio (nunca o texto). Sem ela, 503 e nada sai.
       step = beginAudit(audit, res, actor, { action: 'messages.send', target: { type: 'conversation', id: linkedConversation.id }, conversationId: linkedConversation.id });
-      if (!step) return;
+      if (!step) {
+        // A auditoria falhou antes do envio: liberar a chave para uma tentativa segura.
+        res.locals.idempotencySafeToRetry = true;
+        return;
+      }
       // F1.7: o eco do envio (e as respostas) por este endereço entram nesta conversa.
       conversationAliases.link(recipientJid, linkedConversation.id);
 
