@@ -47,11 +47,13 @@ export function createSendKeys({ storage, now = Date.now, newKey = () => crypto.
   return {
     keyFor(signature) {
       const pending = fresh(load());
+      if (!storageOk || !storage) throw new Error('O armazenamento seguro desta aba está indisponível. O CRM bloqueou o envio para evitar duplicidade após recarregar a página.');
       const existing = pending[signature];
       if (existing) { save(pending); return existing.key; }
       const key = newKey();
       pending[signature] = { key, createdAt: now() };
       save(fresh(pending));
+      if (!storageOk) throw new Error('Não foi possível salvar a chave de envio. O CRM bloqueou o envio para evitar duplicidade.');
       return key;
     },
     confirm(signature) {
