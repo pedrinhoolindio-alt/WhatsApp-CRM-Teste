@@ -118,9 +118,13 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
       // Baileys emite do próprio envio: o recebimento usa este arquivo em vez de baixar outro.
       const messageId = newOutgoingMessageId();
       const unregister = outgoingMedia.register(messageId, stored);
+      let sendAttempted = false;
       try {
         mediaFiles.set(id, stored);
         persistMediaIndex();
+        // A partir daqui uma exceção/timeout não prova que o WhatsApp rejeitou a mensagem.
+        // Mantemos o anexo e o vínculo para que um eco tardio possa ser reconciliado.
+        sendAttempted = true;
         const sent = await whatsapp.socket()!.sendMessage(recipientJid, payload as any, { messageId });
         if (sent) cacheMessageForRetry(sent);
         if (!sent?.key?.id) throw new Error('O WhatsApp não confirmou o envio do arquivo.');
@@ -128,10 +132,15 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
         noteReply(linkedConversation.id);
         return res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp', attachment: toPublicMediaAttachment(stored) });
       } catch (error) {
-        unregister();
-        mediaFiles.delete(id);
-        await fs.promises.rm(finalPath, { force: true }).catch(() => undefined);
-        try { persistMediaIndex(); } catch (persistError) { console.error('[CRM][media] Falha ao reverter índice:', persistError); }
+        if (!sendAttempted) {
+          unregister();
+          mediaFiles.delete(id);
+          await fs.promises.rm(finalPath, { force: true }).catch(() => undefined);
+          try { persistMediaIndex(); } catch (persistError) { console.error('[CRM][media] Falha ao reverter índice:', persistError); }
+        } else {
+          // Resultado ambíguo: não apagar um arquivo que pode já ter sido entregue.
+          console.error('[CRM][media] Envio de mídia com resultado incerto; anexo preservado para reconciliação:', id);
+        }
         throw error;
       }
     } catch (error) {
