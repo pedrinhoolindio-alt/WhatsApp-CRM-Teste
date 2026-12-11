@@ -46,3 +46,34 @@ test('falha de pré-condição libera intenção; registro corrompido impede ini
     assert.throws(() => new DurableSendLedger(file), /ilegível/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('reservas concorrentes da mesma chave são serializadas', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-send-ledger-'));
+  const file = path.join(dir, 'send-ledger.json');
+  try {
+    const ledger = new DurableSendLedger(file);
+    const results = await Promise.all([
+      ledger.begin('send\\0user\\0same-key-123', 'fp'),
+      ledger.begin('send\\0user\\0same-key-123', 'fp'),
+      ledger.begin('send\\0user\\0same-key-123', 'fp')
+    ]);
+    assert.equal(results.filter(result => result.kind === 'started').length, 1);
+    assert.equal(results.filter(result => result.kind === 'pending').length, 2);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('falha ao persistir begin não deixa chave fantasma na memória', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-send-ledger-'));
+  const dir = path.join(root, 'data');
+  fs.mkdirSync(dir);
+  const file = path.join(dir, 'send-ledger.json');
+  try {
+    const ledger = new DurableSendLedger(file);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.writeFileSync(dir, 'não é uma pasta');
+    await assert.rejects(() => ledger.begin('send\\0user\\0ghost-key-123', 'fp'));
+    fs.rmSync(dir, { force: true });
+    fs.mkdirSync(dir);
+    assert.equal((await ledger.begin('send\\0user\\0ghost-key-123', 'fp')).kind, 'started');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
