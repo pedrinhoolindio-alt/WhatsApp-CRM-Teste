@@ -31,6 +31,8 @@ export type StoredMessage = {
   /** F1.7: último status de entrega conhecido (só avança; ver src/whatsapp/contact-sync.ts). */
   deliveryStatus?: DeliveryStatusName;
   deliveryErrorCode?: string;
+  /** Reações do WhatsApp sobre esta mensagem: uma do cliente e uma da equipe, no máximo. */
+  reactions?: Array<{ fromMe: boolean; emoji: string }>;
 };
 
 export type DeliveryStatusName = 'failed' | 'pending' | 'sent' | 'delivered' | 'read' | 'played';

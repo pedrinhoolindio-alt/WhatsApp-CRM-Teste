@@ -33,6 +33,7 @@
     "@whiskeysockets/baileys": "7.0.0-rc14",
     "cors": "^2.8.5",
     "express": "^4.21.2",
+    "gsap": "^3.15.1",
     "lucide-react": "^0.468.0",
     "pino": "^9.6.0",
     "qrcode": "^1.5.4",

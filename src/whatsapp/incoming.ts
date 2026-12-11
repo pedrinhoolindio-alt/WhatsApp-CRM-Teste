@@ -10,7 +10,7 @@ import { trackPartialFile, MEDIA_DIR_MODE, MEDIA_FILE_MODE } from '../crm/media-
 import type { OutgoingMediaRegistry } from '../crm/outgoing-media.js';
 import { takeEarlyStatus } from './early-status.js';
 import { createConversationAliases, resolveConversationId, type ConversationAliases } from './conversation-identity.js';
-import { phoneFromJid, formatTime, messageTimestampMs, extractText, getIncomingMediaDescriptor, toPublicMediaAttachment, isViewOnceMessage, isEphemeralMessage } from './messages.js';
+import { phoneFromJid, formatTime, messageTimestampMs, extractText, getIncomingMediaDescriptor, toPublicMediaAttachment, isViewOnceMessage, isEphemeralMessage, isOwnChat, getReaction, applyReaction } from './messages.js';
 
 export type IncomingDeps = {
   mediaDir: string;
@@ -157,7 +157,20 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
       const chatId = resolveConversationId({ jid, alternateJid, phone }, conversations, conversationAliases);
       if (chatId !== jid) conversationAliases.link(jid, chatId);
       if (alternateJid && alternateJid !== chatId) conversationAliases.link(alternateJid, chatId);
+      // Conversa do próprio número ("Mensagem para mim"): nunca vira atendimento.
+      if (isOwnChat([jid, alternateJid, chatId], currentSocket?.user)) return;
       const existingConversation = conversations.get(chatId);
+      // Reação (👍 etc.): vai para cima da mensagem reagida, como no WhatsApp. Não é mensagem
+      // nova: não conta como não lida, não abre fila e não mexe nos relógios de SLA.
+      const reaction = getReaction(item);
+      if (reaction) {
+        const target = reaction.targetId ? existingConversation?.messages.find(saved => saved.id === reaction.targetId) : undefined;
+        if (!target) return;
+        const reactions = applyReaction(target.reactions, Boolean(item.key.fromMe), reaction.emoji);
+        if (reactions.length) target.reactions = reactions; else delete target.reactions;
+        emitConversationEvent('whatsapp:message-updated', { chatId, id: target.id, reactions }, chatId);
+        return;
+      }
       // 'append' traz mensagens sincronizadas (inclusive as enviadas pelo celular ou durante uma
       // reconexão). Histórico antigo de contatos novos continua fora; numa conversa que já está
       // no CRM, aceita o que for das últimas 24 horas, para não perder mensagens enviadas.
