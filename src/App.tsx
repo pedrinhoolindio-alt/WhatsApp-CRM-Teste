@@ -190,6 +190,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const kanbanReturnRef = useRef<{ scrollLeft: number; scrollTop: number } | null>(null);
   const avatarLoadedRef = useRef<Set<string>>(new Set());
   const [avatarByConversation, setAvatarByConversation] = useState<Record<string, string | null>>({});
+  const [cameFromKanban, setCameFromKanban] = useState(false);
   const [contactsList, setContactsList] = useState<Contact[]>([]);
   const [selectedClient, setSelectedClient] = useState<Contact | null>(null);
   const [teamMembers, setTeamMembers] = useState<Array<{id:string;name:string}>>([]);
@@ -246,6 +247,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   }
   function navigateModule(module: typeof activeModule) {
     if (!moduleAllowed(user, module)) return;
+    setCameFromKanban(false);
+    kanbanReturnRef.current = null;
     setActiveModule(module);
     setSelectedClient(null);
     if (module === 'inbox') setInboxView('queue');
@@ -255,6 +258,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   function openFromKanban(id: string) {
     const board = kanbanBoardRef.current;
     kanbanReturnRef.current = { scrollLeft: board?.scrollLeft ?? 0, scrollTop: board?.scrollTop ?? 0 };
+    setCameFromKanban(true);
     setShowKanban(false);
     setShowContacts(false);
     setActiveModule('inbox');
@@ -265,6 +269,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   function returnToKanban() {
     setCopilotOpen(false);
     setDetailsOpen(false);
+    setCameFromKanban(false);
     setShowContacts(false);
     setShowKanban(true);
     setActiveModule('kanban');
@@ -928,7 +933,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 
           <div className="chat-panel">
             {active?.preview ? <div className="no-chat"><MessageCircle size={44}/><h3>{active.name}</h3><p>Conversa na fila de espera. As mensagens aparecem depois que alguém assumir o atendimento.</p>{can('queue.claim') && <button className="tag-add" type="button" onClick={() => claimActiveConversation()} disabled={assignmentBusy}>Assumir atendimento</button>}</div> : active ? <>
-              <div className="chat-header">{avatarByConversation[active.id] ? <img className="avatar contact-avatar" src={avatarByConversation[active.id] || undefined} alt={'Foto de ' + active.name} referrerPolicy="no-referrer" onError={() => setAvatarByConversation(prev => ({ ...prev, [active.id]: null }))}/> : <div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div>}<div className="chat-person">{kanbanReturnRef.current && <button type="button" className="chat-back-kanban" onClick={returnToKanban} title="Voltar ao Kanban">← Voltar ao Kanban</button>}<b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions"><button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
+              <div className="chat-header">{avatarByConversation[active.id] ? <img className="avatar contact-avatar" src={avatarByConversation[active.id] || undefined} alt={'Foto de ' + active.name} referrerPolicy="no-referrer" onError={() => setAvatarByConversation(prev => ({ ...prev, [active.id]: null }))}/> : <div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div>}<div className="chat-person">{cameFromKanban && <button type="button" className="chat-back-kanban" onClick={returnToKanban} title="Voltar ao Kanban">← Voltar ao Kanban</button>}<b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions"><button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
               <button type="button" className="copilot-fab" title="Abrir Copiloto do atendente" aria-label="Abrir Copiloto do atendente" aria-expanded={copilotOpen} onClick={() => setCopilotOpen(value => !value)}><Zap size={20}/><span className="copilot-fab-indicator"/></button>
               {copilotOpen && <div className="copilot-popover"><div className="copilot-popover-head"><b>Copiloto do atendente</b><button type="button" onClick={() => setCopilotOpen(false)} aria-label="Fechar copiloto">×</button></div><CopilotPanel conversationId={active?.id} disabled={!active || Boolean(active.preview)} hasTextMessages={Boolean(active?.messages.some(item => item.text.trim()))} socket={socket} onUseSuggestion={value => { setMessage(value); setCopilotOpen(false); }}/></div>}
               <div className="messages-area">
