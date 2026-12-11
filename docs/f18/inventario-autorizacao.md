@@ -54,6 +54,9 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | PUT | /api/contacts/:id | sessão; id precisa ser contato, conversa ou endereço PN/LID (404) | routes/contacts.ts |
 | POST | /api/messages/send | sessão; jid precisa ser válido (422) e do CRM (403); `to` de outra conversa 409 | routes/messages.ts |
 | POST | /api/messages/send-media | sessão; mesmas regras de destino | routes/messages.ts |
+| POST | /api/messages/send-intents/resolve | sessão; só as próprias chaves de envio incerto; auditada | routes/messages.ts |
+| GET | /api/admin/send-intents | admin (403 para outra sessão); pendentes sem conteúdo da mensagem | routes/messages.ts |
+| POST | /api/admin/send-intents/:id/resolve | admin; auditada | routes/messages.ts |
 | GET | /api/admin/users | sessão + admin (403 e auditoria para outra sessão) | src/accounts/routes.ts |
 | POST | /api/admin/users | admin + confirmação de senha e TOTP; auditada | src/accounts/routes.ts |
 | PUT | /api/admin/users/:id/name | admin; auditada | src/accounts/routes.ts |
@@ -160,6 +163,7 @@ nome de arquivo, senha, token, cookie ou QR.
 | POST /api/conversations/:id/status | conversations.status | sim | statusBefore/After, assignedBefore/After |
 | POST /api/messages/send | messages.send | sim, depois de conferir o acesso | messageId |
 | POST /api/messages/send-media | messages.send_media | sim, antes de gravar o arquivo | kind, messageId |
+| POST /api/messages/send-intents/resolve e /api/admin/send-intents/:id/resolve | messages.resolve_send | sim (503 sem ela; nada muda) | decision, scope, mediaRemoved |
 | POST /api/whatsapp/connect | whatsapp.connect | sim | code em erro (session_locked, start_failed) |
 | POST /api/whatsapp/disconnect | whatsapp.disconnect | sim | code logout_failed se o logout falhar |
 | Recusas de escopo (404/403 em conversa, anexo ou contato que existe) | access.denied | não (uma linha) | route |

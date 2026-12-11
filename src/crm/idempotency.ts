@@ -23,7 +23,11 @@
 import { createHash } from 'crypto';
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import { currentUser } from '../auth.js';
-import type { DurableSendLedger } from './durable-send-ledger.js';
+import { LedgerOwnerLimitError, type DurableSendLedger } from './durable-send-ledger.js';
+import { newOutgoingMessageId } from './outgoing-media.js';
+
+/** Código das respostas de resultado incerto: o navegador abre a conferência em vez de um erro comum. */
+export const SEND_UNCERTAIN = 'send_uncertain';
 
 export const IDEMPOTENCY_TTL_MS = 10 * 60_000;
 export const IDEMPOTENCY_MAX_ENTRIES = 1_000;
@@ -114,7 +118,14 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
 
     if (ledger) {
       try {
-        const durable = await ledger.begin(cacheKey, print);
+        // O id da mensagem é escolhido antes do envio e gravado com a intenção: o eco do
+        // WhatsApp com esse id conclui a intenção pendente (confirmEcho), mesmo após reinício.
+        const messageId = newOutgoingMessageId();
+        const durable = await ledger.begin(cacheKey, print, { owner: user?.id ?? '', messageId });
+        if (durable.kind === 'started') {
+          res.locals.outgoingMessageId = messageId;
+          res.locals.idempotencyLedgerKey = { key: cacheKey, fingerprint: print };
+        }
         if (durable.kind === 'conflict') {
           cache.entries.delete(cacheKey);
           entry.expiresAt = 0;
@@ -125,7 +136,7 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
           cache.entries.delete(cacheKey);
           entry.expiresAt = 0;
           settle(null);
-          return res.status(409).json({ error: 'O resultado do envio anterior é incerto. Confira a conversa no WhatsApp antes de tentar novamente; o CRM não repetirá o envio automaticamente.' });
+          return res.status(409).json({ error: 'O resultado do envio anterior é incerto. Confira a conversa no WhatsApp antes de tentar novamente; o CRM não repetirá o envio automaticamente.', code: SEND_UNCERTAIN, scope, key });
         }
         if (durable.kind === 'completed') {
           const result = durable.entry.result!;
@@ -140,6 +151,9 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
         if (cache.entries.get(cacheKey) === entry) cache.entries.delete(cacheKey);
         entry.expiresAt = 0;
         settle(null);
+        if (error instanceof LedgerOwnerLimitError) {
+          return res.status(429).json({ error: error.message, code: 'send_uncertain_limit' });
+        }
         console.error('[CRM][send-ledger] Não foi possível reservar a chave de envio:', error);
         res.set('Retry-After', '5');
         return res.status(503).json({ error: 'Não foi possível registrar a intenção de envio com segurança. Nenhuma mensagem foi enviada.' });
@@ -170,7 +184,7 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
               entry.expiresAt = 0;
               settle(null);
               res.statusCode = 502;
-              json({ error: 'O envio pode ter sido realizado, mas não foi possível confirmar seu registro. Confira a conversa no WhatsApp antes de tentar novamente.' });
+              json({ error: 'O envio pode ter sido realizado, mas não foi possível confirmar seu registro. Confira a conversa no WhatsApp antes de tentar novamente.', code: SEND_UNCERTAIN, scope, key });
             }
           })();
           return res;

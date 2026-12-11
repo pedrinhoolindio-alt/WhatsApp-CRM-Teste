@@ -33,9 +33,17 @@ export type IncomingDeps = {
   recordCustomerMessage?: (conversationId: string, at: string) => void;
   /** Encaminha somente texto novo recebido do cliente para o Copiloto, se habilitado. */
   onCustomerText?: (conversationId: string, text: string) => void;
+  /**
+   * PR #141 (R-2/R-5): livro durável dos envios. O eco de uma mensagem do próprio CRM prova que
+   * o envio aconteceu: conclui a intenção pendente e reaproveita o anexo preservado dela.
+   */
+  sendLedger?: {
+    pendingByMessageId(messageId: string): { entry: { mediaIds?: string[] } } | null;
+    confirmEcho(messageId: string): Promise<unknown>;
+  };
 };
 
-export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations, processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases = createConversationAliases(), recordQueueEntry, recordCustomerMessage, onCustomerText }: IncomingDeps) {
+export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations, processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases = createConversationAliases(), recordQueueEntry, recordCustomerMessage, onCustomerText, sendLedger }: IncomingDeps) {
   async function downloadIncomingAttachment(message: any, currentSocket: any): Promise<PublicMediaAttachment | undefined> {
     const descriptor = getIncomingMediaDescriptor(message);
     if (!descriptor) return undefined;
@@ -146,6 +154,11 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
     processingIncomingMessageIds.add(processingKey);
 
     try {
+      // Eco de um envio cujo resultado ficou incerto: o WhatsApp aceitou a mensagem.
+      const echoIntent = item.key.fromMe ? sendLedger?.pendingByMessageId(messageId) ?? null : null;
+      if (echoIntent) {
+        void sendLedger!.confirmEcho(messageId).catch(error => console.error('[CRM][send-ledger] Eco recebido, mas não foi possível concluir a intenção:', error));
+      }
       const viewOnce = isViewOnceMessage(item);
       const ephemeral = isEphemeralMessage(item);
       const detectedMedia = viewOnce ? null : getIncomingMediaDescriptor(item);
@@ -246,7 +259,8 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
 
       // F1.7: eco de um arquivo que o próprio CRM enviou. O arquivo já está salvo e no índice;
       // liga a mensagem a ele em vez de baixar uma segunda cópia.
-      const sentMedia = item.key.fromMe ? outgoingMedia?.take(messageId) : undefined;
+      const preservedId = echoIntent?.entry.mediaIds?.[0];
+      const sentMedia = item.key.fromMe ? (outgoingMedia?.take(messageId) ?? (preservedId ? mediaFiles.get(preservedId) : undefined)) : undefined;
       if (sentMedia && mediaFiles.get(sentMedia.id) === sentMedia) {
         const savedMessage = conversation.messages.find(saved => saved.id === messageId);
         if (!savedMessage) return;

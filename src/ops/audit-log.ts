@@ -42,6 +42,8 @@ export const AUDIT_ACTIONS = [
   'conversations.observations.update',
   'messages.send',
   'messages.send_media',
+  // PR #141 (R-2): decisão explícita sobre um envio de resultado incerto.
+  'messages.resolve_send',
   'whatsapp.connect',
   'whatsapp.disconnect',
   'access.denied',
@@ -64,7 +66,7 @@ export const AUDIT_ACTIONS = [
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 /** Campos de detalhe permitidos. Qualquer outro é descartado antes de gravar. */
-const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched', 'characters', 'changed', 'stageBefore', 'stageAfter', 'ownerBefore', 'ownerAfter', 'done']);
+const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched', 'characters', 'changed', 'stageBefore', 'stageAfter', 'ownerBefore', 'ownerAfter', 'done', 'decision', 'scope', 'mediaRemoved']);
 
 export type AuditEvent = {
   id: string;

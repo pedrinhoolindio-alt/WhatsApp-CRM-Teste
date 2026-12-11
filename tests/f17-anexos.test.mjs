@@ -15,6 +15,7 @@ import { auditMediaStore, unreferencedMedia, ensureMediaDirPrivate, MediaDirUnsa
 import { createIncomingHandlers } from '../src/whatsapp/incoming.ts';
 import { messageRoutes } from '../src/crm/routes/messages.ts';
 import { upsertContactIn } from '../src/crm/stores.ts';
+import { DurableSendLedger } from '../src/crm/durable-send-ledger.ts';
 import { startServer, json } from './helpers/server.mjs';
 
 const JID = '5585999990001@s.whatsapp.net';
@@ -63,7 +64,7 @@ describe('F1.7 — registro de anexos enviados', () => {
   });
 });
 
-function incomingEnv(outgoingMedia) {
+function incomingEnv(outgoingMedia, sendLedger) {
   const dir = tmp();
   const conversations = new Map(); const contacts = new Map(); const mediaFiles = new Map();
   const events = []; let downloads = 0;
@@ -75,7 +76,8 @@ function incomingEnv(outgoingMedia) {
     emitConversationEvent: (event, payload) => events.push({ event, payload }),
     downloadMediaMessage: async () => { downloads++; return Readable.from([Buffer.from('jpeg')]); },
     baileysLogger: {},
-    outgoingMedia
+    outgoingMedia,
+    sendLedger
   });
   return { ...handlers, dir, conversations, mediaFiles, events, downloads: () => downloads };
 }
@@ -122,6 +124,28 @@ describe('F1.7 — eco do próprio envio no recebimento', () => {
       for (const file of fs.readdirSync(path.join(env.dir, 'media'))) assert.equal(modeOf(path.join(env.dir, 'media', file)), MEDIA_FILE_MODE);
       assert.equal(modeOf(path.join(env.dir, 'media')), 0o700);
     } finally { fs.rmSync(env.dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('PR #141 (R-2/R-5) — eco tardio de um envio incerto', () => {
+  test('o eco conclui a intenção pendente e reaproveita o anexo preservado, mesmo sem o vínculo em memória', async () => {
+    const registry = createOutgoingMediaRegistry(); // vazio: o vínculo de 10 min já expirou
+    const ledgerDir = tmp();
+    const ledger = new DurableSendLedger(path.join(ledgerDir, 'send-ledger.json'));
+    const env = incomingEnv(registry, ledger);
+    try {
+      const key = 'send-media\u0000ana\u0000chave-eco-tardio';
+      await ledger.begin(key, 'fp', { owner: 'ana', messageId: '3EB0CC' });
+      await ledger.attachMedia(key, 'fp', ID_A);
+      env.mediaFiles.set(ID_A, entry(ID_A, 'abc'));
+      await env.processIncomingMessage(ownImage('3EB0CC'), 'notify', {});
+      assert.equal(env.downloads(), 0, 'não baixa uma segunda cópia');
+      assert.equal(env.conversations.get(JID).messages[0].attachment.id, ID_A, 'a mensagem usa o anexo preservado');
+      for (let i = 0; i < 50 && ledger.stats().pending; i++) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(ledger.stats().pending, 0, 'a intenção pendente foi concluída pelo eco');
+      const replay = await new DurableSendLedger(path.join(ledgerDir, 'send-ledger.json')).begin(key, 'fp');
+      assert.equal(replay.kind, 'completed', 'a conclusão é durável: a mesma chave não reenvia');
+    } finally { fs.rmSync(env.dir, { recursive: true, force: true }); fs.rmSync(ledgerDir, { recursive: true, force: true }); }
   });
 });
 
