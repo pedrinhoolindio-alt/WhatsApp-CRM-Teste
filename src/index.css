@@ -864,3 +864,10 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .close-dialog-actions button{padding:8px 14px;border-radius:8px;border:1px solid var(--line,#ccc);background:transparent;color:inherit;cursor:pointer}
 .close-dialog-actions button.danger{background:#dc2626;border-color:#dc2626;color:#fff}
 .close-dialog-actions button:disabled{opacity:.5;cursor:not-allowed}
+
+/* Copiloto: botão no topo da conversa (não cobre mais o Enviar) e painel lateral à direita,
+   entre o cabeçalho e a caixa de digitar, sem esconder a mensagem que se está escrevendo. */
+.chat-actions .chat-copilot-button{width:auto;display:inline-flex;align-items:center;gap:5px;padding:0 11px;font-size:13px;font-weight:600}
+.chat-actions .chat-copilot-button.active{color:#fff;background:var(--primary);border-color:var(--primary)}
+.chat-panel .copilot-popover{top:61px;bottom:64px;right:0;width:min(380px,92%);max-height:none;border-radius:0;border-left:1px solid var(--line);box-shadow:-12px 0 30px rgba(11,29,63,.18);animation:copilot-slide .18s ease-out}
+@keyframes copilot-slide{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}
