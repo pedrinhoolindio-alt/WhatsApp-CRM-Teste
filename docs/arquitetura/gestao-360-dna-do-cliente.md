@@ -561,3 +561,137 @@ A fase 360.1 não começa até que estejam aprovados:
 - ADR de persistência com plano de backup, restauração e migração.
 
 **Status:** contratos especificados para revisão. Esta atualização continua sendo documentação; não cria tabelas, rotas, chaves, integrações, dados reais ou deploy.
+
+## 21. BI integrado permanentemente à Visão 360º
+
+### 21.1 Princípio de navegação e contexto
+
+O BI é uma capacidade permanente da Gestão 360º, não um módulo independente nem uma área que retire o usuário do contexto do cliente ou da operação. A entrada principal permanece a Visão 360º. Indicadores, análises e relatórios são apresentados como uma camada integrada dessa visão, respeitando o contexto selecionado (cliente, equipe, período, canal, produto/serviço ou operação).
+
+A Visão 360º deve oferecer:
+- resumo contextual do cliente e do relacionamento;
+- indicadores individuais relevantes quando houver dados e autorização;
+- visão agregada da operação, equipe e organização conforme permissões;
+- acesso ao detalhe de origem de cada indicador, sem expor registros fora do escopo;
+- retorno ao contexto anterior após abrir um detalhe ou relatório.
+
+Não criar navegação que transforme o BI em destino separado da Visão 360º. Uma rota técnica própria poderá existir, mas deve preservar o contexto, as permissões e a navegação de retorno.
+
+### 21.2 Painel executivo configurável
+
+O painel deve permitir ao usuário autorizado:
+- escolher KPIs de um catálogo aprovado;
+- adicionar, remover, reordenar e redimensionar cartões;
+- configurar período, comparação e filtros disponíveis;
+- salvar visualizações pessoais e, quando autorizado, compartilhadas;
+- restaurar uma configuração padrão;
+- visualizar definição, fórmula, unidade, período, atualização e fonte de cada KPI.
+
+A configuração de um painel não altera a definição oficial do indicador. KPIs oficiais devem ter fórmula versionada e governada; cálculos ad hoc devem ser identificados como personalizados.
+
+### 21.3 Catálogo e contrato dos KPIs
+
+Cada KPI deve declarar, no mínimo:
+- identificador estável e nome;
+- descrição e finalidade;
+- fórmula e versão;
+- entidade/fato de origem;
+- dimensões e filtros suportados;
+- unidade, formato e regra de arredondamento;
+- granularidade temporal e fuso horário;
+- regra para valores ausentes, cancelamentos e duplicidades;
+- permissões necessárias;
+- instante da última atualização e eventual atraso conhecido.
+
+Não apresentar números sem fonte ou fórmula identificável. Quando os dados não forem suficientes, mostrar indisponível ou cobertura parcial, nunca preencher lacunas com estimativas silenciosas.
+
+### 21.4 Dimensões e cruzamentos
+
+Os relatórios poderão cruzar dimensões disponíveis e autorizadas, por exemplo:
+- período e calendário;
+- canal de entrada e canal de atendimento;
+- equipe e atendente;
+- produto, serviço ou categoria;
+- etapa e resultado da oportunidade;
+- origem/campanha, quando houver base legítima e dados confiáveis;
+- tipo de evento e etapa do relacionamento.
+
+A combinação só é permitida quando as fontes compartilham granularidade e chaves compatíveis. O sistema deve alertar sobre incompatibilidade, risco de dupla contagem ou cobertura incompleta. Não somar métricas de naturezas diferentes nem inferir causalidade a partir de correlação.
+
+### 21.5 Relatórios personalizados
+
+O construtor de relatórios deve permitir selecionar KPIs do catálogo, dimensões, filtros, período, agrupamento, ordenação e visualização (tabela ou gráfico compatível). Deve oferecer prévia antes de salvar, nome e descrição, duplicação, edição e exclusão conforme autorização.
+
+Relatórios salvos devem registrar:
+- proprietário e escopo de compartilhamento;
+- definição/versionamento dos KPIs;
+- dimensões, filtros e intervalo relativo ou fixo;
+- data de criação e última alteração;
+- versão do contrato de relatório.
+
+Relatórios compartilhados não ampliam o acesso aos dados: cada execução recalcula o resultado com as permissões atuais de quem consulta. Exportação fica desabilitada até existir permissão específica, auditoria e política aprovada.
+
+### 21.6 Comparações, metas e tendências
+
+Comparações entre períodos devem explicitar intervalo, calendário, fuso horário e método de comparação. Metas devem ter responsável, período de vigência, unidade, origem e histórico de alterações. Indicadores sem meta configurada não devem receber metas presumidas.
+
+Tendências e alertas devem mostrar o período analisado, volume de dados, critério e limitações. Não afirmar que uma ação causou determinado resultado sem desenho analítico que sustente causalidade.
+
+### 21.7 Rastreabilidade e detalhamento
+
+Todo cartão, célula ou ponto de gráfico deve permitir, quando autorizado, abrir os registros que compõem o resultado. O detalhe deve manter os filtros aplicados e mostrar a origem dos dados. A soma do detalhe deve reconciliar com o agregado segundo a mesma fórmula, período e regras de exclusão.
+
+O detalhamento respeita as permissões do usuário no momento da consulta. Agregados também devem aplicar proteção contra exposição indireta de pessoas em grupos pequenos, conforme política de privacidade a aprovar. Não disponibilizar exportação ou drill-down como atalho para contornar restrições de acesso.
+
+### 21.8 Governança, desempenho e atualização
+
+- Consultas analíticas não devem bloquear operações de atendimento ou envio de mensagens.
+- O desenho deve prever agregações/cache quando necessário, com indicação da data de atualização.
+- Atualização atrasada, falha de fonte ou divergência deve ser visível no painel.
+- Consultas devem ter limites de período, paginação e proteção contra custo excessivo.
+- Definições de KPI e relatórios devem ser auditáveis e versionadas.
+- A camada analítica deve consumir contratos/repositórios, sem acoplamento à tecnologia de persistência escolhida.
+- Dados pessoais devem ser minimizados; painéis agregados são o padrão para visão gerencial.
+
+### 21.9 Permissões do BI
+
+As permissões propostas (ainda não existentes) devem distinguir:
+- visualizar painéis e KPIs no próprio escopo;
+- consultar dados agregados organizacionais;
+- criar e editar painéis pessoais;
+- compartilhar painéis e relatórios;
+- administrar catálogo e fórmulas oficiais;
+- consultar detalhes de origem;
+- exportar relatórios.
+
+Nenhuma permissão deve ser inferida de acesso a conversas. A implementação depende de mapeamento explícito no ADR-002, testes de API e Socket.IO e verificação de não vazamento por agregados, filtros, contagens e exportações. Até essa aprovação, BI funcional com dados reais e exportação permanece bloqueado.
+
+### 21.10 Critérios de aceite do BI integrado
+
+- BI acessível dentro da Visão 360º, preservando contexto e retorno;
+- painel configurável sem alterar fórmulas oficiais;
+- catálogo com fórmula, versão, fonte, unidade e atualização;
+- relatórios personalizados com filtros e cruzamentos válidos;
+- incompatibilidades e dupla contagem sinalizadas;
+- comparação de períodos e metas com regras explícitas;
+- drill-down reconciliável e autorizado;
+- relatórios compartilhados recalculados sob permissões atuais;
+- dados ausentes, atrasados ou parciais identificados;
+- testes de autorização e privacidade cobrindo agregados e detalhes;
+- consultas analíticas isoladas das operações transacionais;
+- nenhuma exportação habilitada antes da permissão e auditoria específicas.
+
+### 21.11 Fases analíticas propostas
+
+| Fase | Entrega | Dependência |
+|---|---|---|
+| BI.0 | inventário das fontes, definições e qualidade dos indicadores atuais | leitura do código e dos dados disponíveis |
+| BI.1 | catálogo versionado de KPIs e contratos de consulta | BI.0 e governança aprovada |
+| BI.2 | painel integrado à Visão 360º com KPIs autorizados | permissões e fonte validada |
+| BI.3 | filtros, dimensões e comparações | granularidade e reconciliação testadas |
+| BI.4 | construtor e salvamento de relatórios | compartilhamento e escopo aprovados |
+| BI.5 | drill-down, metas e exportação controlada | auditoria, privacidade e permissão específica |
+
+As fases BI não substituem nem antecipam os bloqueios de identidade, persistência, privacidade e permissões descritos neste documento. O inventário BI.0 pode ser realizado sem persistir dados pessoais novos; as fases funcionais dependem das aprovações correspondentes.
+
+**Regra permanente:** qualquer indicador ou relatório relacionado ao cliente ou à operação deve permanecer acessível no contexto da Visão 360º. O BI complementa a visão; nunca a substitui.
