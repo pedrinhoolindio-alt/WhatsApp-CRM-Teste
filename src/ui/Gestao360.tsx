@@ -31,6 +31,7 @@ const EXEC_KEY = 'pulse.bi.exec.v1';
 const REPORTS_KEY = 'pulse.bi.reports.v1';
 const DEFAULT_EXEC = ['leads', 'matriculas', 'conversao', 'primeira_resposta', 'atendimentos', 'tarefas_atrasadas'];
 const DEFAULT_BI = ['leads', 'matriculas', 'conversao'];
+const PERIOD_SHORT: Record<BiPeriod, string> = { '7d': '7 dias', '30d': '30 dias', '90d': '90 dias', mes: 'Este mês', ano: 'Este ano', tudo: 'Tudo' };
 
 async function readJson(path: string) {
   const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store' });
@@ -66,6 +67,7 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   const [notice, setNotice] = useState('');
   const [drill, setDrill] = useState<Drill | null>(null);
   const [openFormula, setOpenFormula] = useState<string | null>(null);
+  const [trendHover, setTrendHover] = useState<number | null>(null);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [printing, setPrinting] = useState(false);
@@ -220,62 +222,98 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   // ------------------------------------------------------------ peças visuais
   function deltaLine(kpi: BiKpi) {
     const d = compareKpi(kpi, data, range, filters, now);
-    if (kpi.snapshot) return <small className="bi-delta neutral"><Info size={14} aria-hidden/> Posição atual</small>;
-    if (d.trend === 'none') return <small className="bi-delta neutral">Sem base para comparar</small>;
+    if (kpi.snapshot) return <span className="bi-delta neutral">Posição agora</span>;
+    if (d.trend === 'none') return <span className="bi-delta neutral">Sem base de comparação</span>;
     const Icon = d.trend === 'up' ? ArrowUp : d.trend === 'down' ? ArrowDown : Equal;
     const tone = d.good === null ? 'neutral' : d.good ? 'good' : 'bad';
-    const word = d.good === null ? '' : d.good ? ' · melhor' : ' · pior';
-    return <small className={'bi-delta ' + tone}><Icon size={14} aria-hidden/>{formatDelta(kpi, d)}{word}</small>;
+    const main = formatDelta(kpi, d).replace(' vs. período anterior', '');
+    return <span className={'bi-delta ' + tone}>
+      <span className="bi-delta-chip"><Icon size={13} strokeWidth={2.6} aria-hidden/>{main}</span>
+      <span className="bi-delta-text">{d.good === null ? 'vs. período anterior' : d.good ? 'melhor que o anterior' : 'pior que o anterior'}</span>
+    </span>;
   }
   function formulaBox(kpi: BiKpi) {
     return <div className="bi-formula" role="note">
-      <p><b>O que é:</b> {kpi.description}</p>
-      <p><b>Como é calculado:</b> {kpi.formula}</p>
-      <p><b>Fonte:</b> {SOURCE_LABEL[kpi.source]} · <b>Versão:</b> {kpi.version} · <b>Atualizado:</b> {loadedAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</p>
+      <p><b>O que é.</b> {kpi.description}</p>
+      <p><b>Cálculo.</b> {kpi.formula}</p>
+      <p className="bi-formula-meta">{SOURCE_LABEL[kpi.source]} · versão {kpi.version} · atualizado às {loadedAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</p>
     </div>;
+  }
+  function sparkline(kpi: BiKpi) {
+    if (kpi.snapshot) return null;
+    const pts = weeklySeries(kpi, data, filters, now).map(w => w.result.value);
+    const vals = pts.map(v => v ?? 0);
+    const max = Math.max(...vals), min = Math.min(...vals);
+    const W = 120, H = 36, span = max - min || 1;
+    const xy = vals.map((v, i) => [i * (W / (vals.length - 1)), H - 4 - ((v - min) / span) * (H - 8)]);
+    const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+    const area = `${line} L${W},${H} L0,${H} Z`;
+    const last = xy[xy.length - 1];
+    return <svg className="bi-spark" viewBox={`0 0 ${W} ${H}`} aria-hidden focusable="false">
+      <path d={area} className="bi-spark-area"/><path d={line} className="bi-spark-line"/><circle cx={last[0]} cy={last[1]} r={3} className="bi-spark-dot"/>
+    </svg>;
   }
   function kpiTile(kpi: BiKpi) {
     const r = computeKpi(kpi, data, range, filters, now);
     const open = openFormula === kpi.id;
     return <article className="bi-tile" key={kpi.id}>
       <div className="bi-tile-head"><span>{kpi.label}</span>
-        <button type="button" className="bi-icon-btn" aria-expanded={open} aria-label={`Como é calculado: ${kpi.label}`} onClick={() => setOpenFormula(open ? null : kpi.id)}><Info size={16}/></button>
+        <button type="button" className="bi-icon-btn ghost" aria-expanded={open} aria-label={`Como é calculado: ${kpi.label}`} onClick={() => setOpenFormula(open ? null : kpi.id)}><Info size={15}/></button>
       </div>
-      {r.notApplicable ? <><strong className="bi-na">Não se aplica</strong><small className="bi-delta neutral">{r.notApplicable}</small></> : <>
-        <button type="button" className="bi-tile-value" onClick={() => openDrill(kpi.label, kpi, r.rows, `${periodLabel} · ${filterText}`)} aria-label={`${kpi.label}: ${formatValue(kpi, r.value)}. Ver os ${r.rows.length} registros`}>
-          <strong>{formatValue(kpi, r.value)}</strong>
-        </button>
+      {r.notApplicable ? <><strong className="bi-na">Não se aplica</strong><span className="bi-base">{r.notApplicable}</span></> : <>
+        <div className="bi-tile-body">
+          <button type="button" className="bi-tile-value" onClick={() => openDrill(kpi.label, kpi, r.rows, `${periodLabel} · ${filterText}`)} aria-label={`${kpi.label}: ${formatValue(kpi, r.value)}. Ver os ${r.rows.length} registros`}>
+            <strong>{formatValue(kpi, r.value)}</strong>
+          </button>
+          {sparkline(kpi)}
+        </div>
         {deltaLine(kpi)}
-        <small className="bi-base">{kpi.aggregate === 'ratio' ? `${r.numerator} de ${r.denominator}` : kpi.aggregate === 'avg' ? `${r.denominator} conversas com resposta` : `${r.rows.length} registros`} · ver detalhe</small>
+        <span className="bi-base">{kpi.aggregate === 'ratio' ? `${r.numerator} de ${r.denominator} leads` : kpi.aggregate === 'avg' ? `${r.denominator} conversas com resposta` : `${r.rows.length} registros`}</span>
       </>}
       {open && formulaBox(kpi)}
     </article>;
   }
 
+  function niceMax(v: number) {
+    if (v <= 5) return 5;
+    const p = Math.pow(10, Math.floor(Math.log10(v)));
+    const n = v / p;
+    return (n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+  }
   function trendChart() {
     if (trendKpi.snapshot) return <p className="bi-empty">“{trendKpi.label}” é posição atual e não tem tendência semanal.</p>;
     const values = trend.map(t => t.result.value);
-    const max = Math.max(1, ...values.map(v => v ?? 0));
-    const W = 640, H = 220, pad = 28, bw = (W - pad * 2) / trend.length;
+    const top = trendKpi.unit === 'percent' ? 100 : niceMax(Math.max(1, ...values.map(v => v ?? 0)));
+    const W = 680, H = 330, L = 44, R = 12, T = 14, B = 30;
+    const iw = W - L - R, ih = H - T - B, bw = iw / trend.length;
+    const ticks = [0, 0.2, 0.4, 0.6, 0.8, 1].map(f => f * top);
+    const y = (v: number) => T + ih - (v / top) * ih;
+    const hoverIdx = trendHover;
     return <figure className="bi-chart">
-      <svg viewBox={`0 0 ${W} ${H + 34}`} role="img" aria-label={`${trendKpi.label} por semana, últimas 8 semanas`}>
-        <line x1={pad} x2={W - pad} y1={H} y2={H} className="bi-axis"/>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${trendKpi.label} por semana nas últimas 8 semanas`}>
+        {ticks.map(t => <g key={t}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} className={t === 0 ? 'bi-axis' : 'bi-grid'}/>
+          <text x={L - 8} y={y(t) + 4} textAnchor="end" className="bi-tick">{trendKpi.unit === 'minutes' ? Math.round(t) : trendKpi.unit === 'percent' ? `${Math.round(t)}%` : new Intl.NumberFormat('pt-BR', { notation: 'compact' }).format(t)}</text></g>)}
         {trend.map((t, i) => {
           const v = t.result.value;
-          const h = v === null ? 0 : Math.max(2, (v / max) * (H - 36));
-          const x = pad + i * bw + bw * 0.18, w = bw * 0.64;
-          return <g key={t.start} className="bi-col" tabIndex={0} role="button" aria-label={`Semana de ${t.label}: ${formatValue(trendKpi, v)}. Ver registros`}
-            onClick={() => openDrill(`${trendKpi.label} · semana de ${t.label}`, trendKpi, t.result.rows, filterText)}
-            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDrill(`${trendKpi.label} · semana de ${t.label}`, trendKpi, t.result.rows, filterText); } }}>
-            <title>{`Semana de ${t.label}: ${formatValue(trendKpi, v)}`}</title>
-            <rect x={pad + i * bw} y={0} width={bw} height={H} className="bi-hit"/>
-            {v !== null && <rect x={x} y={H - h} width={w} height={h} rx={4} className="bi-bar"/>}
-            <text x={x + w / 2} y={v === null ? H - 6 : H - h - 7} textAnchor="middle" className="bi-val">{v === null ? '—' : formatValue(trendKpi, v)}</text>
-            <text x={x + w / 2} y={H + 22} textAnchor="middle" className="bi-lbl">{t.label}</text>
+          const x = L + i * bw + bw * 0.22, w = bw * 0.56;
+          const h = v === null ? 0 : Math.max(2, (v / top) * ih);
+          const isLast = i === trend.length - 1;
+          const show = hoverIdx === i || (hoverIdx === null && isLast);
+          const label = `Semana de ${t.label}: ${formatValue(trendKpi, v)}`;
+          const open = () => openDrill(`${trendKpi.label} · semana de ${t.label}`, trendKpi, t.result.rows, filterText);
+          return <g key={t.start} className={'bi-col' + (hoverIdx === i ? ' on' : '')} tabIndex={0} role="button" aria-label={`${label}. Ver registros`}
+            onMouseEnter={() => setTrendHover(i)} onMouseLeave={() => setTrendHover(null)} onFocus={() => setTrendHover(i)} onBlur={() => setTrendHover(null)}
+            onClick={open} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }}>
+            <rect x={L + i * bw} y={T} width={bw} height={ih} className="bi-hit"/>
+            {v !== null && <path className={'bi-bar' + (isLast ? ' last' : '')} d={`M${x},${T + ih} V${T + ih - h + 4} Q${x},${T + ih - h} ${x + 4},${T + ih - h} H${x + w - 4} Q${x + w},${T + ih - h} ${x + w},${T + ih - h + 4} V${T + ih} Z`}/>}
+            {show && <g className="bi-tip"><rect x={Math.min(Math.max(x + w / 2 - 46, L), W - R - 92)} y={Math.max(T + ih - h - 34, 0)} width={92} height={26} rx={6}/>
+              <text x={Math.min(Math.max(x + w / 2, L + 46), W - R - 46)} y={Math.max(T + ih - h - 16, 18)} textAnchor="middle">{formatValue(trendKpi, v)}</text></g>}
+            <text x={x + w / 2} y={H - 8} textAnchor="middle" className="bi-lbl">{t.label}</text>
           </g>;
         })}
       </svg>
-      <figcaption>Cada coluna é uma semana (7 dias), a última termina hoje. Clique numa coluna para ver os registros.</figcaption>
+      <figcaption>Semanas de 7 dias; a última termina hoje. Passe o mouse ou use Tab para ver o valor; clique para abrir os registros.</figcaption>
+      <table className="sr-only"><caption>{trendKpi.label} por semana</caption><tbody>{trend.map(t => <tr key={t.start}><th scope="row">{t.label}</th><td>{formatValue(trendKpi, t.result.value)}</td></tr>)}</tbody></table>
     </figure>;
   }
 
@@ -285,12 +323,34 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
     return <ul className="bi-hbars">
       {rows.map(r => <li key={r.key}>
         <button type="button" onClick={() => onPick(r.key)} aria-label={`${r.label}: ${formatValue(kpi, r.value)}. Ver registros`}>
-          <span className="bi-hbar-label">{r.label}</span>
+          <span className="bi-hbar-top"><span className="bi-hbar-label">{r.label}</span><b>{formatValue(kpi, r.value)}</b></span>
           <span className="bi-hbar-track" aria-hidden><i style={{ width: `${r.value === null ? 0 : Math.max(1.5, r.value / max * 100)}%` }}/></span>
-          <b>{formatValue(kpi, r.value)}</b>
         </button>
       </li>)}
     </ul>;
+  }
+  function funnelView() {
+    const col = funnel.columns[0];
+    if (!col.cells) return <p className="bi-empty">{col.reason}</p>;
+    const rows = data.stages.map(s => ({ id: s.id, label: s.label, n: col.cells![s.id]?.rows.length ?? 0 }));
+    // Quantos chegaram até cada etapa (ela ou depois): funil acumulado.
+    const reached = rows.map((_, i) => rows.slice(i).reduce((a, r) => a + r.n, 0));
+    const total = reached[0] || 0;
+    if (!total) return <p className="bi-empty">Sem leads neste período.</p>;
+    return <ol className="bi-funnel">
+      {rows.map((r, i) => {
+        const pct = reached[i] / total * 100;
+        const step = i ? (reached[i - 1] ? reached[i] / reached[i - 1] * 100 : 0) : 100;
+        return <li key={r.id}>
+          <button type="button" onClick={() => openDrill(`Leads parados em “${r.label}”`, col.kpi, col.cells?.[r.id]?.rows ?? [], `${periodLabel} · ${filterText}`)} aria-label={`${r.label}: ${reached[i]} chegaram (${Math.round(pct)}% dos leads), ${r.n} estão nesta etapa agora. Ver registros`}>
+            <span className="bi-funnel-label">{r.label}</span>
+            <span className="bi-funnel-track" aria-hidden><i style={{ width: `${Math.max(2, pct)}%` }}/></span>
+            <span className="bi-funnel-num"><b>{reached[i]}</b><small>{Math.round(pct)}%</small></span>
+          </button>
+          {i > 0 && <span className="bi-funnel-step">{step.toLocaleString('pt-BR', { maximumFractionDigits: 0 })}% passaram da etapa anterior</span>}
+        </li>;
+      })}
+    </ol>;
   }
   function cellRows(t: BiCrossTable, col: BiCrossTable['columns'][number]) {
     return t.keys.map(k => ({ key: k.key, label: k.label, value: col.cells?.[k.key]?.value ?? (col.kpi.aggregate === 'count' ? 0 : null), n: col.cells?.[k.key]?.rows.length ?? 0 }))
@@ -301,29 +361,33 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   const grouped = (['deals', 'conversations', 'activities'] as BiSource[]).map(source => ({ source, kpis: KPI_CATALOG.filter(k => k.source === source) }));
 
   // ------------------------------------------------------------ render
+  const updated = loadedAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   const toolbar = <div className="bi-toolbar" role="group" aria-label="Filtros do BI">
-    <label>Período<select value={period} onChange={e => setPeriod(e.target.value as BiPeriod)}>{PERIODS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
-    <label>Atendente<select value={filters.owner || ''} onChange={e => setFilters(f => ({ ...f, owner: e.target.value || undefined }))}><option value="">Todos</option>{ownerOptions.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}</select></label>
-    <label>Origem<select value={filters.origin || ''} onChange={e => setFilters(f => ({ ...f, origin: e.target.value || undefined }))}><option value="">Todas</option>{data.origins.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}</select></label>
-    <label>Curso<select value={filters.course || ''} onChange={e => setFilters(f => ({ ...f, course: e.target.value || undefined }))}><option value="">Todos</option>{courseOptions.map(c => <option key={c} value={c}>{c}</option>)}</select></label>
-    <label className="bi-switch"><input type="checkbox" checked={useSample} onChange={e => setUseSample(e.target.checked)}/> Usar dados fictícios de exemplo</label>
-    <span className="bi-toolbar-actions">
-      <button type="button" className="bi-btn" onClick={() => void load()} disabled={loading}><RefreshCw size={15} className={loading ? 'spin' : ''}/> Atualizar</button>
-      <button type="button" className="bi-btn" onClick={() => void analyze()} disabled={analyzing}><Brain size={15}/> {analyzing ? 'Analisando…' : 'Analisar com IA'}</button>
-      <button type="button" className="bi-btn primary" onClick={() => void downloadPdf()} disabled={analyzing}><FileDown size={15}/> Baixar PDF</button>
-    </span>
+    <div className="bi-periods" role="radiogroup" aria-label="Período">
+      {PERIODS.map(p => <button key={p.id} type="button" role="radio" aria-checked={period === p.id} className={period === p.id ? 'on' : ''} onClick={() => setPeriod(p.id)}>{PERIOD_SHORT[p.id]}</button>)}
+    </div>
+    <select className="bi-chip-select" aria-label="Atendente" value={filters.owner || ''} onChange={e => setFilters(f => ({ ...f, owner: e.target.value || undefined }))}><option value="">Todos os atendentes</option>{ownerOptions.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}</select>
+    <select className="bi-chip-select" aria-label="Origem" value={filters.origin || ''} onChange={e => setFilters(f => ({ ...f, origin: e.target.value || undefined }))}><option value="">Todas as origens</option>{data.origins.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}</select>
+    <select className="bi-chip-select" aria-label="Curso" value={filters.course || ''} onChange={e => setFilters(f => ({ ...f, course: e.target.value || undefined }))}><option value="">Todos os cursos</option>{courseOptions.map(c => <option key={c} value={c}>{c}</option>)}</select>
+    {(filters.owner || filters.origin || filters.course) && <button type="button" className="bi-link small" onClick={() => setFilters({})}>Limpar filtros</button>}
+    <span className="bi-updated">{periodLabel} · atualizado às {updated}</span>
   </div>;
 
   return <section className={'bi360' + (printing ? ' bi-printing' : '')} aria-label="Visão 360: inteligência e relatórios">
-    <div className="bi-head">
-      <div><h2>Inteligência e relatórios</h2><p>{sourceText}. Atualizado às {loadedAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}. Cada número abre os registros que o compõem.</p></div>
-      {useSample && <span className="bi-sample-tag" role="status">DADOS FICTÍCIOS</span>}
-    </div>
-    <div className="bi-tabs" role="tablist" aria-label="Áreas da Visão 360">
-      {([['exec', 'Visão executiva', Sparkles], ['bi', 'Meu BI', ListChecks], ['ops', 'Operação', BarChart3]] as const).map(([id, label, Icon]) =>
-        <button key={id} role="tab" type="button" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => { setTab(id); setDrill(null); }}><Icon size={16} aria-hidden/> {label}</button>)}
+    <div className="bi-topbar">
+      <div className="bi-tabs" role="tablist" aria-label="Áreas da Visão 360">
+        {([['exec', 'Visão executiva', Sparkles], ['bi', 'Meu BI', ListChecks], ['ops', 'Operação', BarChart3]] as const).map(([id, label, Icon]) =>
+          <button key={id} role="tab" type="button" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => { setTab(id); setDrill(null); }}><Icon size={16} aria-hidden/> {label}</button>)}
+      </div>
+      {tab !== 'ops' && <div className="bi-actions">
+        <label className={'bi-sample' + (useSample ? ' on' : '')}><input type="checkbox" checked={useSample} onChange={e => setUseSample(e.target.checked)}/> {useSample ? 'Dados fictícios' : 'Ver com dados fictícios'}</label>
+        <button type="button" className="bi-icon-btn" onClick={() => void load()} disabled={loading} aria-label="Atualizar dados" title="Atualizar dados"><RefreshCw size={16} className={loading ? 'spin' : ''}/></button>
+        <button type="button" className="bi-btn" onClick={() => void analyze()} disabled={analyzing}><Brain size={16}/> {analyzing ? 'Analisando…' : 'Analisar com IA'}</button>
+        <button type="button" className="bi-btn primary" onClick={() => void downloadPdf()} disabled={analyzing}><FileDown size={16}/> Baixar PDF</button>
+      </div>}
     </div>
     {tab !== 'ops' && toolbar}
+    {useSample && tab !== 'ops' && <p className="bi-sample-banner" role="status"><b>Dados fictícios.</b> Os números abaixo são de exemplo e não vêm do CRM.</p>}
     {error && <div className="error-banner" role="alert">{error}<button type="button" onClick={() => void load()}>Tentar novamente</button></div>}
     {notice && <p className="bi-notice" role="status">{notice} <button type="button" className="bi-link" onClick={() => setNotice('')}>Fechar</button></p>}
 
@@ -352,33 +416,36 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
 
     : tab === 'exec' ? <>
       {loading && !useSample ? <p className="bi-empty"><RefreshCw size={16} className="spin"/> Carregando indicadores…</p> : <>
-        {!useSample && !data.deals.length && !data.conversations.length && <div className="bi-card bi-empty-state"><b>Ainda há poucos dados reais para o BI.</b><span>Marque “Usar dados fictícios de exemplo” para ver como o painel fica com volume.</span><button type="button" className="bi-btn primary" onClick={() => setUseSample(true)}>Ver com dados fictícios</button></div>}
+        {!useSample && !data.deals.length && !data.conversations.length && <div className="bi-card bi-empty-state"><b>Ainda há poucos dados reais para o BI.</b><span>Veja como o painel fica com volume usando dados fictícios de exemplo.</span><button type="button" className="bi-btn primary" onClick={() => setUseSample(true)}>Ver com dados fictícios</button></div>}
+        <div className="bi-section-head"><h3>Indicadores principais</h3>
+          <details className="bi-customize"><summary>Personalizar</summary>
+            <div className="bi-customize-pop">
+              <p className="bi-muted">Escolha os KPIs do painel.</p>
+              <div className="bi-check-grid">{KPI_CATALOG.map(k => <label key={k.id}><input type="checkbox" checked={execIds.includes(k.id)} onChange={() => setExecIds(list => toggle(list, k.id))}/> {k.label}</label>)}</div>
+              <button type="button" className="bi-btn" onClick={() => setExecIds(DEFAULT_EXEC)}><RotateCcw size={15}/> Restaurar padrão</button>
+            </div>
+          </details>
+        </div>
         <div className="bi-tiles">{execKpis.map(kpi => kpiTile(kpi))}</div>
-        <details className="bi-customize">
-          <summary>Personalizar painel (escolha os KPIs que aparecem)</summary>
-          <div className="bi-check-grid">
-            {KPI_CATALOG.map(k => <label key={k.id}><input type="checkbox" checked={execIds.includes(k.id)} onChange={() => setExecIds(list => toggle(list, k.id))}/> {k.label}</label>)}
-          </div>
-          <button type="button" className="bi-btn" onClick={() => setExecIds(DEFAULT_EXEC)}><RotateCcw size={15}/> Restaurar padrão</button>
-        </details>
         <div className="bi-grid2">
           <section className="bi-card">
-            <div className="bi-card-title"><h3>Tendência semanal</h3>
-              <label className="bi-inline">Indicador <select value={trendId} onChange={e => setTrendId(e.target.value)}>{KPI_CATALOG.filter(k => !k.snapshot).map(k => <option key={k.id} value={k.id}>{k.label}</option>)}</select></label>
+            <div className="bi-card-title"><div><h3>Tendência semanal</h3><small>Últimas 8 semanas</small></div>
+              <select className="bi-chip-select" aria-label="Indicador da tendência" value={trendId} onChange={e => setTrendId(e.target.value)}>{KPI_CATALOG.filter(k => !k.snapshot).map(k => <option key={k.id} value={k.id}>{k.label}</option>)}</select>
             </div>
             {trendChart()}
           </section>
           <section className="bi-card">
-            <div className="bi-card-title"><h3>Funil de matrícula</h3><small>Leads do período por etapa atual</small></div>
-            {bars({ kpi: funnel.columns[0].kpi, rows: (funnel.columns[0].cells ? data.stages.map(s => ({ key: s.id, label: s.label, value: funnel.columns[0].cells![s.id]?.value ?? 0, n: funnel.columns[0].cells![s.id]?.rows.length ?? 0 })) : []),
-              onPick: key => openDrill(`Leads em “${dimensionLabel('stage', key, data)}”`, funnel.columns[0].kpi, funnel.columns[0].cells?.[key]?.rows ?? [], `${periodLabel} · ${filterText}`) })}
-            {funnel.columns[0].reason && <p className="bi-empty">{funnel.columns[0].reason}</p>}
+            <div className="bi-card-title"><div><h3>Funil de matrícula</h3><small>Leads do período que chegaram a cada etapa</small></div></div>
+            {funnelView()}
           </section>
         </div>
         <section className="bi-card">
-          <div className="bi-card-title"><h3>Leitura automática</h3><small>Regras fixas sobre os números acima, sem IA. Para uma análise por IA, use “Analisar com IA”.</small></div>
-          {autoInsights.length ? <ul className="bi-insights">{autoInsights.map((i, idx) => <li key={idx} className={i.tone}><span className="bi-insight-tag">{i.tone === 'good' ? '✓ Positivo' : i.tone === 'bad' ? '! Atenção' : 'i Observação'}</span> {i.text}</li>)}</ul>
-            : <p className="bi-empty">Nenhuma variação relevante neste período (regra: 10% ou mais, com pelo menos 5 registros no período anterior).</p>}
+          <div className="bi-card-title"><div><h3>O que mudou</h3><small>Leitura automática por regras fixas, sem IA</small></div></div>
+          {autoInsights.length ? <ul className="bi-insights">{autoInsights.map((i, idx) => <li key={idx} className={i.tone}>
+            <span className="bi-insight-icon" aria-hidden>{i.tone === 'good' ? '✓' : i.tone === 'bad' ? '!' : 'i'}</span>
+            <span><b className="bi-insight-tag">{i.tone === 'good' ? 'Positivo' : i.tone === 'bad' ? 'Atenção' : 'Observação'}</b>{i.text}</span>
+          </li>)}</ul>
+            : <p className="bi-empty">Nenhuma variação relevante neste período (10% ou mais, com pelo menos 5 registros no período anterior).</p>}
         </section>
       </>}
     </>
