@@ -35,9 +35,11 @@ export type ContactRoutesDeps = {
   emitConversationEvent: (event: string, payload: any, chatId: string) => void;
   /** F1.7: outros endereços (PN/LID) de cada conversa. */
   conversationAliases?: ConversationAliases;
+  /** Ativo: quem inicia a conversa já fica como responsável; ela não entra na fila (Aquário). */
+  assignToStarter?: (conversationId: string, user: CrmUser) => void;
 };
 
-export function contactRoutes({ whatsapp, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases = createConversationAliases(), audit }: ContactRoutesDeps) {
+export function contactRoutes({ whatsapp, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases = createConversationAliases(), audit, assignToStarter }: ContactRoutesDeps) {
   const router = express.Router();
 
   router.post('/api/contacts/start', async (req, res) => {
@@ -78,6 +80,7 @@ export function contactRoutes({ whatsapp, contacts, conversations, upsertContact
         existing.name = displayName;
         conversations.set(chatId, existing);
       }
+      assignToStarter?.(chatId, currentUser(req));
       emitConversationHistory();
       res.json({ ok: true, jid: chatId, phone, name: displayName, whatsappName: saved.whatsappName });
     } catch (error) {

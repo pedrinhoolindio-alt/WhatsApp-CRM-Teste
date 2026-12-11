@@ -244,7 +244,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   // Fila (Aquário): prévias de quem não vê a conversa inteira e, para quem vê (ex.: administrador),
   // conversas abertas ainda sem responsável. Antes estas últimas não apareciam em lugar nenhum,
   // embora entrassem no contador da Caixa de entrada.
-  const queueConversations = conversations.filter(c => c.preview || (!c.assignedTo && (c.status ?? 'queue') === 'queue'));
+  // Só receptivo: conversa sem mensagem do cliente (ativo iniciado pelo celular) não entra.
+  const queueConversations = conversations.filter(c => c.preview || (!c.assignedTo && (c.status ?? 'queue') === 'queue' && c.messages.some(m => !m.fromMe)));
   function navigateModule(module: typeof activeModule) {
     if (!moduleAllowed(user, module)) return;
     setActiveModule(module);

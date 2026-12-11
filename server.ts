@@ -280,6 +280,19 @@ function withAssignment(conversation: StoredConversation): StoredConversation {
 }
 // F1.8 (ADR-002, PR 4): visibilidade pelo contrato de permissões (src/crm/access.ts).
 // Conversa completa = histórico, contato e anexos; prévia da fila = sem texto nem telefone.
+// Ativo: conversa iniciada pelo CRM fica com quem iniciou (em atendimento), fora da fila.
+// Na fila (Aquário) ficam só as de receptivo. Conversa que já tem responsável não muda.
+function assignToStarter(conversationId: string, user: { id: string; name: string }) {
+  const previous = assignments.get(conversationId);
+  if (previous?.assignedTo) return;
+  const at = new Date().toISOString();
+  assignments.set(conversationId, {
+    ...(previous ?? {}),
+    assignedTo: user.id, assignedName: user.name, assignedAt: at, status: 'in_progress',
+    statusVersion: (previous?.statusVersion ?? 0) + 1, statusChangedAt: at
+  });
+  saveAssignments();
+}
 const conversationAccess = createConversationAccess({ conversations, assignments, withAssignment });
 function canViewConversation(user: CrmUser, conversation: StoredConversation) { return conversationAccess.canView(user, conversation); }
 function visibleConversations(user: CrmUser) { return conversationAccess.visible(user); }
@@ -948,7 +961,7 @@ liveCopilot = createLiveCopilot({
 app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation, audit: auditLog }));
 
 const whatsappAccess = { socket: () => sock, connected: () => isConnected };
-app.use(contactRoutes({ whatsapp: whatsappAccess, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases, audit: auditLog }));
+app.use(contactRoutes({ whatsapp: whatsappAccess, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases, audit: auditLog, assignToStarter }));
 app.use(messageRoutes({ recordReply: (conversationId, at) => {
   const record = assignments.get(conversationId);
   if (!record) return;
