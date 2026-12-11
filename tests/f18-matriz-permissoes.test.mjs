@@ -304,7 +304,7 @@ describe('tela: controles conforme as caixas (revisão do #94)', () => {
     // Menu lateral: os itens passam por moduleAllowed (Relatórios some sem reports.view);
     // atalho da Visão geral: botão condicionado a showReports.
     assert.match(source, /navItems\.filter\(item => moduleAllowed\(user, item\.id\)\)/, 'menu lateral filtrado pelas caixas');
-    assert.match(source, /\{ id: 'reports', label: 'Relatórios'/, 'Relatórios é um item do menu');
+    assert.match(source, /\{ id: 'reports', label: 'Visão 360'/, 'Relatórios (Visão 360 com BI) é um item do menu');
     assert.equal(source.split("{showReports && <button").length - 1, 1, 'o atalho de Relatórios na Visão geral');
     assert.match(source, /activeModule === 'reports' && showReports \?/);
     assert.match(source, /if \(!moduleAllowed\(user, module\)\) return;/);
