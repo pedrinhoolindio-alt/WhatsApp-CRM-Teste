@@ -155,6 +155,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [sendingAttachment, setSendingAttachment] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const messagesAreaRef = useRef<HTMLDivElement>(null);
+  const scrollAfterSendRef = useRef<string | null>(null);
   // F1.7: chave de idempotência por envio (src/crm/send-keys.ts): sobrevive a recarregar a
   // página e cada envio pendente tem a sua; o servidor não manda duas vezes o mesmo envio.
   const sendKeysRef = useRef(createSendKeys({ storage: typeof sessionStorage === 'undefined' ? null : sessionStorage }));
@@ -288,6 +290,14 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   ];
   const slaAlertCount = Object.values(slaAlertsByConversation).reduce((sum, list) => sum + list.length, 0);
   const active = conversations.find(c => c.id === activeId);
+  useEffect(() => {
+    if (!active || scrollAfterSendRef.current !== active.id) return;
+    scrollAfterSendRef.current = null;
+    requestAnimationFrame(() => {
+      const area = messagesAreaRef.current;
+      if (area) area.scrollTo({ top: area.scrollHeight, behavior: 'smooth' });
+    });
+  }, [active?.id, active?.messages.length]);
 
   useEffect(() => {
     const pending = conversations.filter(item => !item.preview && item.id && !avatarLoadedRef.current.has(item.id));
@@ -559,6 +569,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Falha ao enviar mensagem.');
       sendKeysRef.current.confirm(signature);
+      scrollAfterSendRef.current = active.id;
       const msg: Message = { id: data.id || String(Date.now()), fromMe: true, text, time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), deliveryStatus: 'pending' };
       setConversations(prev => prev.map(c => c.id === active.id ? { ...c, lastMessage: text, time: msg.time, messages: [...c.messages, msg] } : c));
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao enviar.'); setMessage(text); }
@@ -581,6 +592,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Não foi possível enviar o arquivo.');
       sendKeysRef.current.confirm(signature);
+      scrollAfterSendRef.current = active.id;
       const kindLabel = data.attachment?.kind === 'image' ? 'Imagem' : data.attachment?.kind === 'video' ? 'Vídeo' : data.attachment?.kind === 'audio' ? 'Áudio' : 'Documento';
       const time = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
       const sentMessage: Message = { id: data.id || String(Date.now()), fromMe: true, text: caption, time, deliveryStatus: 'pending', attachment: data.attachment };
@@ -936,7 +948,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
               <div className="chat-header">{avatarByConversation[active.id] ? <img className="avatar contact-avatar" src={avatarByConversation[active.id] || undefined} alt={'Foto de ' + active.name} referrerPolicy="no-referrer" onError={() => setAvatarByConversation(prev => ({ ...prev, [active.id]: null }))}/> : <div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div>}<div className="chat-person">{cameFromKanban && <button type="button" className="chat-back-kanban" onClick={returnToKanban} title="Voltar ao Kanban">← Voltar ao Kanban</button>}<b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions"><button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
               <button type="button" className="copilot-fab" title="Abrir Copiloto do atendente" aria-label="Abrir Copiloto do atendente" aria-expanded={copilotOpen} onClick={() => setCopilotOpen(value => !value)}><Zap size={20}/><span className="copilot-fab-indicator"/></button>
               {copilotOpen && <div className="copilot-popover"><div className="copilot-popover-head"><b>Copiloto do atendente</b><button type="button" onClick={() => setCopilotOpen(false)} aria-label="Fechar copiloto">×</button></div><CopilotPanel conversationId={active?.id} disabled={!active || Boolean(active.preview)} hasTextMessages={Boolean(active?.messages.some(item => item.text.trim()))} socket={socket} onUseSuggestion={value => { setMessage(value); setCopilotOpen(false); }}/></div>}
-              <div className="messages-area">
+              <div className="messages-area" ref={messagesAreaRef}>
                 <div className="date-chip">HOJE</div>
                 {active.messages.map(m => <div key={m.id} className={'message-row ' + (m.fromMe ? 'mine' : 'theirs')}>
                   <div className="message-bubble">
