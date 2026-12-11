@@ -94,3 +94,18 @@ test('capacidade recupera espaço após expiração dos resultados concluídos',
     assert.equal((await ledger.begin('send\\0user\\0fourth-123', 'fp-4')).kind, 'started');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('persistência de resultado grande não bloqueia o event loop', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-send-ledger-'));
+  const file = path.join(dir, 'send-ledger.json');
+  try {
+    const ledger = new DurableSendLedger(file);
+    const key = 'send\\0user\\0large-result-123';
+    await ledger.begin(key, 'fp');
+    let timerFired = false;
+    const completing = ledger.complete(key, 'fp', { status: 200, body: { payload: 'x'.repeat(3_600_000) } });
+    setImmediate(() => { timerFired = true; });
+    await completing;
+    assert.equal(timerFired, true, 'outros callbacks devem executar enquanto o arquivo é persistido');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
