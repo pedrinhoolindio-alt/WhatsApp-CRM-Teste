@@ -22,7 +22,20 @@ export type SendKeys = {
   confirm(signature: string): void;
 };
 
-export function createSendKeys({ storage, now = Date.now, newKey = () => crypto.randomUUID() }: { storage: KeyValueStorage | null; now?: () => number; newKey?: () => string }): SendKeys {
+// crypto.randomUUID só existe em contexto seguro (HTTPS ou localhost). Aberto por http com IP
+// ou nome da rede, o navegador não tem a função e o envio quebrava; getRandomValues existe em
+// qualquer contexto e gera um UUID v4 equivalente.
+export function randomKey(): string {
+  const c = globalThis.crypto;
+  if (typeof c?.randomUUID === 'function') return c.randomUUID();
+  const b = c.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+export function createSendKeys({ storage, now = Date.now, newKey = randomKey }: { storage: KeyValueStorage | null; now?: () => number; newKey?: () => string }): SendKeys {
   // O estado vale sempre em memória; o Storage é só cópia para sobreviver a recarregar. Se ler ou
   // gravar falhar (cota cheia, armazenamento bloqueado), deixa de ser usado nesta página.
   let memory: Pending = {};
