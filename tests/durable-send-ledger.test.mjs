@@ -1,0 +1,48 @@
+// F1.7 — livro durável de envios: reinício não pode liberar uma chave ambígua.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DurableSendLedger } from '../src/crm/durable-send-ledger.ts';
+
+test('intenção pendente sobrevive ao reinício e bloqueia reenvio', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-send-ledger-'));
+  const file = path.join(dir, 'send-ledger.json');
+  try {
+    const first = new DurableSendLedger(file);
+    assert.equal(first.begin('send\\0user\\0key-12345678', 'fp-1').kind, 'started');
+    const afterRestart = new DurableSendLedger(file);
+    assert.equal(afterRestart.begin('send\\0user\\0key-12345678', 'fp-1').kind, 'pending');
+    assert.equal(afterRestart.begin('send\\0user\\0key-12345678', 'fp-2').kind, 'conflict');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('resultado confirmado é reproduzido após reinício sem novo envio', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-send-ledger-'));
+  const file = path.join(dir, 'send-ledger.json');
+  try {
+    const first = new DurableSendLedger(file);
+    const key = 'send\\0user\\0key-abcdefgh';
+    assert.equal(first.begin(key, 'fp').kind, 'started');
+    first.complete(key, 'fp', { status: 200, body: { ok: true, id: 'MSG1' } });
+    const afterRestart = new DurableSendLedger(file);
+    const replay = afterRestart.begin(key, 'fp');
+    assert.equal(replay.kind, 'completed');
+    if (replay.kind === 'completed') assert.deepEqual(replay.entry.result, { status: 200, body: { ok: true, id: 'MSG1' } });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('falha de pré-condição libera intenção; registro corrompido impede inicialização', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-send-ledger-'));
+  const file = path.join(dir, 'send-ledger.json');
+  try {
+    const ledger = new DurableSendLedger(file);
+    const key = 'send\\0user\\0key-abcdefgh';
+    ledger.begin(key, 'fp');
+    ledger.release(key, 'fp');
+    assert.equal(new DurableSendLedger(file).begin(key, 'fp').kind, 'started');
+    fs.writeFileSync(file, '{ quebrado');
+    assert.throws(() => new DurableSendLedger(file), /ilegível/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
