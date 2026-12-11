@@ -263,7 +263,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 
   const navItems: Array<{ id: typeof activeModule; label: string; Icon: typeof LayoutDashboard; count?: number }> = [
     { id: 'dashboard', label: 'Visão geral', Icon: LayoutDashboard },
-    { id: 'inbox', label: 'Caixa de entrada', Icon: MessageCircle, count: conversations.length },
+    { id: 'inbox', label: 'Caixa de entrada', Icon: MessageCircle, count: conversations.filter(c => c.status !== 'closed').length },
     { id: 'conversations', label: 'Atendimento', Icon: ListTodo },
     { id: 'businesses', label: 'Negócios', Icon: BriefcaseBusiness },
     { id: 'contacts', label: 'Clientes', Icon: Users },
@@ -336,8 +336,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     finally { setSavingObservation(false); }
   }
 
-  async function changeConversationStatus(status: string) {
-    if (!active) return;
+  async function changeConversationStatus(status: string): Promise<boolean> {
+    if (!active) return false;
     setAssignmentBusy(true); setError('');
     try {
       const response = await apiFetch('/api/conversations/' + encodeURIComponent(active.id) + '/status', {
@@ -349,7 +349,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
         throw new Error(data.error || 'Não foi possível atualizar o atendimento.');
       }
       setConversations(prev => prev.map(item => item.id === active.id ? { ...item, ...data.conversation } : item));
-    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao atualizar status.'); }
+      return true;
+    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao atualizar status.'); return false; }
     finally { setAssignmentBusy(false); }
   }
 
@@ -364,9 +365,10 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 
   useEffect(() => { setContactName(active?.name || ''); setContactPhone(active?.phone || ''); setEditingContact(false); }, [activeId]);
 
-  const filtered = useMemo(() => conversations.filter(c =>
+  // Encerrado sai da tela de atendimento (fica no histórico do servidor para os relatórios).
+  const filtered = useMemo(() => conversations.filter(c => c.status !== 'closed' && (
     c.name.toLowerCase().includes(search.toLowerCase()) || c.phone.includes(search)
-  ), [conversations, search]);
+  )), [conversations, search]);
 
   useEffect(() => {
     // Falha no handshake do Socket.IO não deve encerrar uma sessão HTTP válida.
@@ -939,7 +941,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 
           <div className="chat-panel">
             {active?.preview ? <div className="no-chat"><MessageCircle size={44}/><h3>{active.name}</h3><p>Conversa na fila de espera. As mensagens aparecem depois que alguém assumir o atendimento.</p>{can('queue.claim') && <button className="tag-add" type="button" onClick={() => claimActiveConversation()} disabled={assignmentBusy}>Assumir atendimento</button>}</div> : active ? <>
-              <div className="chat-header"><div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div><div className="chat-person"><b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions">{active.status !== 'closed' && statusChoices(user, active).includes('closed') && <button type="button" className="chat-close-button" title="Encerrar este atendimento" disabled={assignmentBusy} onClick={() => { if (window.confirm('Encerrar este atendimento?')) void changeConversationStatus('closed'); }}>Encerrar</button>}<button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
+              <div className="chat-header"><div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div><div className="chat-person"><b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions">{active.status !== 'closed' && statusChoices(user, active).includes('closed') && <button type="button" className="chat-close-button" title="Encerrar este atendimento" disabled={assignmentBusy} onClick={() => { if (window.confirm('Encerrar este atendimento?')) void changeConversationStatus('closed').then(ok => { if (ok) setActiveId(''); }); }}>Encerrar</button>}<button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
               <button type="button" className="copilot-fab" title="Abrir Copiloto do atendente" aria-label="Abrir Copiloto do atendente" aria-expanded={copilotOpen} onClick={() => setCopilotOpen(value => !value)}><Zap size={20}/><span className="copilot-fab-indicator"/></button>
               {copilotOpen && <div className="copilot-popover"><div className="copilot-popover-head"><b>Copiloto do atendente</b><button type="button" onClick={() => setCopilotOpen(false)} aria-label="Fechar copiloto">×</button></div><CopilotPanel conversationId={active?.id} disabled={!active || Boolean(active.preview)} hasTextMessages={Boolean(active?.messages.some(item => item.text.trim()))} socket={socket} onUseSuggestion={value => { setMessage(value); setCopilotOpen(false); }}/></div>}
               <div className="messages-area">
