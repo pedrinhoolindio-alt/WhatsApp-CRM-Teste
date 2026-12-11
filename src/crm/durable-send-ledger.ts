@@ -55,8 +55,9 @@ export class DurableSendLedger {
       await handle.sync();
       await handle.close();
       handle = undefined;
+      // O arquivo temporário já recebeu chmod(0600); o rename preserva essas permissões.
+      // Não executar operações que possam falhar depois do rename e deixar memória/disco divergentes.
       await fsp.rename(temp, this.file);
-      await fsp.chmod(this.file, 0o600);
       let dirHandle: FileHandle | undefined;
       try { dirHandle = await fsp.open(directory, 'r'); await dirHandle.sync(); }
       catch { /* Nem todo sistema de arquivos permite fsync em diretórios. */ }
