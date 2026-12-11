@@ -29,7 +29,7 @@ function makeEnv({ now, maxEntries, waitMs } = {}) {
       if (control.delayMs) await sleep(control.delayMs);
       if (control.failNext) { control.failNext = false; throw new Error('falhou'); }
       sent.push({ jid, payload });
-      if (control.breakLedgerOnAccept) { control.breakLedgerOnAccept = false; fs.mkdirSync(path.join(dir, 'send-ledger.json')); }
+      if (control.breakLedgerOnAccept) { control.breakLedgerOnAccept = false; fs.rmSync(path.join(dir, 'send-ledger.json'), { force: true }); fs.mkdirSync(path.join(dir, 'send-ledger.json')); }
       if (control.failAfterAccept) { control.failAfterAccept = false; throw new Error('resposta perdida após aceitação'); }
       return { key: { id: 'MSG' + sent.length } };
     }
