@@ -42,6 +42,7 @@ import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessa
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import { formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
 import { takeEarlyStatus } from './src/whatsapp/early-status.js';
+import { EMPTY_KNOWLEDGE, knowledgeForPrompt, normalizeKnowledge, type KnowledgeBase } from './src/crm/knowledge.js';
 import { publicWhatsAppError, WHATSAPP_PUBLIC_ERRORS } from './src/whatsapp/public-error.js';
 import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, socketSessionUser, login as loginUser, logout as logoutUser, whoAmI, createUser, ownerUser, currentUser, verifyOwnerReauth, changePassword, configureUserAccounts, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
 import { UsersStore } from './src/accounts/users-store.js';
@@ -348,6 +349,10 @@ const CONTACTS_FILE = path.join(DATA_DIR, 'contacts.json');
 const CONVERSATIONS_FILE = path.join(DATA_DIR, 'conversations.json');
 // Mensagem automática de boas-vindas (Configurações). Texto e liga/desliga em data/welcome.json.
 const WELCOME_FILE = path.join(DATA_DIR, 'welcome.json');
+const KNOWLEDGE_FILE = path.join(DATA_DIR, 'knowledge.json');
+let knowledgeBase: KnowledgeBase = normalizeKnowledge(EMPTY_KNOWLEDGE);
+try { if (fs.existsSync(KNOWLEDGE_FILE)) knowledgeBase = normalizeKnowledge(JSON.parse(fs.readFileSync(KNOWLEDGE_FILE, 'utf8'))); }
+catch (error) { console.error('[CRM][conhecimento] Arquivo da base de conhecimento ilegível; começando vazia.', error); }
 type WelcomeSettings = { enabled: boolean; text: string };
 let welcomeSettings: WelcomeSettings = { enabled: false, text: 'Olá! Seja bem-vindo(a) ao atendimento. Em instantes um de nossos atendentes vai falar com você.' };
 try { if (fs.existsSync(WELCOME_FILE)) { const w = JSON.parse(fs.readFileSync(WELCOME_FILE, 'utf8')); if (typeof w?.text === 'string') welcomeSettings = { enabled: w.enabled === true, text: w.text.slice(0, 1000) }; } }
@@ -965,6 +970,18 @@ async function sendWelcome(conversationId: string, at: string) {
     console.log('[CRM][boas-vindas] Mensagem automática enviada a um novo atendimento.');
   } catch (error) { console.error('[CRM][boas-vindas] Falha ao enviar a mensagem automática.', error); }
 }
+app.get('/api/admin/knowledge', (req, res) => {
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê a base de conhecimento.' });
+  return res.json(knowledgeBase);
+});
+app.put('/api/admin/knowledge', (req, res) => {
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera a base de conhecimento.' });
+  const next = normalizeKnowledge(req.body);
+  try { writeJsonAtomically(KNOWLEDGE_FILE, next); }
+  catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
+  knowledgeBase = next;
+  return res.json(knowledgeBase);
+});
 app.get('/api/admin/welcome', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
   return res.json(welcomeSettings);
@@ -1038,7 +1055,8 @@ const copilotService = createCopilotService({
   providers: {
     ollama: createOllamaProvider(aiConfig.ollama),
     gemini: createGeminiProvider(aiConfig.gemini)
-  }
+  },
+  knowledge: () => knowledgeForPrompt(knowledgeBase)
 });
 // Endpoint autenticado: o histórico e as permissões são resolvidos no servidor.
 // O Copiloto permanece inativo por padrão e esta rota nunca envia mensagens ao WhatsApp.

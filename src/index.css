@@ -917,3 +917,34 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .welcome-settings textarea{font:inherit;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2,#f6f7f9);color:inherit;resize:vertical}
 .welcome-actions{display:flex;align-items:center;gap:10px}
 .welcome-actions button{padding:7px 16px;border-radius:8px;border:0;background:var(--primary);color:#fff;font-weight:600;cursor:pointer}
+
+/* Base de conhecimento do Copiloto */
+.knowledge-settings{display:flex;flex-direction:column;gap:14px;padding:16px;margin:16px 0;border:1px solid var(--border,#e5e7eb);border-radius:12px;background:var(--surface,#fff)}
+.knowledge-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start}
+.knowledge-head>span{display:flex;flex-direction:column;gap:4px;max-width:520px}
+.knowledge-head small,.knowledge-settings small{color:var(--muted,#6b7280)}
+.knowledge-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.knowledge-settings button{padding:7px 12px;border-radius:8px;border:1px solid transparent;background:#2563eb;color:#fff;cursor:pointer;font-size:13px}
+.knowledge-settings button.secondary{background:transparent;color:inherit;border-color:var(--border,#d1d5db)}
+.knowledge-settings button.danger{color:#dc2626}
+.knowledge-settings button:disabled{opacity:.6;cursor:default}
+.knowledge-types{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.knowledge-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 4px 3px 10px;border-radius:999px;background:rgba(37,99,235,.1);font-size:13px}
+.knowledge-chip button{padding:0 6px !important;background:transparent !important;color:inherit !important;border:0 !important;font-size:15px !important;line-height:1}
+.knowledge-settings input,.knowledge-settings select,.knowledge-settings textarea{padding:7px 9px;border:1px solid var(--border,#d1d5db);border-radius:8px;font:inherit;font-size:13px;background:transparent;color:inherit}
+.knowledge-types input{width:140px}
+.knowledge-form{border:1px dashed var(--border,#d1d5db);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:12px}
+.knowledge-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.knowledge-grid label{display:flex;flex-direction:column;gap:4px}
+.knowledge-grid label.wide{grid-column:1/-1}
+.knowledge-grid textarea{resize:vertical}
+.knowledge-active{flex-direction:row !important;align-items:center;gap:8px !important}
+.knowledge-list{display:flex;flex-direction:column;gap:6px}
+.knowledge-list-head{display:flex;justify-content:space-between;align-items:center}
+.knowledge-item{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border,#e5e7eb);border-radius:8px}
+.knowledge-item>span{flex:1;display:flex;flex-direction:column;min-width:0}
+.knowledge-item.inactive{opacity:.6}
+.knowledge-empty{color:var(--muted,#6b7280);font-size:13px;margin:4px 0}
+.knowledge-notes{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.knowledge-notes textarea{width:100%;resize:vertical}
+.knowledge-status{font-size:13px;margin:0;color:var(--muted,#374151)}

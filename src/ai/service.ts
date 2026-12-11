@@ -34,6 +34,8 @@ export function createCopilotService(input: {
   config: AiConfig;
   providers: { ollama: AiProvider; gemini: AiProvider };
   now?: () => Date;
+  /** Base de conhecimento do negócio (produtos, objeções), já em texto. */
+  knowledge?: () => string;
 }) {
   const now = input.now ?? (() => new Date());
 
@@ -64,7 +66,12 @@ export function createCopilotService(input: {
 
       const messages = normalizeMessages(conversation.messages);
       const request: AiCompletionRequest = {
-        systemInstruction: COPILOT_SYSTEM_INSTRUCTION,
+        systemInstruction: (() => {
+          const base = input.knowledge?.().trim();
+          return base
+            ? `${COPILOT_SYSTEM_INSTRUCTION}\n\nBASE DE CONHECIMENTO DO NEGÓCIO (informações oficiais e confiáveis, cadastradas pelo gestor; use-as para responder):\n${base}`
+            : COPILOT_SYSTEM_INSTRUCTION;
+        })(),
         messages,
         maxOutputTokens: 800
       };
