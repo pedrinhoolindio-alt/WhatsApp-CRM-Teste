@@ -197,7 +197,7 @@ type DirFs = Pick<typeof fs, 'mkdirSync' | 'openSync' | 'fstatSync' | 'fchmodSyn
  * seguir guardando anexos numa pasta que outros usuários podem ler.
  * Devolve true quando precisou restringir a permissão.
  */
-export function ensureMediaDirPrivate(mediaDir: string, fsImpl: DirFs = fs): boolean {
+export function ensureMediaDirPrivate(mediaDir: string, fsImpl: DirFs = fs, platform: NodeJS.Platform = process.platform): boolean {
   const fail = (detail: string) => new MediaDirUnsafeError(`Pasta de anexos (CRM_MEDIA_DIR) insegura: ${detail}. Corrija a pasta e reinicie o CRM.`);
   try {
     fsImpl.mkdirSync(mediaDir, { recursive: true, mode: MEDIA_DIR_MODE });
@@ -220,6 +220,10 @@ export function ensureMediaDirPrivate(mediaDir: string, fsImpl: DirFs = fs): boo
   try {
     const before = fsImpl.fstatSync(fd);
     if (!before.isDirectory()) throw fail('não é uma pasta');
+    // No Windows o modo POSIX não existe (o Node sempre informa 0o777 e fchmod em pasta dá EPERM):
+    // quem protege a pasta são as permissões (ACL) do perfil do usuário. Só a conferência de
+    // pasta real, sem link, vale ali.
+    if (platform === 'win32') return false;
     if ((before.mode & 0o077) === 0) return false;
     try {
       fsImpl.fchmodSync(fd, MEDIA_DIR_MODE);

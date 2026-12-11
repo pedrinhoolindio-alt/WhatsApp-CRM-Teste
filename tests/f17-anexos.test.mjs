@@ -283,6 +283,18 @@ describe('F1.7 — pasta de anexos só do usuário do processo (0700), sem suces
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
+  test('Windows: sem modo POSIX, aceita pasta real sem tentar chmod; link continua recusado', () => {
+    const dir = tmp();
+    try {
+      const media = path.join(dir, 'media');
+      const noChmod = { mkdirSync: fs.mkdirSync, openSync: fs.openSync, fstatSync: () => ({ isDirectory: () => true, mode: 0o40777 }), fchmodSync: () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); }, closeSync: fs.closeSync, lstatSync: fs.lstatSync };
+      assert.equal(ensureMediaDirPrivate(media, noChmod, 'win32'), false);
+      assert.throws(() => ensureMediaDirPrivate(media, noChmod, 'linux'), /0700 \(EPERM\)/);
+      fs.writeFileSync(path.join(dir, 'arquivo'), 'x');
+      assert.throws(() => ensureMediaDirPrivate(path.join(dir, 'arquivo'), fs, 'win32'), error => error instanceof MediaDirUnsafeError);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   test('servidor real: CRM_MEDIA_DIR apontando para link simbólico impede a partida', async () => {
     const workDir = tmp();
     const outside = tmp();
