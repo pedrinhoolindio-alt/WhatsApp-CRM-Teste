@@ -306,6 +306,11 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   }, [user.id, user.role, user.permissions?.join(',')]);
 
 
+  /** Lead receptivo esperando na fila: pode ser pego direto da lista do chat. */
+  function isQueuedLead(c?: Conversation | null) {
+    return Boolean(c && (c.preview || (!c.assignedTo && (c.status ?? 'queue') === 'queue' && c.messages.some(m => !m.fromMe))));
+  }
+
   async function claimActiveConversation(conversationId = active?.id) {
     const lead = conversations.find(item => item.id === conversationId);
     if (!lead) return;
@@ -954,7 +959,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
             <div className="filter-tabs"><button className="active">Todas</button><button onClick={() => setError('Filtro de não lidas será incluído na próxima etapa.')}>Não lidas</button></div>
             <div className="conversation-items">
               {filtered.map(c => <button key={c.id} className={'conversation-item ' + (activeId === c.id ? 'active' : '')} onClick={() => openConversation(c.id)}>
-                <div className="avatar contact-avatar">{c.name.slice(0,1).toUpperCase()}</div><div className="conversation-copy"><div className="conversation-title"><b>{c.name}{c.heat && <span className={"heat-chip heat-" + c.heat} title={c.stagePoint ? "Etapa: " + c.stagePoint : undefined}>{c.heat === "quente" ? "🔥" : c.heat === "morna" ? "🌤️" : "❄️"}</span>}</b><time>{c.time}</time></div><div className="conversation-preview"><span>{c.lastMessage}</span>{c.unread > 0 && <i>{c.unread}</i>}<SlaTimer compact clock={slaClocks.clocks[c.id]} fetchedAt={slaClocks.fetchedAt}/></div></div>
+                <div className="avatar contact-avatar">{c.name.slice(0,1).toUpperCase()}</div><div className="conversation-copy"><div className="conversation-title"><b>{c.name}{c.heat && <span className={"heat-chip heat-" + c.heat} title={c.stagePoint ? "Etapa: " + c.stagePoint : undefined}>{c.heat === "quente" ? "🔥" : c.heat === "morna" ? "🌤️" : "❄️"}</span>}</b><time>{c.time}</time></div><div className="conversation-preview"><span>{c.lastMessage}</span>{c.unread > 0 && <i>{c.unread}</i>}<SlaTimer compact clock={slaClocks.clocks[c.id]} fetchedAt={slaClocks.fetchedAt}/></div>{isQueuedLead(c) && <div className="list-claim-row"><span className="new-lead-tag">Novo lead na fila</span>{can('queue.claim') && <span role="button" tabIndex={0} className={'list-claim-button' + (assignmentBusy ? ' busy' : '')} onClick={event => { event.stopPropagation(); if (!assignmentBusy) void claimActiveConversation(c.id); }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); if (!assignmentBusy) void claimActiveConversation(c.id); } }}>{assignmentBusy ? 'Aguarde...' : 'Pegar'}</span>}</div>}</div>
               </button>)}
               {filtered.length === 0 && <div className="empty-list">Nenhuma conversa encontrada.</div>}
             </div>
@@ -1015,12 +1020,13 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
                 </div>)}
               </div>
               {selectedFile && <div className="attachment-pending"><FileText size={17}/><div><b>{selectedFile.name}</b><small>{formatAttachmentSize(selectedFile.size)} · Pré-visualização do envio</small></div><button type="button" onClick={() => { setSelectedFile(null); if (fileInputRef.current) fileInputRef.current.value = ''; }} aria-label="Remover arquivo selecionado">×</button></div>}
+              {isQueuedLead(active) ? <div className="chat-claim-bar"><span><b>Este atendimento está na fila.</b> Pegue para responder.</span>{can('queue.claim') ? <button type="button" onClick={() => claimActiveConversation(active.id)} disabled={assignmentBusy}>{assignmentBusy ? 'Aguarde...' : 'Pegar atendimento'}</button> : <small>Sua conta não pode pegar atendimentos da fila.</small>}</div> :
               <div className="composer">
                 <input ref={fileInputRef} type="file" className="attachment-input" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" onChange={event => setSelectedFile(event.target.files?.[0] || null)} />
                 <button className="attach" type="button" title="Anexar arquivo" onClick={() => fileInputRef.current?.click()} disabled={!connected || sendingAttachment}><Paperclip size={20}/></button>
                 <input value={message} onChange={e => setMessage(e.target.value)} onKeyDown={e => e.key === 'Enter' && (selectedFile ? sendAttachment() : sendMessage())} placeholder={connected ? (selectedFile ? 'Legenda opcional do arquivo...' : 'Digite sua mensagem...') : 'Conecte o WhatsApp para enviar mensagens'} disabled={!connected || sendingAttachment}/>
                 <button className="send-button" onClick={selectedFile ? sendAttachment : sendMessage} disabled={!connected || sendingAttachment || (selectedFile ? false : !message.trim())} title={selectedFile ? 'Enviar arquivo' : 'Enviar mensagem'}>{sendingAttachment ? <RefreshCw size={17} className="spin"/> : <Send size={18}/>}</button>
-              </div>
+              </div>}
               {!connected && <div className="connect-hint"><WifiOff size={13}/> Conecte o WhatsApp para enviar e receber mensagens reais.</div>}
             </> : <div className="no-chat"><MessageCircle size={44}/><h3>Selecione uma conversa</h3><p>Escolha uma conversa na lista para visualizar as mensagens.</p></div>}
           </div>
