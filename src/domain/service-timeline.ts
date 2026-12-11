@@ -20,6 +20,34 @@ export function createQueuedAssignment(at: string): AssignmentRecord {
   };
 }
 
+/**
+ * Cliente escreveu de novo depois do atendimento encerrado: abre um novo ciclo na fila
+ * (quantas vezes for). O histórico de eventos e as mensagens anteriores ficam guardados;
+ * os relógios de SLA contam a partir deste novo "queue_entered".
+ */
+export function reopenClosedAssignment(record: AssignmentRecord, at: string): AssignmentRecord {
+  if (!Number.isFinite(Date.parse(at))) throw new TypeError('Horário da fila inválido.');
+  const { closeReason: _reason, closeNote: _note, ...rest } = record as AssignmentRecord & { closeReason?: unknown; closeNote?: unknown };
+  return {
+    ...rest,
+    assignedTo: null,
+    assignedName: null,
+    assignedAt: null,
+    status: 'queue',
+    statusVersion: (record.statusVersion ?? 0) + 1,
+    statusChangedAt: at,
+    serviceEvents: [...(record.serviceEvents ?? []), { type: 'queue_entered', at, actorId: null, assignedTo: null }]
+  };
+}
+
+/** Encerrado e o cliente falou depois do encerramento? Então precisa voltar para a fila. */
+export function needsReopen(record: AssignmentRecord | undefined, customerAt: string): boolean {
+  if (!record || record.status !== 'closed') return false;
+  const closedAt = Date.parse(record.statusChangedAt ?? '');
+  const at = Date.parse(customerAt);
+  return Number.isFinite(at) && (!Number.isFinite(closedAt) || at > closedAt);
+}
+
 export function serviceEventForTransition(input: {
   previousStatus: ConversationStatus;
   nextStatus: ConversationStatus;

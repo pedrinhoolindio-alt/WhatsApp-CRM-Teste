@@ -61,7 +61,7 @@ import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canViewReports, has } from './src/domain/access-contract.js';
 import { canAssign, canViewAllContacts } from './src/domain/access-contract.js';
 import { sameClient } from './src/domain/activities.js';
-import { createQueuedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
+import { createQueuedAssignment, needsReopen, reopenClosedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
 import { calculateSlaAlerts, calculateConversationClock, firstReplyOf, tmaSecondsOf } from './src/domain/sla-engine.js';
 import { visibleSlaAlerts } from './src/crm/sla-audience.js';
 import { readAiConfig } from './src/ai/config.js';
@@ -375,6 +375,22 @@ try {
     console.log(`[CRM] ${conversations.size} conversa(s) restaurada(s) do disco.`);
   }
 } catch (error) { console.error('[CRM] Falha ao ler conversas salvas; seguindo sem elas.', error); }
+// Partida: atendimento encerrado em que o cliente escreveu depois (e ninguém respondeu ainda,
+// nem pelo celular) volta para a fila. Cobre mensagens que chegaram com o CRM fora do ar.
+{
+  let reopened = 0;
+  for (const [conversationId, record] of assignments) {
+    const customerAt = record.lastCustomerMessageAt;
+    const last = conversations.get(conversationId)?.messages.at(-1);
+    if (!customerAt || !last || last.fromMe || !needsReopen(record, customerAt)) continue;
+    assignments.set(conversationId, reopenClosedAssignment(record, customerAt));
+    reopened += 1;
+  }
+  if (reopened) {
+    try { saveAssignments(); console.log(`[CRM][fila] ${reopened} atendimento(s) encerrado(s) com mensagem nova do cliente voltaram para a fila.`); }
+    catch { console.error('[CRM][fila] Falha ao gravar a volta para a fila.'); }
+  }
+}
 let lastSavedConversations = '';
 setInterval(() => {
   try {
@@ -514,9 +530,18 @@ let liveCopilot: ReturnType<typeof createLiveCopilot> | null = null;
 const { processIncomingMessage } = createIncomingHandlers({
   mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations,
   processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases,
-  recordQueueEntry: (conversationId, at, contactName) => {
+  recordQueueEntry: (conversationId, at, contactName, existingConversation) => {
+    const current = assignments.get(conversationId);
+    if (needsReopen(current, at)) {
+      // Cliente voltou depois do encerramento: novo atendimento na fila, com boas-vindas.
+      assignments.set(conversationId, reopenClosedAssignment(current!, at));
+      saveAssignments();
+      console.log('[CRM][fila] Cliente voltou a escrever depois do encerramento: novo atendimento na fila.');
+      void sendWelcome(conversationId, at, contactName);
+      return;
+    }
     // Só cria o marco inicial. Histórico antigo sem timestamp não recebe horário inventado.
-    if (assignments.has(conversationId)) return;
+    if (current || existingConversation) return;
     assignments.set(conversationId, createQueuedAssignment(at));
     saveAssignments();
     // Novo atendimento receptivo: boas-vindas automáticas, uma vez só. O marco acima já está
@@ -996,6 +1021,24 @@ async function sendWelcome(conversationId: string, at: string, contactName?: str
     console.log('[CRM][boas-vindas] Mensagem automática enviada a um novo atendimento.');
   } catch (error) { console.error('[CRM][boas-vindas] Falha ao enviar a mensagem automática.', error); }
 }
+// Foto de perfil do WhatsApp do cliente. Cache em memória: 6 h quando há foto, 1 h quando não
+// há (ou a privacidade do cliente esconde). Só para quem vê a conversa completa.
+const profilePhotoCache = new Map<string, { url: string | null; at: number }>();
+app.get('/api/conversations/:id/photo', async (req, res) => {
+  const user = currentUser(req);
+  if (!user) return res.status(401).json({ error: 'Não autenticado.' });
+  const conversation = conversations.get(req.params.id) ?? conversations.get(conversationAliases.get(req.params.id) ?? '');
+  if (!conversation || conversationAccess.access(user, conversation) !== 'full') return res.json({ url: null });
+  const cached = profilePhotoCache.get(conversation.id);
+  if (cached && Date.now() - cached.at < (cached.url ? 6 : 1) * 60 * 60 * 1000) return res.json({ url: cached.url });
+  if (!sock || !isConnected) return res.json({ url: cached?.url ?? null });
+  let url: string | null = null;
+  try { url = (await Promise.race([sock.profilePictureUrl(conversation.id, 'image'), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 8000))])) || null; }
+  catch { url = null; }
+  profilePhotoCache.set(conversation.id, { url, at: Date.now() });
+  res.set('Cache-Control', 'private, max-age=3600');
+  return res.json({ url });
+});
 app.get('/api/admin/customer-wait', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
   return res.json(customerWaitSettings);
