@@ -1,6 +1,6 @@
 declare const __CRM_VERCEL_PREVIEW__: boolean;
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createSendKeys, fileSendSignature, textSendSignature } from './crm/send-keys';
 import { io, Socket } from 'socket.io-client';
 import { loginCodeField, loginRequestBody, type CodeMode } from './ui/login-form';
@@ -192,7 +192,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const kanbanReturnRef = useRef<{ scrollLeft: number; scrollTop: number } | null>(null);
   const avatarLoadedRef = useRef<Set<string>>(new Set());
   const [avatarByConversation, setAvatarByConversation] = useState<Record<string, string | null>>({});
-  const [cameFromKanban, setCameFromKanban] = useState(false);
+  // Conversa aberta pelo Kanban: o botão de voltar só aparece enquanto ela estiver ativa.
+  const [kanbanOriginId, setKanbanOriginId] = useState('');
   const [contactsList, setContactsList] = useState<Contact[]>([]);
   const [selectedClient, setSelectedClient] = useState<Contact | null>(null);
   const [teamMembers, setTeamMembers] = useState<Array<{id:string;name:string}>>([]);
@@ -249,7 +250,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   }
   function navigateModule(module: typeof activeModule) {
     if (!moduleAllowed(user, module)) return;
-    setCameFromKanban(false);
+    setKanbanOriginId('');
     kanbanReturnRef.current = null;
     setActiveModule(module);
     setSelectedClient(null);
@@ -260,7 +261,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   function openFromKanban(id: string) {
     const board = kanbanBoardRef.current;
     kanbanReturnRef.current = { scrollLeft: board?.scrollLeft ?? 0, scrollTop: board?.scrollTop ?? 0 };
-    setCameFromKanban(true);
+    setKanbanOriginId(id);
     setShowKanban(false);
     setShowContacts(false);
     setActiveModule('inbox');
@@ -271,7 +272,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   function returnToKanban() {
     setCopilotOpen(false);
     setDetailsOpen(false);
-    setCameFromKanban(false);
+    setKanbanOriginId('');
     setShowContacts(false);
     setShowKanban(true);
     setActiveModule('kanban');
@@ -299,19 +300,34 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     });
   }, [active?.id, active?.messages.length]);
 
-  useEffect(() => {
-    const pending = conversations.filter(item => !item.preview && item.id && !avatarLoadedRef.current.has(item.id));
-    for (const item of pending) {
-      avatarLoadedRef.current.add(item.id);
-      apiFetch('/api/contacts/' + encodeURIComponent(item.id) + '/avatar')
+  // Foto de perfil sob demanda: só para os cartões do Kanban aberto e a conversa ativa,
+  // nunca para a lista inteira ao carregar o CRM, e no máximo 4 consultas ao mesmo tempo
+  // (cada uma vira uma consulta ao WhatsApp no servidor).
+  const avatarQueueRef = useRef<string[]>([]);
+  const avatarInFlightRef = useRef(0);
+  const pumpAvatarQueue = useCallback(() => {
+    while (avatarInFlightRef.current < 4 && avatarQueueRef.current.length) {
+      const id = avatarQueueRef.current.shift()!;
+      avatarInFlightRef.current += 1;
+      apiFetch('/api/contacts/' + encodeURIComponent(id) + '/avatar')
         .then(async response => response.ok ? response.json() : null)
         .then(data => {
           const url = typeof data?.url === 'string' && /^https:\/\//i.test(data.url) ? data.url : null;
-          setAvatarByConversation(prev => ({ ...prev, [item.id]: url }));
+          setAvatarByConversation(prev => ({ ...prev, [id]: url }));
         })
-        .catch(() => setAvatarByConversation(prev => ({ ...prev, [item.id]: null })));
+        .catch(() => setAvatarByConversation(prev => ({ ...prev, [id]: null })))
+        .finally(() => { avatarInFlightRef.current -= 1; pumpAvatarQueue(); });
     }
-  }, [conversations]);
+  }, []);
+  useEffect(() => {
+    const wanted = activeModule === 'kanban' && showKanban
+      ? conversations.filter(item => item.id !== 'demo-1')
+      : active ? [active] : [];
+    const pending = wanted.filter(item => item.id && !item.preview && !avatarLoadedRef.current.has(item.id));
+    if (!pending.length) return;
+    for (const item of pending) { avatarLoadedRef.current.add(item.id); avatarQueueRef.current.push(item.id); }
+    pumpAvatarQueue();
+  }, [conversations, activeModule, showKanban, active?.id, active?.preview, pumpAvatarQueue]);
 
   useEffect(() => {
     if (activeModule !== 'kanban' || !showKanban || !kanbanReturnRef.current) return;
@@ -945,7 +961,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 
           <div className="chat-panel">
             {active?.preview ? <div className="no-chat"><MessageCircle size={44}/><h3>{active.name}</h3><p>Conversa na fila de espera. As mensagens aparecem depois que alguém assumir o atendimento.</p>{can('queue.claim') && <button className="tag-add" type="button" onClick={() => claimActiveConversation()} disabled={assignmentBusy}>Assumir atendimento</button>}</div> : active ? <>
-              <div className="chat-header">{avatarByConversation[active.id] ? <img className="avatar contact-avatar" src={avatarByConversation[active.id] || undefined} alt={'Foto de ' + active.name} referrerPolicy="no-referrer" onError={() => setAvatarByConversation(prev => ({ ...prev, [active.id]: null }))}/> : <div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div>}<div className="chat-person">{cameFromKanban && <button type="button" className="chat-back-kanban" onClick={returnToKanban} title="Voltar ao Kanban">← Voltar ao Kanban</button>}<b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions"><button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
+              <div className="chat-header">{avatarByConversation[active.id] ? <img className="avatar contact-avatar" src={avatarByConversation[active.id] || undefined} alt={'Foto de ' + active.name} referrerPolicy="no-referrer" onError={() => setAvatarByConversation(prev => ({ ...prev, [active.id]: null }))}/> : <div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div>}<div className="chat-person">{kanbanOriginId === active.id && <button type="button" className="chat-back-kanban" onClick={returnToKanban} title="Voltar ao Kanban">← Voltar ao Kanban</button>}<b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions"><button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
               <button type="button" className="copilot-fab" title="Abrir Copiloto do atendente" aria-label="Abrir Copiloto do atendente" aria-expanded={copilotOpen} onClick={() => setCopilotOpen(value => !value)}><Zap size={20}/><span className="copilot-fab-indicator"/></button>
               {copilotOpen && <div className="copilot-popover"><div className="copilot-popover-head"><b>Copiloto do atendente</b><button type="button" onClick={() => setCopilotOpen(false)} aria-label="Fechar copiloto">×</button></div><CopilotPanel conversationId={active?.id} disabled={!active || Boolean(active.preview)} hasTextMessages={Boolean(active?.messages.some(item => item.text.trim()))} socket={socket} onUseSuggestion={value => { setMessage(value); setCopilotOpen(false); }}/></div>}
               <div className="messages-area" ref={messagesAreaRef}>

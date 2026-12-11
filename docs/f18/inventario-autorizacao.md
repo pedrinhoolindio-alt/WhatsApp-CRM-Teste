@@ -49,7 +49,8 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/conversations/:id/status | sessão; status em lista fechada | routes/conversations.ts |
 | PUT | /api/conversations/:id/observations | sessão; somente acesso completo à conversa; até 2.000 caracteres | routes/conversations.ts |
 | GET | /api/media/:id | sessão; id precisa ser UUID (400) e conhecido (404) | routes/media.ts |
-| GET | /api/contacts/:id/avatar | sessão; conversa/contato precisa estar visível (`canViewConversation` ou `visibleContact`); foto consultada sob demanda, URL não persistida | routes/contacts.ts || GET | /api/contacts | sessão | routes/contacts.ts |
+| GET | /api/contacts/:id/avatar | sessão; conversa/contato precisa estar visível (`canViewConversation` ou `visibleContact`); foto consultada sob demanda, URL não persistida; fora do alcance responde 404 e registra `denied` | routes/contacts.ts |
+| GET | /api/contacts | sessão | routes/contacts.ts |
 | POST | /api/contacts/start | sessão | routes/contacts.ts |
 | PUT | /api/contacts/:id | sessão; id precisa ser contato, conversa ou endereço PN/LID (404) | routes/contacts.ts |
 | POST | /api/messages/send | sessão; jid precisa ser válido (422) e do CRM (403); `to` de outra conversa 409 | routes/messages.ts |

@@ -103,7 +103,11 @@ export function contactRoutes({ whatsapp, contacts, conversations, upsertContact
     const contact = contacts.get(id) || [...contacts.values()].find(item => item.jid === id || (conversation?.phone && item.phone === conversation.phone));
     const actor = currentUser(req);
     const visible = (conversation && canViewConversation(actor, conversation)) || (contact && visibleContact(actor, contact));
-    if (!visible) return res.status(404).json({ error: 'Foto não disponível.' });
+    if (!visible) {
+      // F1.8: conversa ou contato que existe fora do alcance gera uma linha `denied` na auditoria.
+      if (conversation || contact) auditDenied(audit, actor, 'contacts.avatar', conversation ? { type: 'conversation', id: conversation.id } : { type: 'contact', id: contact!.id }, conversation?.id);
+      return res.status(404).json({ error: 'Foto não disponível.' });
+    }
     const socket = whatsapp.socket();
     if (!socket || !whatsapp.connected()) return res.status(404).json({ error: 'Foto não disponível.' });
     const jid = conversation?.id?.includes('@') ? conversation.id : contact?.jid || '';

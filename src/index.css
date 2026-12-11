@@ -794,25 +794,28 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 
 /* Kanban: avatar real sem alterar a geometria dos cartões. */
 .kanban-contact-photo { object-fit: cover; flex: 0 0 auto; }
+.chat-header img.avatar { object-fit: cover; flex: 0 0 auto; }
+/* Voltar ao Kanban: texto em --ink-2 (contraste AA nos temas claro e escuro), 13px e foco visível. */
 .chat-back-kanban {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   width: fit-content;
   margin: 0 0 4px;
-  padding: 4px 9px;
-  border: 1px solid var(--border, rgba(148,163,184,.28));
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: transparent;
-  color: var(--muted-foreground, inherit);
+  color: var(--ink-2);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   transition: background .18s ease, border-color .18s ease, color .18s ease;
 }
 .chat-back-kanban:hover {
-  background: var(--surface-hover, rgba(148,163,184,.12));
-  border-color: var(--primary, currentColor);
-  color: var(--foreground, inherit);
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--ink);
 }
+.chat-back-kanban:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
