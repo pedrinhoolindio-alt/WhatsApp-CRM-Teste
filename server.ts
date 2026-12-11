@@ -57,11 +57,11 @@ import { validateNewDeal } from './src/domain/deals.js';
 import { randomBytes } from 'node:crypto';
 import { ActivitiesStore, activityRoutes } from './src/crm/routes/activities.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
-import { canViewReports } from './src/domain/access-contract.js';
+import { canViewReports, has } from './src/domain/access-contract.js';
 import { canAssign, canViewAllContacts } from './src/domain/access-contract.js';
 import { sameClient } from './src/domain/activities.js';
 import { createQueuedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
-import { calculateSlaAlerts } from './src/domain/sla-engine.js';
+import { calculateSlaAlerts, calculateConversationClock } from './src/domain/sla-engine.js';
 import { visibleSlaAlerts } from './src/crm/sla-audience.js';
 import { readAiConfig } from './src/ai/config.js';
 import { isWhatsAppHomologationMode, canStartWhatsApp, canResumeWhatsAppSession } from './src/whatsapp/homologation.js';
@@ -1162,6 +1162,34 @@ function slaAlertsForUser(user: CrmUser) {
     user, conversations, assignments, access: conversationAccess
   });
 }
+// Temporizadores ao vivo: o atendente vê os seus; quem tem "Ver alertas de todos" (supervisor)
+// ou é administrador vê todos, no painel de SLA. Mesmas regras de visibilidade dos alertas.
+app.get('/api/sla/clocks', (req, res) => {
+  const user = currentUser(req);
+  if (!user) return res.status(401).json({ error: 'Não autenticado.' });
+  const actor = actorOf(user);
+  const canSeeAll = actor.kind === 'admin' || has(actor, 'alerts.view_all');
+  const settings = settingsStore.get().settings;
+  const now = Date.now();
+  const clocks = [];
+  for (const conversation of conversations.values()) {
+    if (conversation.id === 'demo-1') continue;
+    const level = conversationAccess.access(user, conversation);
+    if (level === 'none') continue;
+    const assignment = assignments.get(conversation.id);
+    if (!canSeeAll && assignment?.assignedTo !== user.id) continue;
+    const clock = calculateConversationClock(conversation, assignment, settings, now);
+    if (!clock) continue;
+    clocks.push({
+      ...clock,
+      conversationId: level === 'full' ? conversation.id : conversationAccess.previewIdOf(conversation),
+      name: level === 'full' ? conversation.name : 'Cliente na fila',
+      status: assignment?.status ?? 'queue',
+      assignedName: assignment?.assignedName ?? null
+    });
+  }
+  return res.json({ scope: canSeeAll ? 'all' : 'own', serverTime: new Date(now).toISOString(), clocks });
+});
 const lastSlaSnapshotBySocket = new Map<string, string>();
 function emitSlaAlerts(socket: import('socket.io').Socket) {
   const user = socket.data.crmUser as CrmUser | undefined;

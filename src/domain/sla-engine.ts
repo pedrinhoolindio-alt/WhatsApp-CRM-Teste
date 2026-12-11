@@ -167,3 +167,56 @@ export function calculateSlaAlerts(
   }
   return out;
 }
+
+/** Relógio ao vivo de um atendimento aberto: qual tempo está correndo agora e em que nível. */
+export type SlaClock = {
+  conversationId: string;
+  indicator: SlaIndicator;
+  level: 'ok' | 'attention' | 'breach';
+  elapsedSeconds: number;
+  attentionSeconds: number;
+  breachSeconds: number;
+};
+
+export function calculateConversationClock(
+  conversation: StoredConversation,
+  assignment: AssignmentRecord | undefined,
+  settings: SlaSettings,
+  now: number | Date = Date.now()
+): SlaClock | null {
+  const nowMs = now instanceof Date ? now.getTime() : now;
+  if (!Number.isFinite(nowMs)) return null;
+  const status = assignment?.status ?? conversation.status ?? 'queue';
+  if (status === 'closed') return null;
+  const events = orderedEvents(assignment);
+  const make = (indicator: SlaIndicator, seconds: number): SlaClock => ({
+    conversationId: conversation.id,
+    indicator,
+    level: levelFor(indicator, seconds, settings) ?? 'ok',
+    elapsedSeconds: seconds,
+    attentionSeconds: settings.thresholds[indicator].attention * 60,
+    breachSeconds: settings.thresholds[indicator].breach * 60
+  });
+  if (status === 'queue') {
+    const lastQueue = [...events].reverse().find(e => e.type === 'queue_entered');
+    return lastQueue ? make('tme', elapsed(Date.parse(lastQueue.at), nowMs, settings)) : null;
+  }
+  // Em atendimento: o que importa é o cliente esperando resposta; respondido, mostra o TMA.
+  const lastCustomerAt = validAt(assignment?.lastCustomerMessageAt);
+  const lastReplyAt = validAt(assignment?.lastReplyAt);
+  if (lastCustomerAt !== null && lastCustomerAt <= nowMs && (lastReplyAt === null || lastReplyAt < lastCustomerAt || lastReplyAt > nowMs)) {
+    return make('noReply', elapsed(lastCustomerAt, nowMs, settings));
+  }
+  let activeStart: number | null = null;
+  let total = 0;
+  for (const event of events) {
+    const at = Date.parse(event.at);
+    if ((event.type === 'claimed' || event.type === 'assigned') && activeStart === null) activeStart = at;
+    else if ((event.type === 'queue_entered' || event.type === 'closed') && activeStart !== null) {
+      total += elapsed(activeStart, at, settings);
+      activeStart = null;
+    }
+  }
+  if (activeStart === null) return null;
+  return make('tma', total + elapsed(activeStart, nowMs, settings));
+}

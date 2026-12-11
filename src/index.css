@@ -948,3 +948,29 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .knowledge-notes{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 .knowledge-notes textarea{width:100%;resize:vertical}
 .knowledge-status{font-size:13px;margin:0;color:var(--muted,#374151)}
+
+/* Temporizadores de SLA ao vivo */
+.sla-timer{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:12px;line-height:1.5;white-space:nowrap;border:1px solid transparent;font-variant-numeric:tabular-nums}
+.sla-timer b{font-weight:700}
+.sla-timer-dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.sla-timer.sla-ok{color:#15803d;background:rgba(22,163,74,.1);border-color:rgba(22,163,74,.3)}
+.sla-timer.sla-attention{color:#b45309;background:rgba(217,119,6,.12);border-color:rgba(217,119,6,.38)}
+.sla-timer.sla-breach{color:#b91c1c;background:rgba(220,38,38,.12);border-color:rgba(220,38,38,.42)}
+.sla-timer.sla-breach .sla-timer-dot{animation:sla-pulse 1s ease-in-out infinite}
+@keyframes sla-pulse{50%{opacity:.25}}
+.sla-timer.compact{padding:1px 7px;font-size:11px;gap:4px;margin-left:4px}
+.chat-person .sla-timer{margin-top:3px;align-self:flex-start}
+.sla-board{margin-top:20px;padding:16px;border:1px solid var(--line,#e5e7eb);border-radius:12px;background:var(--surface,#fff);display:flex;flex-direction:column;gap:12px}
+.sla-board-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start}
+.sla-board-head>span{display:flex;flex-direction:column;gap:3px}
+.sla-board-head small{color:var(--muted,#6b7280)}
+.sla-board-totals{display:flex;gap:8px;flex-wrap:wrap}
+.sla-board-table{width:100%;border-collapse:collapse;font-size:13px}
+.sla-board-table th{text-align:left;font-weight:600;color:var(--muted,#6b7280);padding:6px 8px;border-bottom:1px solid var(--line,#e5e7eb)}
+.sla-board-table td{padding:8px;border-bottom:1px solid var(--line,#f1f5f9)}
+.sla-board-table tbody tr{cursor:pointer}
+.sla-board-table tbody tr:hover{background:rgba(37,99,235,.05)}
+.sla-board-table tr.sla-row-breach td:first-child{box-shadow:inset 3px 0 0 #dc2626}
+.sla-board-table tr.sla-row-attention td:first-child{box-shadow:inset 3px 0 0 #d97706}
+.sla-board-time{font-variant-numeric:tabular-nums;font-weight:700}
+.sla-board-empty{color:var(--muted,#6b7280);font-size:13px;margin:0}
