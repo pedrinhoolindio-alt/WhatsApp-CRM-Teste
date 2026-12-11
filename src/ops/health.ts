@@ -29,10 +29,28 @@ export type HealthInput = {
   media: MediaAuditReport | null;
   whatsapp: WhatsAppLike;
   /** F1.8: estado do registro de auditoria (AuditLog.status()). */
+  /** PR #141 (R-2/R-5): livro durável dos envios (DurableSendLedger.stats()). */
+  sendLedger?: SendLedgerStats;
   audit?: { state: 'ok' | 'degraded'; lastError: { at: string; phase: string } | null; months: string[]; reconcile: { closed: number; unreadable: number; at: string } | null };
 };
 
 const MIRROR_FAILURES_DEGRADED = 3;
+
+type SendLedgerStats = { available: boolean; reason: string | null; entries: number; pending: number; completed: number; maxEntries: number; oldestPendingAt: number | null };
+/** Fração da capacidade a partir da qual o livro de envios aparece como degradado. */
+export const SEND_LEDGER_NEAR_LIMIT = 0.8;
+
+/**
+ * Livro de envios: indisponível (envios com chave bloqueados) é 'down'; pendentes aguardando
+ * conferência ou capacidade perto do limite é 'degraded', com o motivo. Sem conteúdo nem chaves.
+ */
+export function sendLedgerHealth(stats: SendLedgerStats, now = Date.now()): Component & { entries: number; pending: number; maxEntries: number; oldestPendingMinutes: number | null } {
+  const base = { entries: stats.entries, pending: stats.pending, maxEntries: stats.maxEntries, oldestPendingMinutes: stats.oldestPendingAt === null ? null : Math.max(0, Math.round((now - stats.oldestPendingAt) / 60_000)) };
+  if (!stats.available) return { state: 'down', reason: 'livro de envios ilegível: envios bloqueados', ...base };
+  if (stats.entries >= stats.maxEntries * SEND_LEDGER_NEAR_LIMIT) return { state: 'degraded', reason: `livro de envios em ${Math.round(stats.entries / stats.maxEntries * 100)}% da capacidade`, ...base };
+  if (stats.pending > 0) return { state: 'degraded', reason: `${stats.pending} envio(s) com resultado incerto aguardando conferência`, ...base };
+  return { state: 'ok', reason: null, ...base };
+}
 
 export function storageHealth({ restore, mirror, media }: Pick<HealthInput, 'restore' | 'mirror' | 'media'>): Component & { parts: Record<string, Component> } {
   const parts: Record<string, Component> = {};
@@ -89,6 +107,7 @@ export function healthReport(input: HealthInput) {
     process: { state: 'ok' as ComponentState, uptimeSeconds: Math.round(input.uptimeMs / 1000), memoryMb: Math.round(input.memoryRssBytes / 1024 / 1024) },
     storage: storageHealth(input),
     whatsapp: whatsappHealth(input.whatsapp),
+    ...(input.sendLedger ? { sendLedger: sendLedgerHealth(input.sendLedger) } : {}),
     ...(input.audit ? { audit: { state: input.audit.state, reason: input.audit.lastError ? `última gravação falhou (${input.audit.lastError.phase})` : null, lastErrorAt: input.audit.lastError?.at ?? null, months: input.audit.months.length, reconcile: input.audit.reconcile } } : {})
   };
 }

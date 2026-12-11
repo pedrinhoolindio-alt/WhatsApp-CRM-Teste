@@ -123,7 +123,7 @@ describe('rotas de envio', () => {
     assert.deepEqual(env.sent.at(-1), { jid: JID, payload: { text: 'oi' } });
   });
 
-  test('arquivo: grava, indexa e envia; falha no envio desfaz arquivo e índice', async () => {
+  test('arquivo: grava, indexa e envia; falha após iniciar envio preserva arquivo e índice', async () => {
     const url = '/api/messages/send-media?jid=' + encodeURIComponent(JID);
     const headers = { 'content-type': 'image/png', 'x-file-name': encodeURIComponent('foto.png'), 'x-caption': encodeURIComponent('legenda') };
     assert.equal((await fetch(srv.base + url, { method: 'POST', headers, body: Buffer.alloc(0) })).status, 400);
@@ -140,8 +140,8 @@ describe('rotas de envio', () => {
     try {
       const failed = await fetch(srv.base + url, { method: 'POST', headers, body: Buffer.from('png') });
       assert.equal(failed.status, 502);
-      assert.equal(env.mediaFiles.size, 1);
-      assert.equal(fs.readdirSync(env.dir).length, 1);
+      assert.equal(env.mediaFiles.size, 2, 'o anexo da chamada ambígua permanece indexado');
+      assert.equal(fs.readdirSync(env.dir).length, 2, 'o arquivo potencialmente enviado não é apagado');
     } finally { env.setFailSend(false); }
   });
 

@@ -28,6 +28,7 @@ import { conversationRoutes } from './src/crm/routes/conversations.js';
 import { mediaRoutes } from './src/crm/routes/media.js';
 import { contactRoutes } from './src/crm/routes/contacts.js';
 import { messageRoutes } from './src/crm/routes/messages.js';
+import { DurableSendLedger } from './src/crm/durable-send-ledger.js';
 import { loadAssignmentsFile, saveAssignmentsFile, loadContactsFile, persistContactsFile, upsertContactIn, loadMediaIndexFile, persistMediaIndexFile } from './src/crm/stores.js';
 import { createRecipientResolver } from './src/whatsapp/recipient.js';
 import { createIncomingHandlers } from './src/whatsapp/incoming.js';
@@ -36,6 +37,7 @@ import { readyHandler, healthDetailsHandler } from './src/ops/health.js';
 import { auditMediaStore, describeMediaAudit, unreferencedMedia, ensureMediaDirPrivate, type MediaAuditReport } from './src/crm/media-integrity.js';
 import { createOutgoingMediaRegistry } from './src/crm/outgoing-media.js';
 import { createConversationAliases } from './src/whatsapp/conversation-identity.js';
+import { acquireDataDirLock } from './src/ops/instance-lock.js';
 import { acquireSessionLock, SessionLockedError, SESSION_LOCK_HEARTBEAT_MS, type SessionLock } from './src/whatsapp/session-lock.js';
 import { readReconnectDelays, decideAfterClose, type ReconnectStopReason } from './src/whatsapp/reconnect.js';
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
@@ -80,6 +82,25 @@ const makeWASocket: typeof baileysMakeWASocket =
 const baileysLogger = P({ level: 'silent' });
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// R-5 (PR #141): um único processo por pasta de dados, antes de ler ou gravar qualquer arquivo dela.
+const dataDirLock = (() => {
+  const dataDir = process.env.CRM_DATA_DIR || path.join(__dirname, 'data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  try {
+    return acquireDataDirLock(dataDir, {
+      onLost: () => {
+        console.error('[CRM] A trava da pasta de dados passou para outro processo. Encerrando para não sobrescrever os dados dele.');
+        process.exit(1);
+      }
+    });
+  } catch (error) {
+    console.error('[CRM]', error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+})();
+process.once('exit', () => { try { dataDirLock.stop(); } catch { /* saída: só arrumação */ } });
+
 const app = express();
 app.disable('x-powered-by');
 const server = http.createServer(app);
@@ -309,6 +330,8 @@ const DATA_DIR = process.env.CRM_DATA_DIR || path.join(__dirname, 'data');
 const CONTACTS_FILE = path.join(DATA_DIR, 'contacts.json');
 const MEDIA_DIR = process.env.CRM_MEDIA_DIR || path.join(DATA_DIR, 'media');
 const MEDIA_INDEX_FILE = path.join(DATA_DIR, 'media-index.json');
+// F1.7: intenção/resultado dos envios persistidos antes de responder ou chamar novamente o WhatsApp.
+const durableSendLedger = new DurableSendLedger(path.join(DATA_DIR, 'send-ledger.json'));
 const configuredMediaLimitMb = Number(process.env.WHATSAPP_MAX_INCOMING_MEDIA_MB || 50);
 const MAX_INCOMING_MEDIA_BYTES = Math.min(200, Math.max(1, Number.isFinite(configuredMediaLimitMb) ? configuredMediaLimitMb : 50)) * 1024 * 1024;
 const contacts = new Map<string, StoredContact>();
@@ -436,7 +459,7 @@ const resolveRecipientJidFromPhone = createRecipientResolver({ socket: () => soc
 let liveCopilot: ReturnType<typeof createLiveCopilot> | null = null;
 const { processIncomingMessage } = createIncomingHandlers({
   mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations,
-  processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases,
+  processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases, sendLedger: durableSendLedger,
   recordQueueEntry: (conversationId, at) => {
     // Só cria o marco inicial. Histórico antigo sem timestamp não recebe horário inventado.
     if (assignments.has(conversationId)) return;
@@ -794,7 +817,8 @@ app.get('/api/health/details', healthDetailsHandler(() => ({
   mirror: storage.mirror ? storage.mirror.status() : null,
   media: mediaAudit,
   whatsapp: { connected: isConnected, connecting: isStarting, hasQr: Boolean(latestQr), reconnect: reconnectInfo, diagnosisError: lastConnectionDiagnosis?.error ?? null },
-  audit: auditLog.status()
+  audit: auditLog.status(),
+  sendLedger: durableSendLedger.stats()
 }), currentUser));
 
 app.get('/api/whatsapp/status', whatsappStatusHandler(() => ({
@@ -954,7 +978,7 @@ app.use(messageRoutes({ recordReply: (conversationId, at) => {
   if (!record) return;
   assignments.set(conversationId, withReply(record, at));
   saveAssignments();
-}, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog }));
+}, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, durableSendLedger, audit: auditLog }));
 
 io.use(async (socket, next) => {
   try {
