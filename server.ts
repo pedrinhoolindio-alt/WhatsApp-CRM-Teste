@@ -1169,7 +1169,7 @@ function recordHeat(conversationId: string, text: string) {
   saveAssignments();
   emitConversationHistory();
 }
-app.use(copilotRoutes({ conversations, access: conversationAccess, service: copilotService, onAnalysis: recordHeat }));
+app.use(copilotRoutes({ conversations, access: conversationAccess, service: copilotService, onAnalysis: recordHeat, canViewReports: user => canViewReports(actorOf(user)) }));
 // Mapa de calor: atendimentos encerrados agrupados pela etapa em que pararam e pelo motivo.
 app.get('/api/reports/heatmap', (req, res) => {
   if (!canViewReports(actorOf(currentUser(req)))) return res.status(403).json({ error: 'Sua conta não vê relatórios.' });

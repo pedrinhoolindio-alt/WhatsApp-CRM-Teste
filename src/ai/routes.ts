@@ -10,6 +10,7 @@ type AccessControl = {
 
 type CopilotService = {
   suggest(input: { messages: Array<{ role: 'user' | 'assistant'; content: string }> }, signal?: AbortSignal): Promise<CopilotSuggestion>;
+  analyzeReport?(input: { report: string; fallback: string }, signal?: AbortSignal): Promise<CopilotSuggestion>;
 };
 
 export function copilotRoutes(deps: {
@@ -19,6 +20,8 @@ export function copilotRoutes(deps: {
   getUser?: (req: express.Request) => CrmUser;
   /** Análise pronta: o servidor guarda o calor do negócio e a etapa da conversa. */
   onAnalysis?: (conversationId: string, text: string) => void;
+  /** BI da Visão 360: quem pode pedir análise de relatório (reports.view). */
+  canViewReports?: (user: CrmUser) => boolean;
 }) {
   const router = express.Router();
   const activeByConversation = new Set<string>();
@@ -100,6 +103,35 @@ export function copilotRoutes(deps: {
       const remaining = (activeByUser.get(userId) ?? 1) - 1;
       if (remaining > 0) activeByUser.set(userId, remaining);
       else activeByUser.delete(userId);
+    }
+  });
+
+  // Análise por IA de um relatório do BI (Visão 360). O corpo traz só números agregados em
+  // texto, montados pela tela a partir dos dados que a própria conta já vê; nenhum nome de
+  // cliente, telefone ou mensagem. A rota não grava nada e não envia nada ao WhatsApp.
+  const activeReportByUser = new Set<string>();
+  router.post('/api/ai/report-analysis', async (req, res) => {
+    const user = getUser(req);
+    if (!deps.canViewReports?.(user) || !deps.service.analyzeReport) return res.status(403).json({ error: 'Sua conta não vê relatórios.' });
+    const report = typeof req.body?.report === 'string' ? req.body.report.trim() : '';
+    const fallback = typeof req.body?.fallback === 'string' ? req.body.fallback.trim() : '';
+    if (!report || report.length > 12000 || fallback.length > 6000) return res.status(400).json({ error: 'Relatório inválido para análise.' });
+    if (activeReportByUser.has(user.id)) return res.status(429).json({ error: 'Já existe uma análise em andamento. Aguarde.' });
+    activeReportByUser.add(user.id);
+    const controller = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) controller.abort(); });
+    try {
+      const analysis = await deps.service.analyzeReport({ report, fallback: fallback || 'Sem análise disponível.' }, controller.signal);
+      if (controller.signal.aborted || res.destroyed) return;
+      if (!deps.canViewReports(getUser(req))) return res.status(403).json({ error: 'Sua conta não vê relatórios.' });
+      return res.json({ analysis });
+    } catch (error) {
+      if (controller.signal.aborted || res.destroyed) return;
+      if (error instanceof AiDisabledError) return res.status(503).json({ error: 'A IA está desativada neste ambiente.', code: 'ai_disabled' });
+      if (error instanceof AiUnavailableError) return res.status(503).json({ error: 'O serviço de IA está indisponível no momento.', code: 'ai_unavailable' });
+      return res.status(502).json({ error: 'Não foi possível gerar a análise. Tente novamente.' });
+    } finally {
+      activeReportByUser.delete(user.id);
     }
   });
 
