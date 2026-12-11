@@ -895,3 +895,16 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .heat-chip.heat-quente{background:#fee2e2;color:#b91c1c}
 .heat-chip.heat-morna{background:#fef3c7;color:#b45309}
 .heat-chip.heat-fria{background:#dbeafe;color:#1d4ed8}
+
+/* Mapa de calor dos encerramentos (Relatórios). */
+.heatmap-card{margin:14px 0 18px;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.heatmap-head{display:flex;justify-content:space-between;align-items:center}
+.heatmap-head h3{margin:0;font-size:16px}
+.heatmap-head button{padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit;cursor:pointer}
+.heatmap-sub{color:var(--muted);font-size:12px;margin:6px 0 12px}
+.heatmap-empty{color:var(--muted);font-size:13px}
+.heatmap-scroll{overflow:auto}
+.heatmap-table{border-collapse:collapse;font-size:12px;min-width:100%}
+.heatmap-table th,.heatmap-table td{border:1px solid var(--line);padding:7px 9px;text-align:center;white-space:nowrap}
+.heatmap-table tbody th{text-align:left;font-weight:600;text-transform:capitalize}
+.heatmap-total{font-weight:700}

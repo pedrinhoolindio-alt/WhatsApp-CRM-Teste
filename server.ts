@@ -55,6 +55,7 @@ import { validateNewDeal } from './src/domain/deals.js';
 import { randomBytes } from 'node:crypto';
 import { ActivitiesStore, activityRoutes } from './src/crm/routes/activities.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
+import { canViewReports } from './src/domain/access-contract.js';
 import { canAssign, canViewAllContacts } from './src/domain/access-contract.js';
 import { sameClient } from './src/domain/activities.js';
 import { createQueuedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
@@ -1005,6 +1006,23 @@ function recordHeat(conversationId: string, text: string) {
   emitConversationHistory();
 }
 app.use(copilotRoutes({ conversations, access: conversationAccess, service: copilotService, onAnalysis: recordHeat }));
+// Mapa de calor: atendimentos encerrados agrupados pela etapa em que pararam e pelo motivo.
+app.get('/api/reports/heatmap', (req, res) => {
+  if (!canViewReports(actorOf(currentUser(req)))) return res.status(403).json({ error: 'Sua conta não vê relatórios.' });
+  const cells: Record<string, Record<string, number>> = {};
+  const heat: Record<string, number> = { quente: 0, morna: 0, fria: 0, sem_analise: 0 };
+  let closed = 0;
+  for (const record of assignments.values()) {
+    if (record.status !== 'closed') continue;
+    closed += 1;
+    const stage = record.stagePoint || 'sem análise do Copiloto';
+    const reason = record.closeReason || 'sem motivo';
+    (cells[stage] ||= {})[reason] = ((cells[stage] ||= {})[reason] ?? 0) + 1;
+    heat[record.heat ?? 'sem_analise'] += 1;
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ closed, cells, heat });
+});
 liveCopilot = createLiveCopilot({
   enabled: aiConfig.enabled,
   waitMs: aiConfig.debounce.waitMs,
