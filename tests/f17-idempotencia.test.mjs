@@ -129,6 +129,9 @@ describe('F1.7 — envio idempotente', () => {
     const retry = await sendText(srv.base, 'persistencia falha', { key: 'chave-complete-falha-01' });
     assert.equal(retry.status, 409);
     assert.equal(env.sent.length - before, 1);
+    // Remove o diretório artificial usado para simular falha de rename; o estado pendente
+    // continua na memória do ledger e será gravado na próxima mutação válida.
+    fs.rmSync(path.join(env.dir, 'send-ledger.json'), { recursive: true, force: true });
   });
 
   test('falha de resolução antes do envio libera a chave para nova tentativa', async () => {
