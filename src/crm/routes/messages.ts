@@ -103,12 +103,14 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
         return res.status(403).json({ error: 'Sua conta não pode responder nesta conversa.' });
       }
       // F1.8 (PR 5): intenção gravada antes de tocar no disco ou no WhatsApp. Sem ela, 503.
+      // beginAudit responde 503 por conta própria (dentro dele) quando a auditoria está fora do ar,
+      // e o middleware de idempotência decide liberar a chave nesse res.json. Por isso a marca de
+      // "nada foi enviado" precisa existir ANTES da chamada, não depois.
+      res.locals.idempotencySafeToRetry = true;
       step = beginAudit(audit, res, actor, { action: 'messages.send_media', target: { type: 'conversation', id: linkedConversation.id }, conversationId: linkedConversation.id, details: { kind } });
-      if (!step) {
-        // A auditoria falhou antes do envio: liberar a chave para uma tentativa segura.
-        res.locals.idempotencySafeToRetry = true;
-        return;
-      }
+      // Auditoria gravada: daqui em diante um 5xx só libera a chave se o catch provar que o envio não foi tentado.
+      res.locals.idempotencySafeToRetry = false;
+      if (!step) return;
       // F1.7: o eco do envio (e as respostas) por este endereço entram nesta conversa.
       conversationAliases.link(recipientJid, linkedConversation.id);
       const buffer = req.body as Buffer;
@@ -199,12 +201,14 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
         return res.status(403).json({ error: 'Sua conta não pode responder nesta conversa.' });
       }
       // F1.8 (PR 5): intenção gravada antes do envio (nunca o texto). Sem ela, 503 e nada sai.
+      // beginAudit responde 503 por conta própria (dentro dele) quando a auditoria está fora do ar,
+      // e o middleware de idempotência decide liberar a chave nesse res.json. Por isso a marca de
+      // "nada foi enviado" precisa existir ANTES da chamada, não depois.
+      res.locals.idempotencySafeToRetry = true;
       step = beginAudit(audit, res, actor, { action: 'messages.send', target: { type: 'conversation', id: linkedConversation.id }, conversationId: linkedConversation.id });
-      if (!step) {
-        // A auditoria falhou antes do envio: liberar a chave para uma tentativa segura.
-        res.locals.idempotencySafeToRetry = true;
-        return;
-      }
+      // Auditoria gravada: daqui em diante um 5xx só libera a chave se o catch provar que o envio não foi tentado.
+      res.locals.idempotencySafeToRetry = false;
+      if (!step) return;
       // F1.7: o eco do envio (e as respostas) por este endereço entram nesta conversa.
       conversationAliases.link(recipientJid, linkedConversation.id);
 

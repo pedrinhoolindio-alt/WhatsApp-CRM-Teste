@@ -194,38 +194,40 @@ describe('F1.7 — envio idempotente', () => {
 
 test('auditoria indisponível libera a chave nas rotas de texto e mídia', async () => {
   const env = makeEnv();
+  // As rotas capturam `audit` na construção: a auditoria precisa existir antes do listen.
+  // Este adaptador alterna entre "fora do ar" (intent lança) e "no ar" (grava e segue).
+  const auditState = { down: true, intents: 0 };
+  env.deps.audit = {
+    intent() { if (auditState.down) throw new AuditUnavailableError(); auditState.intents += 1; return 'req-' + auditState.intents; },
+    outcome() {},
+    denied() {}
+  };
   const srv = await listen(env);
   const before = env.sent.length;
   try {
-    env.deps.audit = {
-      intent() { throw new AuditUnavailableError(); },
-      outcome() {},
-      denied() {}
-    };
-
     const textKey = 'chave-auditoria-txt';
     const textFirst = await sendText(srv.base, 'auditoria texto', { key: textKey });
     assert.equal(textFirst.status, 503);
     assert.equal(env.sent.length, before, 'texto não pode sair sem auditoria');
-    env.deps.audit = undefined;
+    auditState.down = false;
     const textRetry = await sendText(srv.base, 'auditoria texto', { key: textKey });
-    assert.equal(textRetry.status, 200);
+    assert.equal(textRetry.status, 200, 'a chave foi liberada: a nova tentativa não recebe 409');
     assert.equal(env.sent.length, before + 1, 'a chave liberada permite uma única tentativa');
 
-    env.deps.audit = {
-      intent() { throw new AuditUnavailableError(); },
-      outcome() {},
-      denied() {}
-    };
+    auditState.down = true;
     const mediaKey = 'chave-auditoria-mid';
     const png = Buffer.from('89504e470d0a1a0a0000', 'hex');
     const mediaFirst = await sendFile(srv.base, png, mediaKey);
     assert.equal(mediaFirst.status, 503);
     assert.equal(env.sent.length, before + 1, 'mídia também não pode sair sem auditoria');
-    env.deps.audit = undefined;
+    auditState.down = false;
     const mediaRetry = await sendFile(srv.base, png, mediaKey);
-    assert.equal(mediaRetry.status, 200);
+    assert.equal(mediaRetry.status, 200, 'a chave da mídia foi liberada: sem 409');
     assert.equal(env.sent.length, before + 2, 'a mídia com a mesma chave envia uma única vez');
+
+    // Disco: nenhuma das duas chaves ficou pendente no livro durável.
+    const ledger = fs.readFileSync(path.join(env.dir, 'send-ledger.json'), 'utf8');
+    assert.equal(/"pending"/.test(ledger), false, 'nenhuma chave pendente no livro');
   } finally {
     await srv.close();
     fs.rmSync(env.dir, { recursive: true, force: true });
