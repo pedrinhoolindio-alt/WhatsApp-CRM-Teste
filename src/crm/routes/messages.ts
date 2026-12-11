@@ -12,6 +12,7 @@ import { sha256Of } from '../media-integrity.js';
 import type { MediaKind, StoredConversation, StoredMediaAttachment } from '../types.js';
 import type { WhatsAppAccess } from './contacts.js';
 import { createIdempotencyCache, fingerprintOf, idempotent, type IdempotencyCache } from '../idempotency.js';
+import type { DurableSendLedger } from '../durable-send-ledger.js';
 import { createConversationAliases, type ConversationAliases } from '../../whatsapp/conversation-identity.js';
 import { createOutgoingMediaRegistry, newOutgoingMessageId, type OutgoingMediaRegistry } from '../outgoing-media.js';
 import { MEDIA_DIR_MODE, MEDIA_FILE_MODE } from '../media-integrity.js';
@@ -35,18 +36,20 @@ export type MessageRoutesDeps = {
   outgoingMedia?: OutgoingMediaRegistry;
   /** F1.7: o endereço usado no envio passa a apontar para a conversa (PN/LID). */
   conversationAliases?: ConversationAliases;
+  /** F1.7: livro durável para impedir reenvio após reinício com resultado ambíguo. */
+  durableSendLedger?: DurableSendLedger;
   /** F1.8 (PR 5): intenção antes do envio (falha fechada) e resultado depois; recusas de escopo. */
   audit?: AuditLog;
 };
 
-export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry(), conversationAliases = createConversationAliases(), audit }: MessageRoutesDeps) {
+export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry(), conversationAliases = createConversationAliases(), durableSendLedger, audit }: MessageRoutesDeps) {
   const router = express.Router();
   // O envio já foi confirmado pelo WhatsApp: falha ao persistir o marco não desfaz a mensagem.
   const noteReply = (conversationId: string) => {
     try { recordReply?.(conversationId, new Date().toISOString()); }
     catch { console.error('[CRM][sla] Falha ao registrar o horário da resposta.'); }
   };
-  const sendOnce = idempotent(idempotency, 'send', req => fingerprintOf(req.body?.jid, req.body?.to, req.body?.text));
+  const sendOnce = idempotent(idempotency, 'send', req => fingerprintOf(req.body?.jid, req.body?.to, req.body?.text), durableSendLedger);
   /**
    * F1.8 (D3): `jid` e `to` precisam apontar para a mesma conversa. Antes, `jid` de uma
    * conversa e `to` de outro número registravam o envio numa conversa e entregavam em outra.
@@ -60,7 +63,7 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
     return { conversation, mismatch: expected !== digits };
   }
   const MISMATCH_ERROR = 'O telefone informado não pertence a esta conversa. Atualize a conversa e tente de novo.';
-  const sendMediaOnce = idempotent(idempotency, 'send-media', req => fingerprintOf(req.query, req.get('content-type'), req.get('x-file-name'), req.get('x-caption'), Buffer.isBuffer(req.body) ? req.body : null));
+  const sendMediaOnce = idempotent(idempotency, 'send-media', req => fingerprintOf(req.query, req.get('content-type'), req.get('x-file-name'), req.get('x-caption'), Buffer.isBuffer(req.body) ? req.body : null), durableSendLedger);
 
   router.post('/api/messages/send-media', express.raw({ type: '*/*', limit: '50mb' }), sendMediaOnce, async (req, res) => {
     if (!whatsapp.socket() || !whatsapp.connected()) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
