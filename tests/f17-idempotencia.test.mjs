@@ -7,6 +7,7 @@ import path from 'node:path';
 import express from 'express';
 import { messageRoutes } from '../src/crm/routes/messages.ts';
 import { createIdempotencyCache } from '../src/crm/idempotency.ts';
+import { DurableSendLedger } from '../src/crm/durable-send-ledger.ts';
 import { handleMessageStatusUpdates, nextDeliveryStatus } from '../src/whatsapp/contact-sync.ts';
 import { createSendKeys, fileSendSignature, textSendSignature, SEND_KEY_TTL_MS } from '../src/crm/send-keys.ts';
 
@@ -22,22 +23,25 @@ function makeEnv({ now, maxEntries, waitMs } = {}) {
   const conversations = new Map([[JID, { id: JID, name: 'Um', phone: PHONE, lastMessage: '', time: '', unread: 0, messages: [] }]]);
   const mediaFiles = new Map();
   const sent = [];
-  const control = { failNext: false, delayMs: 0 };
+  const control = { failNext: false, failAfterAccept: false, delayMs: 0 };
   const socket = {
     sendMessage: async (jid, payload) => {
       if (control.delayMs) await sleep(control.delayMs);
       if (control.failNext) { control.failNext = false; throw new Error('falhou'); }
       sent.push({ jid, payload });
+      if (control.failAfterAccept) { control.failAfterAccept = false; throw new Error('resposta perdida após aceitação'); }
       return { key: { id: 'MSG' + sent.length } };
     }
   };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-idem-'));
+  const durableSendLedger = new DurableSendLedger(path.join(dir, 'send-ledger.json'));
   const deps = {
     whatsapp: { socket: () => socket, connected: () => true },
     conversations, mediaFiles, mediaDir: dir,
     persistMediaIndex: () => {},
     resolveRecipientJidFromPhone: async phone => phone + '@s.whatsapp.net',
     replyAccess: () => 'ok',
+    durableSendLedger,
     idempotency: createIdempotencyCache({ ...(now ? { now } : {}), ...(maxEntries ? { maxEntries } : {}), ...(waitMs ? { waitMs } : {}) })
   };
   return { deps, sent, control, mediaFiles, dir };
@@ -106,14 +110,27 @@ describe('F1.7 — envio idempotente', () => {
     } finally { env.control.delayMs = 0; }
   });
 
-  test('falha não fica guardada: a nova tentativa com a mesma chave envia de fato', async () => {
+  test('falha durante chamada ambígua mantém a chave bloqueada e não repete o envio', async () => {
     const before = env.sent.length;
     env.control.failNext = true;
     assert.equal((await sendText(srv.base, 'falha', { key: 'chave-falha-0001' })).status, 502);
     const retry = await sendText(srv.base, 'falha', { key: 'chave-falha-0001' });
-    assert.equal(retry.status, 200);
-    assert.equal(retry.headers.get('idempotent-replayed'), null);
+    assert.equal(retry.status, 409);
+    assert.equal(env.sent.length - before, 0);
+  });
+
+  test('falha após aceitação preserva mídia e bloqueia reenvio duplicado', async () => {
+    const before = env.sent.length;
+    const files = env.mediaFiles.size;
+    env.control.failAfterAccept = true;
+    const png = Buffer.from('89504e470d0a1a0a0000', 'hex');
+    const first = await sendFile(srv.base, png, 'chave-midia-incerta-01');
+    assert.equal(first.status, 502);
     assert.equal(env.sent.length - before, 1);
+    assert.equal(env.mediaFiles.size - files, 1, 'anexo potencialmente enviado deve permanecer disponível');
+    const retry = await sendFile(srv.base, png, 'chave-midia-incerta-01');
+    assert.equal(retry.status, 409);
+    assert.equal(env.sent.length - before, 1, 'retry não pode disparar segundo envio');
   });
 
   test('mesma chave com outro conteúdo: 422; chave inválida: 400; outro usuário: chave própria', async () => {
@@ -158,8 +175,10 @@ test('F1.7 — a chave expira depois de 10 minutos', async () => {
     await sendText(srv.base, 'oi', { key: 'chave-expira-001' });
     assert.equal(env.sent.length, 1);
     clock += 2 * 60_000;
-    await sendText(srv.base, 'oi', { key: 'chave-expira-001' });
-    assert.equal(env.sent.length, 2);
+    const replay = await sendText(srv.base, 'oi', { key: 'chave-expira-001' });
+    assert.equal(replay.status, 200);
+    assert.equal(replay.headers.get('idempotent-replayed'), 'true');
+    assert.equal(env.sent.length, 1);
   } finally { await srv.close(); fs.rmSync(env.dir, { recursive: true, force: true }); }
 });
 
