@@ -134,7 +134,6 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
     // F1.6: null só quando o horário falta ou é inválido; 0 é um horário válido.
     const timestampMs = messageTimestampMs(item?.messageTimestamp);
     const arrivedAt = Date.now();
-    if (type === 'append' && (timestampMs === null || arrivedAt - timestampMs > 2 * 60 * 1000)) return;
     const messageTimestamp = timestampMs ?? arrivedAt;
 
     const jid = item?.key?.remoteJid;
@@ -159,6 +158,16 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
       if (chatId !== jid) conversationAliases.link(jid, chatId);
       if (alternateJid && alternateJid !== chatId) conversationAliases.link(alternateJid, chatId);
       const existingConversation = conversations.get(chatId);
+      // 'append' traz mensagens sincronizadas (inclusive as enviadas pelo celular ou durante uma
+      // reconexão). Histórico antigo de contatos novos continua fora; numa conversa que já está
+      // no CRM, aceita o que for das últimas 24 horas, para não perder mensagens enviadas.
+      if (type === 'append') {
+        const age = timestampMs === null ? Infinity : arrivedAt - timestampMs;
+        if (age > (existingConversation ? 24 * 60 * 60 * 1000 : 2 * 60 * 1000)) {
+          if (existingConversation) console.log('[WhatsApp][append] Mensagem antiga ignorada', { fromMe: Boolean(item.key?.fromMe) });
+          return;
+        }
+      }
       const existingMessage = existingConversation?.messages.find(saved => saved.id === messageId);
 
       // Eventos notify/append podem repetir uma mensagem já processada. Não baixe novamente
