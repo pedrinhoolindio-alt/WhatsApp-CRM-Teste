@@ -990,3 +990,14 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .sla-timer.sla-neutral{color:var(--text,#1f2937);background:rgba(100,116,139,.1);border-color:rgba(100,116,139,.3)}
 .sla-first-reply{font-variant-numeric:tabular-nums;font-weight:600}
 .sla-text-ok{color:#15803d}.sla-text-attention{color:#b45309}.sla-text-breach{color:#b91c1c}
+.sla-board-averages{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.sla-board-averages>div{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--line,#e5e7eb);border-radius:10px}
+.sla-board-averages small,.sla-board-averages span{color:var(--muted,#6b7280);font-size:12px}
+.sla-board-averages b{font-size:20px;font-variant-numeric:tabular-nums}
+.sla-board-table tr.sla-row-wait td:first-child{box-shadow:inset 3px 0 0 #64748b}
+.customer-wait-hint{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px;font-size:13px;background:rgba(217,119,6,.1);border-top:1px solid rgba(217,119,6,.3)}
+.customer-wait-hint.close{background:rgba(220,38,38,.08);border-top-color:rgba(220,38,38,.3)}
+.customer-wait-hint button{padding:6px 14px;border-radius:999px;border:0;background:#dc2626;color:#fff;font-weight:600;cursor:pointer;white-space:nowrap}
+.customer-wait-fields{display:flex;gap:12px;flex-wrap:wrap}
+.customer-wait-fields label{display:flex;flex-direction:column;gap:4px;flex:1;min-width:220px}
+.customer-wait-fields input{padding:7px 9px;border:1px solid var(--line,#d1d5db);border-radius:8px;background:transparent;color:inherit;max-width:120px}

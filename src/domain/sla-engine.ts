@@ -182,6 +182,12 @@ export type SlaClock = {
   firstReplyRunningSeconds: number | null;
   firstReplyAttentionSeconds: number;
   firstReplyBreachSeconds: number;
+  /** Tempo de atendimento acumulado (null antes de alguém pegar). */
+  tmaSeconds: number | null;
+  tmaAttentionSeconds: number;
+  tmaBreachSeconds: number;
+  /** Segundos desde a última mensagem do atendente sem resposta do cliente (null se não está esperando o cliente). */
+  customerWaitSeconds: number | null;
 };
 
 /** Primeira resposta humana de um ciclo: do último ingresso na fila até a 1ª resposta do CRM. */
@@ -193,6 +199,23 @@ export function firstReplyOf(assignment: AssignmentRecord | undefined, settings:
   const firstReplyAt = validAt(assignment?.firstReplyAt);
   if (firstReplyAt !== null && firstReplyAt >= start && firstReplyAt <= nowMs) return { seconds: elapsed(start, firstReplyAt, settings), running: null };
   return { seconds: null, running: elapsed(start, nowMs, settings) };
+}
+
+/** Tempo de atendimento (TMA): soma dos intervalos entre pegar/atribuir e voltar à fila/encerrar. */
+export function tmaSecondsOf(assignment: AssignmentRecord | undefined, settings: SlaSettings, nowMs: number): number | null {
+  let activeStart: number | null = null;
+  let total = 0;
+  let any = false;
+  for (const event of orderedEvents(assignment)) {
+    const at = Date.parse(event.at);
+    if ((event.type === 'claimed' || event.type === 'assigned') && activeStart === null) { activeStart = at; any = true; }
+    else if ((event.type === 'queue_entered' || event.type === 'closed') && activeStart !== null) {
+      total += elapsed(activeStart, at, settings);
+      activeStart = null;
+    }
+  }
+  if (activeStart !== null) total += elapsed(activeStart, nowMs, settings);
+  return any ? total : null;
 }
 
 export function calculateConversationClock(
@@ -207,11 +230,22 @@ export function calculateConversationClock(
   if (status === 'closed') return null;
   const events = orderedEvents(assignment);
   const firstReply = firstReplyOf(assignment, settings, nowMs);
+  const tma = status === 'queue' ? null : tmaSecondsOf(assignment, settings, nowMs);
+  const lastCustomerAt = validAt(assignment?.lastCustomerMessageAt);
+  const lastReplyAt = validAt(assignment?.lastReplyAt);
+  // Aguardando cliente: o atendente mandou a última mensagem (pelo CRM) e o cliente não respondeu.
+  // Conta em horas corridas e não pesa contra o atendente.
+  const customerWaitSeconds = status !== 'queue' && lastReplyAt !== null && lastReplyAt <= nowMs && (lastCustomerAt === null || lastCustomerAt < lastReplyAt)
+    ? Math.floor((nowMs - lastReplyAt) / 1000) : null;
   const make = (indicator: SlaIndicator, seconds: number): SlaClock => ({
     firstReplySeconds: firstReply.seconds,
     firstReplyRunningSeconds: firstReply.running,
     firstReplyAttentionSeconds: settings.thresholds.tpr.attention * 60,
     firstReplyBreachSeconds: settings.thresholds.tpr.breach * 60,
+    tmaSeconds: tma,
+    tmaAttentionSeconds: settings.thresholds.tma.attention * 60,
+    tmaBreachSeconds: settings.thresholds.tma.breach * 60,
+    customerWaitSeconds,
     conversationId: conversation.id,
     indicator,
     level: levelFor(indicator, seconds, settings) ?? 'ok',
@@ -223,22 +257,10 @@ export function calculateConversationClock(
     const lastQueue = [...events].reverse().find(e => e.type === 'queue_entered');
     return lastQueue ? make('tme', elapsed(Date.parse(lastQueue.at), nowMs, settings)) : null;
   }
-  // Em atendimento: o que importa é o cliente esperando resposta; respondido, mostra o TMA.
-  const lastCustomerAt = validAt(assignment?.lastCustomerMessageAt);
-  const lastReplyAt = validAt(assignment?.lastReplyAt);
+  // Em atendimento: o que importa é o cliente esperando resposta; senão, mostra o TMA.
   if (lastCustomerAt !== null && lastCustomerAt <= nowMs && (lastReplyAt === null || lastReplyAt < lastCustomerAt || lastReplyAt > nowMs)) {
     return make('noReply', elapsed(lastCustomerAt, nowMs, settings));
   }
-  let activeStart: number | null = null;
-  let total = 0;
-  for (const event of events) {
-    const at = Date.parse(event.at);
-    if ((event.type === 'claimed' || event.type === 'assigned') && activeStart === null) activeStart = at;
-    else if ((event.type === 'queue_entered' || event.type === 'closed') && activeStart !== null) {
-      total += elapsed(activeStart, at, settings);
-      activeStart = null;
-    }
-  }
-  if (activeStart === null) return null;
-  return make('tma', total + elapsed(activeStart, nowMs, settings));
+  if (tma === null) return null;
+  return make('tma', tma);
 }

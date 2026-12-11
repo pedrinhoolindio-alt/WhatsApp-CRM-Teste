@@ -62,7 +62,7 @@ import { canViewReports, has } from './src/domain/access-contract.js';
 import { canAssign, canViewAllContacts } from './src/domain/access-contract.js';
 import { sameClient } from './src/domain/activities.js';
 import { createQueuedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
-import { calculateSlaAlerts, calculateConversationClock, firstReplyOf } from './src/domain/sla-engine.js';
+import { calculateSlaAlerts, calculateConversationClock, firstReplyOf, tmaSecondsOf } from './src/domain/sla-engine.js';
 import { visibleSlaAlerts } from './src/crm/sla-audience.js';
 import { readAiConfig } from './src/ai/config.js';
 import { isWhatsAppHomologationMode, canStartWhatsApp, canResumeWhatsAppSession } from './src/whatsapp/homologation.js';
@@ -351,6 +351,16 @@ const CONVERSATIONS_FILE = path.join(DATA_DIR, 'conversations.json');
 // Mensagem automática de boas-vindas (Configurações). Texto e liga/desliga em data/welcome.json.
 const WELCOME_FILE = path.join(DATA_DIR, 'welcome.json');
 const KNOWLEDGE_FILE = path.join(DATA_DIR, 'knowledge.json');
+// Aguardando cliente: depois de X minutos sem o cliente responder, lembrete de follow-up; depois
+// de Y minutos, o CRM sugere encerrar como "Sem resposta do cliente" (nunca encerra sozinho).
+const CUSTOMER_WAIT_FILE = path.join(DATA_DIR, 'customer-wait.json');
+let customerWaitSettings = { followUpMinutes: 120, closeMinutes: 1440 };
+try {
+  if (fs.existsSync(CUSTOMER_WAIT_FILE)) {
+    const w = JSON.parse(fs.readFileSync(CUSTOMER_WAIT_FILE, 'utf8'));
+    if (Number.isInteger(w?.followUpMinutes) && Number.isInteger(w?.closeMinutes)) customerWaitSettings = { followUpMinutes: w.followUpMinutes, closeMinutes: w.closeMinutes };
+  }
+} catch (error) { console.error('[CRM][espera-cliente] Arquivo ilegível; usando o padrão.', error); }
 let knowledgeBase: KnowledgeBase = normalizeKnowledge(EMPTY_KNOWLEDGE);
 try { if (fs.existsSync(KNOWLEDGE_FILE)) knowledgeBase = normalizeKnowledge(JSON.parse(fs.readFileSync(KNOWLEDGE_FILE, 'utf8'))); }
 catch (error) { console.error('[CRM][conhecimento] Arquivo da base de conhecimento ilegível; começando vazia.', error); }
@@ -986,6 +996,21 @@ async function sendWelcome(conversationId: string, at: string, contactName?: str
     console.log('[CRM][boas-vindas] Mensagem automática enviada a um novo atendimento.');
   } catch (error) { console.error('[CRM][boas-vindas] Falha ao enviar a mensagem automática.', error); }
 }
+app.get('/api/admin/customer-wait', (req, res) => {
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
+  return res.json(customerWaitSettings);
+});
+app.put('/api/admin/customer-wait', (req, res) => {
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera esta configuração.' });
+  const followUpMinutes = Number(req.body?.followUpMinutes);
+  const closeMinutes = Number(req.body?.closeMinutes);
+  if (!Number.isInteger(followUpMinutes) || !Number.isInteger(closeMinutes) || followUpMinutes < 1 || closeMinutes < 1 || followUpMinutes > 43200 || closeMinutes > 43200) return res.status(400).json({ error: 'Informe minutos inteiros entre 1 e 43200.' });
+  if (closeMinutes <= followUpMinutes) return res.status(400).json({ error: 'A sugestão de encerrar precisa vir depois do lembrete de follow-up.' });
+  try { writeJsonAtomically(CUSTOMER_WAIT_FILE, { followUpMinutes, closeMinutes }); }
+  catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
+  customerWaitSettings = { followUpMinutes, closeMinutes };
+  return res.json(customerWaitSettings);
+});
 app.get('/api/admin/knowledge', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê a base de conhecimento.' });
   return res.json(knowledgeBase);
@@ -1203,7 +1228,21 @@ app.get('/api/sla/clocks', (req, res) => {
     if (reply.seconds === null) continue;
     replySum += reply.seconds; replyCount++;
   }
-  return res.json({ scope: canSeeAll ? 'all' : 'own', serverTime: new Date(now).toISOString(), clocks, firstReplyToday: { count: replyCount, averageSeconds: replyCount ? Math.round(replySum / replyCount) : null } });
+  // TMA médio dos atendimentos encerrados hoje e espera média dos clientes que ainda não responderam.
+  let tmaSum = 0, tmaCount = 0;
+  for (const [id, assignment] of assignments) {
+    const conversation = conversations.get(id);
+    if (!conversation || assignment.status !== 'closed' || !assignment.statusChangedAt) continue;
+    if (new Date(assignment.statusChangedAt).toLocaleDateString('pt-BR', { timeZone: settings.timezone }) !== today) continue;
+    if (conversationAccess.access(user, conversation) === 'none') continue;
+    if (!canSeeAll && assignment.assignedTo !== user.id) continue;
+    const tma = tmaSecondsOf(assignment, settings, now);
+    if (tma === null) continue;
+    tmaSum += tma; tmaCount++;
+  }
+  const waiting = clocks.filter(c => c.customerWaitSeconds !== null);
+  const waitAvg = waiting.length ? Math.round(waiting.reduce((sum, c) => sum + (c.customerWaitSeconds ?? 0), 0) / waiting.length) : null;
+  return res.json({ scope: canSeeAll ? 'all' : 'own', serverTime: new Date(now).toISOString(), clocks, firstReplyToday: { count: replyCount, averageSeconds: replyCount ? Math.round(replySum / replyCount) : null }, tmaClosedToday: { count: tmaCount, averageSeconds: tmaCount ? Math.round(tmaSum / tmaCount) : null }, customerWaitNow: { count: waiting.length, averageSeconds: waitAvg }, customerWait: customerWaitSettings });
 });
 const lastSlaSnapshotBySocket = new Map<string, string>();
 function emitSlaAlerts(socket: import('socket.io').Socket) {

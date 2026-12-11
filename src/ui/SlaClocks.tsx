@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-// Temporizadores de SLA ao vivo. O servidor calcula o tempo (respeitando o expediente) a cada
-// leitura; entre leituras, a tela soma os segundos localmente.
+// Cronômetros do atendimento, ao vivo. O servidor calcula os tempos (respeitando o expediente)
+// a cada leitura; entre leituras, a tela soma os segundos localmente.
+//  - Agora: o que está correndo (fila, cliente esperando resposta ou tempo de atendimento).
+//  - 1ª resposta: da entrada na fila até a primeira resposta humana (boas-vindas não conta).
+//  - Atendimento (TMA): desde que alguém pegou o atendimento.
+//  - Aguardando cliente: desde a última mensagem do atendente sem resposta (não pesa contra ele).
 
 export type SlaClock = {
   conversationId: string;
@@ -17,21 +21,34 @@ export type SlaClock = {
   firstReplyRunningSeconds: number | null;
   firstReplyAttentionSeconds: number;
   firstReplyBreachSeconds: number;
+  tmaSeconds: number | null;
+  tmaAttentionSeconds: number;
+  tmaBreachSeconds: number;
+  customerWaitSeconds: number | null;
 };
-type FirstReplyToday = { count: number; averageSeconds: number | null };
+type Average = { count: number; averageSeconds: number | null };
+export type CustomerWaitLimits = { followUpMinutes: number; closeMinutes: number };
 type ApiFetch = (url: string, init?: RequestInit) => Promise<Response>;
+type Level = SlaClock['level'];
 
 export const CLOCK_LABELS: Record<SlaClock['indicator'], string> = {
   tme: 'Esperando na fila',
   tpr: 'Aguardando 1ª resposta',
   tma: 'Tempo de atendimento',
-  noReply: 'Cliente sem resposta'
+  noReply: 'Cliente esperando resposta'
 };
-export const LEVEL_LABELS: Record<SlaClock['level'], string> = { ok: 'No prazo', attention: 'Atenção', breach: 'Demora crítica' };
+export const LEVEL_LABELS: Record<Level, string> = { ok: 'No prazo', attention: 'Atenção', breach: 'Demora crítica' };
 const STATUS_LABELS: Record<string, string> = { queue: 'Na fila', in_progress: 'Em atendimento', waiting: 'Aguardando cliente' };
+const emptyAverage: Average = { count: 0, averageSeconds: null };
+const average = (value: any): Average => ({ count: Number(value?.count) || 0, averageSeconds: typeof value?.averageSeconds === 'number' ? value.averageSeconds : null });
+
+type State = {
+  scope: 'all' | 'own'; clocks: Record<string, SlaClock>; list: SlaClock[]; fetchedAt: number;
+  firstReplyToday: Average; tmaClosedToday: Average; customerWaitNow: Average; customerWait: CustomerWaitLimits;
+};
 
 export function useSlaClocks(apiFetch: ApiFetch, enabled: boolean) {
-  const [state, setState] = useState<{ scope: 'all' | 'own'; clocks: Record<string, SlaClock>; list: SlaClock[]; fetchedAt: number; firstReplyToday: FirstReplyToday }>({ scope: 'own', clocks: {}, list: [], fetchedAt: Date.now(), firstReplyToday: { count: 0, averageSeconds: null } });
+  const [state, setState] = useState<State>({ scope: 'own', clocks: {}, list: [], fetchedAt: Date.now(), firstReplyToday: emptyAverage, tmaClosedToday: emptyAverage, customerWaitNow: emptyAverage, customerWait: { followUpMinutes: 120, closeMinutes: 1440 } });
   const busy = useRef(false);
   const reload = useCallback(async () => {
     if (!enabled || busy.current) return;
@@ -41,7 +58,11 @@ export function useSlaClocks(apiFetch: ApiFetch, enabled: boolean) {
       if (!r.ok) return;
       const data = await r.json();
       const list: SlaClock[] = Array.isArray(data.clocks) ? data.clocks : [];
-      setState({ scope: data.scope === 'all' ? 'all' : 'own', list, clocks: Object.fromEntries(list.map(c => [c.conversationId, c])), fetchedAt: Date.now(), firstReplyToday: { count: Number(data.firstReplyToday?.count) || 0, averageSeconds: typeof data.firstReplyToday?.averageSeconds === 'number' ? data.firstReplyToday.averageSeconds : null } });
+      setState({
+        scope: data.scope === 'all' ? 'all' : 'own', list, clocks: Object.fromEntries(list.map(c => [c.conversationId, c])), fetchedAt: Date.now(),
+        firstReplyToday: average(data.firstReplyToday), tmaClosedToday: average(data.tmaClosedToday), customerWaitNow: average(data.customerWaitNow),
+        customerWait: { followUpMinutes: Number(data.customerWait?.followUpMinutes) || 120, closeMinutes: Number(data.customerWait?.closeMinutes) || 1440 }
+      });
     } catch { /* tenta de novo na próxima volta */ }
     finally { busy.current = false; }
   }, [apiFetch, enabled]);
@@ -60,91 +81,188 @@ function useNow(intervalMs = 1000) {
   return now;
 }
 
+const levelOf = (seconds: number, attention: number, breach: number): Level => seconds >= breach ? 'breach' : seconds >= attention ? 'attention' : 'ok';
+const tick = (base: number, fetchedAt: number, now: number) => Math.max(0, Math.floor(base + (now - fetchedAt) / 1000));
+
 export function liveClock(clock: SlaClock, fetchedAt: number, now: number) {
-  const seconds = Math.max(0, Math.floor(clock.elapsedSeconds + (now - fetchedAt) / 1000));
-  const level: SlaClock['level'] = seconds >= clock.breachSeconds ? 'breach' : seconds >= clock.attentionSeconds ? 'attention' : 'ok';
-  return { seconds, level };
+  const seconds = tick(clock.elapsedSeconds, fetchedAt, now);
+  return { seconds, level: levelOf(seconds, clock.attentionSeconds, clock.breachSeconds) };
 }
+
+export function liveFirstReply(clock: SlaClock, fetchedAt: number, now: number) {
+  if (clock.firstReplySeconds !== null) {
+    const seconds = clock.firstReplySeconds;
+    return { seconds, done: true, level: levelOf(seconds, clock.firstReplyAttentionSeconds, clock.firstReplyBreachSeconds) };
+  }
+  if (clock.firstReplyRunningSeconds === null) return null;
+  const seconds = tick(clock.firstReplyRunningSeconds, fetchedAt, now);
+  return { seconds, done: false, level: levelOf(seconds, clock.firstReplyAttentionSeconds, clock.firstReplyBreachSeconds) };
+}
+
+export function liveTma(clock: SlaClock, fetchedAt: number, now: number) {
+  if (clock.tmaSeconds === null) return null;
+  const seconds = tick(clock.tmaSeconds, fetchedAt, now);
+  return { seconds, level: levelOf(seconds, clock.tmaAttentionSeconds, clock.tmaBreachSeconds) };
+}
+
+/** Espera pelo cliente: neutro; "follow-up" depois do 1º limite; "sugerir encerrar" depois do 2º. */
+export function liveCustomerWait(clock: SlaClock, fetchedAt: number, now: number, limits: CustomerWaitLimits) {
+  if (clock.customerWaitSeconds === null) return null;
+  const seconds = tick(clock.customerWaitSeconds, fetchedAt, now);
+  const stage: 'waiting' | 'followUp' | 'close' = seconds >= limits.closeMinutes * 60 ? 'close' : seconds >= limits.followUpMinutes * 60 ? 'followUp' : 'waiting';
+  return { seconds, stage };
+}
+const WAIT_TEXT = { waiting: 'Aguardando cliente', followUp: 'Hora do follow-up', close: 'Sugerido encerrar' };
+const WAIT_CLASS = { waiting: 'sla-neutral', followUp: 'sla-attention', close: 'sla-breach' };
 
 export function formatDuration(seconds: number) {
   const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
   const pad = (n: number) => String(n).padStart(2, '0');
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
+const minutesText = (minutes: number) => minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`;
 
-export function liveFirstReply(clock: SlaClock, fetchedAt: number, now: number) {
-  if (clock.firstReplySeconds !== null) {
-    const seconds = clock.firstReplySeconds;
-    return { seconds, done: true, level: (seconds >= clock.firstReplyBreachSeconds ? 'breach' : seconds >= clock.firstReplyAttentionSeconds ? 'attention' : 'ok') as SlaClock['level'] };
-  }
-  if (clock.firstReplyRunningSeconds === null) return null;
-  const seconds = Math.max(0, Math.floor(clock.firstReplyRunningSeconds + (now - fetchedAt) / 1000));
-  return { seconds, done: false, level: (seconds >= clock.firstReplyBreachSeconds ? 'breach' : seconds >= clock.firstReplyAttentionSeconds ? 'attention' : 'ok') as SlaClock['level'] };
-}
-
-/** Tempo da primeira resposta humana (a boas-vindas automática não conta). */
-export function FirstReplyChip({ clock, fetchedAt }: { clock?: SlaClock; fetchedAt: number }) {
-  const now = useNow();
-  if (!clock || clock.indicator === 'tme') return null;
-  const reply = liveFirstReply(clock, fetchedAt, now);
-  if (!reply) return null;
-  return (
-    <span className={`sla-timer sla-${reply.level}`} title="Primeira resposta humana pelo CRM, contada desde a entrada na fila. A boas-vindas automática não conta.">
-      <b>{formatDuration(reply.seconds)}</b><span>{reply.done ? '1ª resposta' : 'Sem 1ª resposta'}</span>
-    </span>
-  );
-}
-
-/** Chip do temporizador. compact = só o tempo (lista de conversas); senão, tempo + o que mede + estado. */
-export function SlaTimer({ clock, fetchedAt, compact = false }: { clock?: SlaClock; fetchedAt: number; compact?: boolean }) {
+/** Item da lista: mostra o que importa agora (espera do cliente ou o cronômetro principal). */
+export function ListClock({ clock, fetchedAt, limits }: { clock?: SlaClock; fetchedAt: number; limits: CustomerWaitLimits }) {
   const now = useNow();
   if (!clock) return null;
+  const wait = liveCustomerWait(clock, fetchedAt, now, limits);
+  if (wait) return <span className={`sla-timer compact ${WAIT_CLASS[wait.stage]}`} title={`${WAIT_TEXT[wait.stage]}: o cliente não respondeu à última mensagem há ${formatDuration(wait.seconds)}`}>⏳ <b>{formatDuration(wait.seconds)}</b></span>;
   const { seconds, level } = liveClock(clock, fetchedAt, now);
-  const title = `${CLOCK_LABELS[clock.indicator]}: ${formatDuration(seconds)} · ${LEVEL_LABELS[level]} (atenção em ${Math.round(clock.attentionSeconds / 60)} min, crítico em ${Math.round(clock.breachSeconds / 60)} min)`;
+  return <span className={`sla-timer compact sla-${level}`} title={`${CLOCK_LABELS[clock.indicator]}: ${formatDuration(seconds)} · ${LEVEL_LABELS[level]}`}><span className="sla-timer-dot"/><b>{formatDuration(seconds)}</b></span>;
+}
+
+/** Linha de cronômetros no topo do chat, cada um com o nome do que mede. */
+export function ChatClocks({ clock, fetchedAt, limits }: { clock?: SlaClock; fetchedAt: number; limits: CustomerWaitLimits }) {
+  const now = useNow();
+  if (!clock) return null;
+  const wait = liveCustomerWait(clock, fetchedAt, now, limits);
+  const main = liveClock(clock, fetchedAt, now);
+  const reply = liveFirstReply(clock, fetchedAt, now);
+  const tma = liveTma(clock, fetchedAt, now);
   return (
-    <span className={`sla-timer sla-${level}${compact ? ' compact' : ''}`} title={title}>
-      <span className="sla-timer-dot"/>
-      <b>{formatDuration(seconds)}</b>
-      {!compact && <span>{CLOCK_LABELS[clock.indicator]} · {LEVEL_LABELS[level]}</span>}
+    <span className="chat-sla-row">
+      {wait ? (
+        <span className={`sla-timer ${WAIT_CLASS[wait.stage]}`} title={`O cliente não respondeu à sua última mensagem. Follow-up em ${minutesText(limits.followUpMinutes)}, sugestão de encerrar em ${minutesText(limits.closeMinutes)}. Esse tempo não conta contra o atendente.`}>
+          ⏳ <b>{formatDuration(wait.seconds)}</b><span>{WAIT_TEXT[wait.stage]}</span>
+        </span>
+      ) : clock.indicator !== 'tma' && (
+        <span className={`sla-timer sla-${main.level}`} title={`Atenção em ${Math.round(clock.attentionSeconds / 60)} min, crítico em ${Math.round(clock.breachSeconds / 60)} min`}>
+          <span className="sla-timer-dot"/><b>{formatDuration(main.seconds)}</b><span>{CLOCK_LABELS[clock.indicator]} · {LEVEL_LABELS[main.level]}</span>
+        </span>
+      )}
+      {reply && clock.indicator !== 'tme' && (
+        <span className={`sla-timer sla-${reply.level}`} title="Primeira resposta humana pelo CRM, desde a entrada na fila. A boas-vindas automática não conta.">
+          <b>{formatDuration(reply.seconds)}</b><span>{reply.done ? '1ª resposta' : 'Sem 1ª resposta'}</span>
+        </span>
+      )}
+      {tma && (
+        <span className={`sla-timer sla-${tma.level}`} title={`Tempo de atendimento desde que foi pego. Atenção em ${Math.round(clock.tmaAttentionSeconds / 60)} min, crítico em ${Math.round(clock.tmaBreachSeconds / 60)} min.`}>
+          <b>{formatDuration(tma.seconds)}</b><span>Atendimento</span>
+        </span>
+      )}
     </span>
   );
 }
 
-/** Painel do supervisor: todos os atendimentos abertos e seus temporizadores, piores primeiro. */
-export function SlaBoard({ clocks, fetchedAt, onOpen, firstReplyToday }: { clocks: SlaClock[]; fetchedAt: number; onOpen: (conversationId: string) => void; firstReplyToday?: FirstReplyToday }) {
+/** Aviso no chat quando o cliente passou do limite sem responder: sugere encerrar (não encerra sozinho). */
+export function CustomerWaitHint({ clock, fetchedAt, limits, onClose }: { clock?: SlaClock; fetchedAt: number; limits: CustomerWaitLimits; onClose: () => void }) {
+  const now = useNow(5000);
+  if (!clock) return null;
+  const wait = liveCustomerWait(clock, fetchedAt, now, limits);
+  if (!wait || wait.stage === 'waiting') return null;
+  return wait.stage === 'close' ? (
+    <div className="customer-wait-hint close"><span>O cliente não responde há <b>{formatDuration(wait.seconds)}</b>. Que tal encerrar como "Sem resposta do cliente"?</span><button type="button" onClick={onClose}>Encerrar como sem resposta</button></div>
+  ) : (
+    <div className="customer-wait-hint"><span>O cliente não responde há <b>{formatDuration(wait.seconds)}</b>. Hora de mandar um follow-up.</span></div>
+  );
+}
+
+/** Painel do supervisor: todos os atendimentos abertos e seus três tempos, piores primeiro. */
+export function SlaBoard({ clocks, fetchedAt, onOpen, firstReplyToday, tmaClosedToday, customerWaitNow, limits }: {
+  clocks: SlaClock[]; fetchedAt: number; onOpen: (conversationId: string) => void;
+  firstReplyToday?: Average; tmaClosedToday?: Average; customerWaitNow?: Average; limits: CustomerWaitLimits;
+}) {
   const now = useNow();
-  const rows = clocks.map(c => ({ c, ...liveClock(c, fetchedAt, now) }))
+  const rows = clocks.map(c => ({ c, ...liveClock(c, fetchedAt, now), wait: liveCustomerWait(c, fetchedAt, now, limits) }))
+    .map(r => ({ ...r, level: (r.wait ? 'ok' : r.level) as Level }))
     .sort((a, b) => ({ breach: 0, attention: 1, ok: 2 }[a.level] - { breach: 0, attention: 1, ok: 2 }[b.level]) || b.seconds - a.seconds);
-  const count = (level: SlaClock['level']) => rows.filter(r => r.level === level).length;
+  const count = (level: Level) => rows.filter(r => r.level === level && !r.wait).length;
+  const avg = (value?: Average) => value?.averageSeconds != null ? formatDuration(value.averageSeconds) : '—';
   return (
     <div className="sla-board">
       <div className="sla-board-head">
-        <span><b>Painel de SLA ao vivo</b><small>Todos os atendimentos abertos, com o tempo correndo agora. Atualiza sozinho.</small></span>
+        <span><b>Painel de SLA ao vivo</b><small>Todos os atendimentos abertos, com os tempos correndo agora. Atualiza sozinho.</small></span>
         <div className="sla-board-totals">
           <span className="sla-timer sla-breach"><span className="sla-timer-dot"/><b>{count('breach')}</b><span>Demora crítica</span></span>
           <span className="sla-timer sla-attention"><span className="sla-timer-dot"/><b>{count('attention')}</b><span>Atenção</span></span>
           <span className="sla-timer sla-ok"><span className="sla-timer-dot"/><b>{count('ok')}</b><span>No prazo</span></span>
-          <span className="sla-timer sla-neutral" title="Média do tempo até a primeira resposta humana, nos atendimentos respondidos hoje. A boas-vindas automática não conta."><b>{firstReplyToday?.averageSeconds != null ? formatDuration(firstReplyToday.averageSeconds) : '—'}</b><span>Média da 1ª resposta hoje{firstReplyToday?.count ? ` (${firstReplyToday.count})` : ''}</span></span>
+          <span className="sla-timer sla-neutral">⏳ <b>{rows.filter(r => r.wait).length}</b><span>Aguardando cliente</span></span>
         </div>
+      </div>
+      <div className="sla-board-averages">
+        <div title="Da entrada na fila até a primeira resposta humana, nos atendimentos respondidos hoje. A boas-vindas não conta."><small>1ª resposta (média hoje)</small><b>{avg(firstReplyToday)}</b><span>{firstReplyToday?.count || 0} atendimento(s)</span></div>
+        <div title="Tempo de atendimento dos atendimentos encerrados hoje."><small>Tempo de atendimento (média hoje)</small><b>{avg(tmaClosedToday)}</b><span>{tmaClosedToday?.count || 0} encerrado(s)</span></div>
+        <div title="Há quanto tempo, em média, os clientes não respondem à última mensagem do atendente."><small>Espera pelo cliente (média agora)</small><b>{avg(customerWaitNow)}</b><span>{customerWaitNow?.count || 0} cliente(s) sem responder</span></div>
       </div>
       {rows.length === 0 ? <p className="sla-board-empty">Nenhum atendimento aberto agora.</p> : (
         <table className="sla-board-table">
-          <thead><tr><th>Cliente</th><th>Atendente</th><th>Situação</th><th>O que está medindo</th><th>Tempo</th><th>Estado</th><th>1ª resposta</th></tr></thead>
+          <thead><tr><th>Cliente</th><th>Atendente</th><th>Situação</th><th>Correndo agora</th><th>Estado</th><th>1ª resposta</th><th>Atendimento</th><th>Espera pelo cliente</th></tr></thead>
           <tbody>
-            {rows.map(({ c, seconds, level }) => (
-              <tr key={c.conversationId} className={`sla-row-${level}`} onClick={() => onOpen(c.conversationId)} title="Abrir conversa">
-                <td>{c.name}</td>
-                <td>{c.assignedName || '—'}</td>
-                <td>{STATUS_LABELS[c.status] || c.status}</td>
-                <td>{CLOCK_LABELS[c.indicator]}</td>
-                <td className="sla-board-time">{formatDuration(seconds)}</td>
-                <td><span className={`sla-timer sla-${level}`}><span className="sla-timer-dot"/><span>{LEVEL_LABELS[level]}</span></span></td>
-                <td>{(() => { const r = liveFirstReply(c, fetchedAt, now); return r ? <span className={`sla-first-reply sla-text-${r.level}`}>{formatDuration(r.seconds)}{r.done ? '' : ' (aguardando)'}</span> : '—'; })()}</td>
-              </tr>
-            ))}
+            {rows.map(({ c, seconds, level, wait }) => {
+              const reply = liveFirstReply(c, fetchedAt, now);
+              const tma = liveTma(c, fetchedAt, now);
+              return (
+                <tr key={c.conversationId} className={wait ? 'sla-row-wait' : `sla-row-${level}`} onClick={() => onOpen(c.conversationId)} title="Abrir conversa">
+                  <td>{c.name}</td>
+                  <td>{c.assignedName || '—'}</td>
+                  <td>{STATUS_LABELS[c.status] || c.status}</td>
+                  <td>{wait ? 'Aguardando cliente' : CLOCK_LABELS[c.indicator]}</td>
+                  <td>{wait ? <span className={`sla-timer ${WAIT_CLASS[wait.stage]}`}><span>{WAIT_TEXT[wait.stage]}</span></span> : <span className={`sla-timer sla-${level}`}><span className="sla-timer-dot"/><span>{LEVEL_LABELS[level]}</span></span>}</td>
+                  <td>{reply ? <span className={`sla-board-time sla-text-${reply.level}`}>{formatDuration(reply.seconds)}{reply.done ? '' : ' (aguardando)'}</span> : '—'}</td>
+                  <td>{tma ? <span className={`sla-board-time sla-text-${tma.level}`}>{formatDuration(tma.seconds)}</span> : c.indicator === 'tme' ? <span className={`sla-board-time sla-text-${level}`}>na fila {formatDuration(seconds)}</span> : '—'}</td>
+                  <td>{wait ? <span className="sla-board-time">{formatDuration(wait.seconds)}</span> : '—'}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}
+    </div>
+  );
+}
+
+/** Configuração dos limites da espera pelo cliente (administrador). */
+export function CustomerWaitSettings({ apiFetch }: { apiFetch: ApiFetch }) {
+  const [followUp, setFollowUp] = useState('2');
+  const [close, setClose] = useState('24');
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    apiFetch('/api/admin/customer-wait').then(r => r.json()).then(data => {
+      if (data.followUpMinutes) setFollowUp(String(data.followUpMinutes / 60));
+      if (data.closeMinutes) setClose(String(data.closeMinutes / 60));
+    }).catch(() => setStatus('Não foi possível carregar.'));
+  }, []);
+  async function save() {
+    setBusy(true); setStatus('');
+    try {
+      const toMinutes = (v: string) => Math.round(Number(v.replace(',', '.')) * 60);
+      const r = await apiFetch('/api/admin/customer-wait', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ followUpMinutes: toMinutes(followUp), closeMinutes: toMinutes(close) }) });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || 'Falha ao salvar.');
+      setStatus('Salvo.');
+    } catch (e) { setStatus(e instanceof Error ? e.message : 'Falha ao salvar.'); }
+    finally { setBusy(false); }
+  }
+  return (
+    <div className="welcome-settings customer-wait-settings">
+      <span><b>Espera pelo cliente</b><small>Conta desde a última mensagem do atendente que o cliente não respondeu. Não pesa contra o atendente. O CRM nunca encerra sozinho: ele só avisa.</small></span>
+      <div className="customer-wait-fields">
+        <label><small>Lembrete de follow-up depois de (horas)</small><input inputMode="decimal" value={followUp} onChange={e => setFollowUp(e.target.value)}/></label>
+        <label><small>Sugerir encerrar como "Sem resposta" depois de (horas)</small><input inputMode="decimal" value={close} onChange={e => setClose(e.target.value)}/></label>
+      </div>
+      <div className="welcome-actions"><button type="button" onClick={save} disabled={busy}>{busy ? 'Salvando...' : 'Salvar'}</button>{status && <small>{status}</small>}</div>
     </div>
   );
 }
