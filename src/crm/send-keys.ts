@@ -1,16 +1,14 @@
 // F1.7: chaves de idempotência do lado do navegador (usadas por src/App.tsx).
 // Cada envio (conversa + conteúdo) tem a sua chave, guardada até o servidor confirmar:
-// - sobrevive a recarregar a página (sessionStorage da aba), dentro do prazo de 10 minutos
-//   que o servidor guarda o resultado;
+// - sobrevive a recarregar a página (sessionStorage da aba) até o servidor confirmar;
+//   uma intenção ambígua não expira no navegador, pois gerar outra chave poderia duplicar envio;
 // - vários envios pendentes são independentes: tentar de novo o primeiro depois de mandar
 //   outro reaproveita a chave do primeiro;
 // - arquivo é identificado pelo SHA-256 dos bytes, não pelo nome ou tamanho.
 // Confirmado o envio, a chave é descartada: mandar de novo o mesmo conteúdo depois disso é um
 // envio novo, intencional.
 
-export const SEND_KEY_TTL_MS = 10 * 60_000;
 const STORAGE_KEY = 'crm.pendingSends.v1';
-const MAX_PENDING = 50;
 
 export type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem'>;
 type Pending = Record<string, { key: string; createdAt: number }>;
@@ -43,11 +41,9 @@ export function createSendKeys({ storage, now = Date.now, newKey = () => crypto.
     if (!storageOk || !storage) return;
     try { storage.setItem(STORAGE_KEY, JSON.stringify(pending)); } catch { storageOk = false; }
   };
-  const fresh = (pending: Pending) => {
-    const limit = now() - SEND_KEY_TTL_MS;
-    const entries = Object.entries(pending).filter(([, value]) => value && typeof value.key === 'string' && value.createdAt > limit);
-    return Object.fromEntries(entries.sort((a, b) => a[1].createdAt - b[1].createdAt).slice(-MAX_PENDING));
-  };
+  // Não expirar nem descartar chaves pendentes: se o envio foi aceito e a resposta se perdeu,
+  // uma chave nova faria o servidor interpretar o retry como um segundo envio intencional.
+  const fresh = (pending: Pending) => Object.fromEntries(Object.entries(pending).filter(([, value]) => value && typeof value.key === 'string' && Number.isFinite(value.createdAt)));
   return {
     keyFor(signature) {
       const pending = fresh(load());
