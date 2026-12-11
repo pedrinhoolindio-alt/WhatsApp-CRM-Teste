@@ -23,12 +23,13 @@ function makeEnv({ now, maxEntries, waitMs } = {}) {
   const conversations = new Map([[JID, { id: JID, name: 'Um', phone: PHONE, lastMessage: '', time: '', unread: 0, messages: [] }]]);
   const mediaFiles = new Map();
   const sent = [];
-  const control = { failNext: false, failAfterAccept: false, delayMs: 0 };
+  const control = { failNext: false, failAfterAccept: false, breakLedgerOnAccept: false, failResolveOnce: false, delayMs: 0 };
   const socket = {
     sendMessage: async (jid, payload) => {
       if (control.delayMs) await sleep(control.delayMs);
       if (control.failNext) { control.failNext = false; throw new Error('falhou'); }
       sent.push({ jid, payload });
+      if (control.breakLedgerOnAccept) { control.breakLedgerOnAccept = false; fs.mkdirSync(path.join(dir, 'send-ledger.json')); }
       if (control.failAfterAccept) { control.failAfterAccept = false; throw new Error('resposta perdida após aceitação'); }
       return { key: { id: 'MSG' + sent.length } };
     }
@@ -39,7 +40,7 @@ function makeEnv({ now, maxEntries, waitMs } = {}) {
     whatsapp: { socket: () => socket, connected: () => true },
     conversations, mediaFiles, mediaDir: dir,
     persistMediaIndex: () => {},
-    resolveRecipientJidFromPhone: async phone => phone + '@s.whatsapp.net',
+    resolveRecipientJidFromPhone: async phone => { if (control.failResolveOnce) { control.failResolveOnce = false; return null; } return phone + '@s.whatsapp.net'; },
     replyAccess: () => 'ok',
     durableSendLedger,
     idempotency: createIdempotencyCache({ ...(now ? { now } : {}), ...(maxEntries ? { maxEntries } : {}), ...(waitMs ? { waitMs } : {}) })
@@ -117,6 +118,27 @@ describe('F1.7 — envio idempotente', () => {
     const retry = await sendText(srv.base, 'falha', { key: 'chave-falha-0001' });
     assert.equal(retry.status, 409);
     assert.equal(env.sent.length - before, 0);
+  });
+
+  test('resultado enviado mas falha ao persistir complete fica ambíguo e não duplica', async () => {
+    const before = env.sent.length;
+    env.control.breakLedgerOnAccept = true;
+    const first = await sendText(srv.base, 'persistencia falha', { key: 'chave-complete-falha-01' });
+    assert.equal(first.status, 502);
+    assert.equal(env.sent.length - before, 1);
+    const retry = await sendText(srv.base, 'persistencia falha', { key: 'chave-complete-falha-01' });
+    assert.equal(retry.status, 409);
+    assert.equal(env.sent.length - before, 1);
+  });
+
+  test('falha de resolução antes do envio libera a chave para nova tentativa', async () => {
+    const before = env.sent.length;
+    env.control.failResolveOnce = true;
+    const first = await sendText(srv.base, 'resolucao', { key: 'chave-resolve-falha-01' });
+    assert.equal(first.status, 422);
+    const retry = await sendText(srv.base, 'resolucao', { key: 'chave-resolve-falha-01' });
+    assert.equal(retry.status, 200);
+    assert.equal(env.sent.length - before, 1);
   });
 
   test('falha após aceitação preserva mídia e bloqueia reenvio duplicado', async () => {
