@@ -790,3 +790,7 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .commercial-footnote{font-size:10px;line-height:1.5;color:var(--muted);margin:12px 0 0}
 @media(max-width:900px){.commercial-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.commercial-grid{grid-template-columns:1fr}.commercial-head{align-items:center}.commercial-head p{max-width:260px}.commercial-kpis article{padding:12px}.commercial-kpis article>strong{font-size:23px}}
+
+/* Botão Encerrar no topo do chat: visível sem abrir o painel de detalhes. */
+.chat-actions .chat-close-button { width: auto; padding: 0 12px; border-radius: 8px; font-weight: 600; font-size: 13px; background: #dc2626; color: #fff; border: none; }
+.chat-actions .chat-close-button:disabled { opacity: .6; }
