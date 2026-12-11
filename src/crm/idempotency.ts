@@ -109,7 +109,7 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
 
     if (ledger) {
       try {
-        const durable = ledger.begin(cacheKey, print);
+        const durable = await ledger.begin(cacheKey, print);
         if (durable.kind === 'conflict') return res.status(422).json({ error: 'Esta chave de envio já foi usada para outro conteúdo.' });
         if (durable.kind === 'pending') return res.status(409).json({ error: 'O resultado do envio anterior é incerto. Confira a conversa no WhatsApp antes de tentar novamente; o CRM não repetirá o envio automaticamente.' });
         if (durable.kind === 'completed') {
@@ -136,15 +136,46 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
         const result = { status: res.statusCode, body };
         if (result.status >= 200 && result.status < 300) {
           // A resposta confirmada precisa estar durável antes de chegar ao navegador.
-          ledger?.complete(cacheKey, print, result);
-          entry.result = result;
-          entry.done = true;
-          entry.expiresAt = cache.now() + cache.ttlMs;
-          settle(result);
+          // Persistência assíncrona antes de enviar a resposta HTTP. Se falhar, a intenção
+          // permanece pending no disco e o cliente recebe erro sem liberar reenvio automático.
+          void (async () => {
+            try {
+              await ledger?.complete(cacheKey, print, result);
+              entry.result = result;
+              entry.done = true;
+              entry.expiresAt = cache.now() + cache.ttlMs;
+              settle(result);
+              json(body);
+            } catch (error) {
+              console.error('[CRM][send-ledger] Envio ocorreu, mas não foi possível confirmar o resultado no disco:', error);
+              if (cache.entries.get(cacheKey) === entry) cache.entries.delete(cacheKey);
+              entry.expiresAt = 0;
+              settle(null);
+              res.statusCode = 502;
+              json({ error: 'O envio pode ter sido realizado, mas não foi possível confirmar seu registro. Confira a conversa no WhatsApp antes de tentar novamente.' });
+            }
+          })();
+          return res;
         } else {
           // Só erros 4xx são pré-condições recusadas antes do envio. 5xx permanece ambíguo:
           // o WhatsApp pode ter aceitado a mensagem antes da falha local.
-          if (result.status < 500) ledger?.release(cacheKey, print);
+          if (result.status < 500 && ledger) {
+            void ledger.release(cacheKey, print).then(() => {
+              if (cache.entries.get(cacheKey) === entry) cache.entries.delete(cacheKey);
+              entry.expiresAt = 0;
+              settle(null);
+              json(body);
+            }).catch(error => {
+              console.error('[CRM][send-ledger] Não foi possível liberar a intenção recusada:', error);
+              if (cache.entries.get(cacheKey) === entry) cache.entries.delete(cacheKey);
+              entry.expiresAt = 0;
+              settle(null);
+              res.statusCode = 503;
+              res.set('Retry-After', '5');
+              json({ error: 'A solicitação foi recusada, mas não foi possível atualizar o livro de envios. Confira o estado antes de tentar novamente.' });
+            });
+            return res;
+          }
           if (cache.entries.get(cacheKey) === entry) cache.entries.delete(cacheKey);
           entry.expiresAt = 0;
           settle(null);
