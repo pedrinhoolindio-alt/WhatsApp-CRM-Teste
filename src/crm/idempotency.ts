@@ -177,7 +177,7 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
         } else {
           // Só erros 4xx são pré-condições recusadas antes do envio. 5xx permanece ambíguo:
           // o WhatsApp pode ter aceitado a mensagem antes da falha local.
-          if (result.status < 500 && ledger) {
+          if ((result.status < 500 || res.locals.idempotencySafeToRetry === true) && ledger) {
             void ledger.release(cacheKey, print).then(() => {
               if (cache.entries.get(cacheKey) === entry) cache.entries.delete(cacheKey);
               entry.expiresAt = 0;
