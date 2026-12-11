@@ -19,11 +19,12 @@ import { ChatClocks, CustomerWaitHint, CustomerWaitSettings, ListClock, SlaBoard
 import { CommercialDashboard } from './ui/CommercialDashboard';
 import { ClientDetail } from './ui/ClientDetail';
 import { ActivitiesPanel } from './ui/ActivitiesPanel';
+import { LoginShowcase, PulseLogo } from './ui/LoginShowcase';
 import { can as canDo, canEditContacts, isGeneralAdmin, moduleAllowed, statusChoices, type UiModule } from './ui/permissions';
 import {
   MessageCircle, Search, Send, Paperclip, MoreVertical, Phone, Video,
   Check, CheckCheck, Wifi, WifiOff, Smartphone, RefreshCw, LogOut, Plus,
-  PanelLeftClose, PanelLeftOpen, UserRound, QrCode, AlertCircle, FileText, Download, Columns3, LayoutDashboard, ListTodo, ChartNoAxesCombined, BriefcaseBusiness, Settings, Users, ChevronRight, Bell, CalendarDays, Zap
+  PanelLeftClose, PanelLeftOpen, UserRound, QrCode, AlertCircle, FileText, Download, Columns3, LayoutDashboard, ListTodo, ChartNoAxesCombined, BriefcaseBusiness, Settings, Users, ChevronRight, Bell, CalendarDays, Zap, Mail, Lock, Eye, EyeOff, ArrowRight, ShieldCheck
 } from 'lucide-react';
 
 type MessageDeliveryStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'played' | 'failed' | 'unknown';
@@ -1083,6 +1084,7 @@ export default function App() {
   const codeField = loginCodeField(codeMode);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     const handleSessionExpired = () => setUser(null);
@@ -1131,34 +1133,42 @@ export default function App() {
 
   if (checking) return <div className="login-loading"><img src="/pulse-logo.png" alt="" width={220} height={65}/><span>Carregando PULSE CRM...</span></div>;
   if (!user) return (
-    <main className="login-page">
-      <section className="login-hero" aria-hidden="true">
-        <div className="login-hero-brand"><img src="/pulse-logo.png" alt="PULSE CRM" width={300} height={89}/></div>
-        <div className="login-hero-copy">
-          <h2>Atendimento e vendas no mesmo ritmo.</h2>
-          <p>WhatsApp, funil de oportunidades, SLA ao vivo e um copiloto de IA que ajuda sua equipe a fechar mais.</p>
-          <ul><li>Fila de leads e atendimento em tempo real</li><li>Calor do negócio e respostas sugeridas</li><li>Painel do supervisor com SLA</li></ul>
+    <div className="pl-page">
+      <main className="pl-stagebox">
+        <div className="pl-bg" aria-hidden="true">
+          <svg className="pl-swoosh" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <linearGradient id="pl-sw-a" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#FF8A3D" stopOpacity="0"/><stop offset=".35" stopColor="#FF8A3D" stopOpacity=".9"/><stop offset="1" stopColor="#FF8A3D" stopOpacity="0"/></linearGradient>
+              <filter id="pl-sw-blur"><feGaussianBlur stdDeviation="2.5"/></filter>
+            </defs>
+            <path className="pl-sw-1" d="M-80 300 C 160 40, 420 -40, 760 -60" fill="none" stroke="url(#pl-sw-a)" strokeWidth="3" filter="url(#pl-sw-blur)"/>
+            <path className="pl-sw-2" d="M620 900 C 900 640, 1260 560, 1700 520" fill="none" stroke="url(#pl-sw-a)" strokeWidth="3" filter="url(#pl-sw-blur)"/>
+            <path className="pl-sw-3" d="M300 960 C 700 760, 1100 820, 1700 700" fill="none" stroke="url(#pl-sw-a)" strokeWidth="2" opacity=".6"/>
+          </svg>
+          <span className="pl-dots"/>
         </div>
-      </section>
-      <section className="login-panel">
-        <form onSubmit={submitLogin} className="login-card">
-          <div className="login-card-brand"><img src="/pulse-p.png" alt="" width={44} height={44}/><div><b>PULSE CRM</b><small>Acesso da equipe</small></div></div>
-          <h1>Entrar na plataforma</h1>
-          <p className="login-sub">Use seu usuário individual para acessar os atendimentos.</p>
-          <label htmlFor="crm-email">E-mail</label>
-          <input id="crm-email" type="email" required autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} placeholder="voce@empresa.com"/>
-          <label htmlFor="crm-password">Senha</label>
-          <input id="crm-password" type="password" required autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••••"/>
-          {codeField.show && <>
-            <label htmlFor="crm-totp">{codeField.label}</label>
-            <input id="crm-totp" className="login-code" type="text" required={codeField.required} inputMode="numeric" autoComplete="one-time-code" pattern={codeField.pattern} maxLength={6} placeholder="000000" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}/>
-          </>}
-          {error && <p role="alert" className="login-error">{error}</p>}
-          <button type="submit" disabled={busy} className="btn-primary login-submit">{busy?'Entrando...':'Entrar'}</button>
-          <small className="login-foot">Conexão protegida · cada acesso fica registrado na auditoria</small>
-        </form>
-      </section>
-    </main>
+        <LoginShowcase/>
+        <section className="pl-panel">
+          <form onSubmit={submitLogin} className="pl-card">
+            <PulseLogo className="pl-card-logo"/>
+            <h1>Entrar na plataforma</h1>
+            <p className="pl-sub">Use seu usuário individual para acessar os atendimentos.</p>
+            <label htmlFor="crm-email">E-mail</label>
+            <div className="pl-field"><Mail size={20} aria-hidden="true"/><input id="crm-email" type="email" required autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} placeholder="voce@empresa.com"/></div>
+            <label htmlFor="crm-password">Senha</label>
+            <div className="pl-field"><Lock size={20} aria-hidden="true"/><input id="crm-password" type={showPassword ? 'text' : 'password'} required autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••••"/><button type="button" className="pl-eye" onClick={() => setShowPassword(v => !v)} aria-label={showPassword ? 'Esconder senha' : 'Mostrar senha'} aria-pressed={showPassword}>{showPassword ? <EyeOff size={20}/> : <Eye size={20}/>}</button></div>
+            {codeField.show && <>
+              <label htmlFor="crm-totp">{codeField.label}</label>
+              <div className="pl-field"><ShieldCheck size={20} aria-hidden="true"/><input id="crm-totp" className="login-code" type="text" required={codeField.required} inputMode="numeric" autoComplete="one-time-code" pattern={codeField.pattern} maxLength={6} placeholder="000000" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}/></div>
+            </>}
+            {error && <p role="alert" className="pl-error">{error}</p>}
+            <button type="submit" disabled={busy} className="pl-submit">{busy?'Entrando...':<>Entrar <ArrowRight size={22} aria-hidden="true"/></>}</button>
+            <small className="pl-foot"><ShieldCheck size={16} aria-hidden="true"/> Conexão protegida · cada acesso fica registrado na auditoria</small>
+          </form>
+        </section>
+      </main>
+      <div className="pl-scroll-track" aria-hidden="true"/>
+    </div>
   );
   // F1.8 (ADR-002, PR 3): conta de usuário. Primeiro troca a senha temporária; depois aguarda
   // o PR 4 liberar os atendimentos (o servidor recusa os dados até lá).
