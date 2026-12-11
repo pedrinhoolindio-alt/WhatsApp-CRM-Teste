@@ -311,10 +311,10 @@ describe('F1.7 — chaves de envio no navegador', () => {
     assert.notEqual(sigOne, await fileSendSignature('conversa-1', 'legenda', one));
   });
 
-  test('sem armazenamento (bloqueado), funciona em memória', () => {
+  test('sem armazenamento (bloqueado), envio é recusado com segurança', () => {
     const keys = createSendKeys({ storage: null, newKey });
     const a = textSendSignature('conversa-1', 'oi');
-    assert.equal(keys.keyFor(a), keys.keyFor(a));
+    assert.throws(() => keys.keyFor(a), /armazenamento seguro/i);
   });
 });
 
