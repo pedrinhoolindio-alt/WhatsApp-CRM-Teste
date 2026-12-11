@@ -327,6 +327,12 @@ const CONTACTS_FILE = path.join(DATA_DIR, 'contacts.json');
 // esvaziava a Caixa de entrada: os atendimentos continuavam atribuídos, mas a conversa sumia
 // da tela até o cliente mandar outra mensagem.
 const CONVERSATIONS_FILE = path.join(DATA_DIR, 'conversations.json');
+// Mensagem automática de boas-vindas (Configurações). Texto e liga/desliga em data/welcome.json.
+const WELCOME_FILE = path.join(DATA_DIR, 'welcome.json');
+type WelcomeSettings = { enabled: boolean; text: string };
+let welcomeSettings: WelcomeSettings = { enabled: false, text: 'Olá! Seja bem-vindo(a) ao atendimento. Em instantes um de nossos atendentes vai falar com você.' };
+try { if (fs.existsSync(WELCOME_FILE)) { const w = JSON.parse(fs.readFileSync(WELCOME_FILE, 'utf8')); if (typeof w?.text === 'string') welcomeSettings = { enabled: w.enabled === true, text: w.text.slice(0, 1000) }; } }
+catch { console.error('[CRM] Não foi possível ler welcome.json; boas-vindas desligadas.'); }
 try {
   if (fs.existsSync(CONVERSATIONS_FILE)) {
     const saved = JSON.parse(fs.readFileSync(CONVERSATIONS_FILE, 'utf8')) as StoredConversation[];
@@ -478,6 +484,9 @@ const { processIncomingMessage } = createIncomingHandlers({
     if (assignments.has(conversationId)) return;
     assignments.set(conversationId, createQueuedAssignment(at));
     saveAssignments();
+    // Novo atendimento receptivo: boas-vindas automáticas, uma vez só. O marco acima já está
+    // gravado em disco, então um reinício não manda de novo para o mesmo atendimento.
+    void sendWelcome(conversationId, at);
   },
   onCustomerText: (conversationId, text) => { liveCopilot?.push(conversationId, text); },
   recordCustomerMessage: (conversationId, at) => {
@@ -926,6 +935,30 @@ app.use(auditRoutes({ audit: auditLog }));
 // ADR-002, seção 8A (PR 7a): horário de atendimento e limites dos alertas. Arquivo ilegível impede a partida.
 const settingsStore = new SettingsStore(path.join(DATA_DIR, 'settings.json'));
 app.use(settingsRoutes({ store: settingsStore, audit: auditLog }));
+async function sendWelcome(conversationId: string, at: string) {
+  if (!welcomeSettings.enabled || !welcomeSettings.text.trim() || !sock || !isConnected) return;
+  // Só para conversa que acabou de chegar: histórico antigo sincronizado não recebe boas-vindas.
+  if (Date.now() - Date.parse(at) > 10 * 60 * 1000) return;
+  try {
+    const sent = await sock.sendMessage(conversationId, { text: welcomeSettings.text.trim() });
+    if (sent) cacheMessageForRetry(sent);
+    console.log('[CRM][boas-vindas] Mensagem automática enviada a um novo atendimento.');
+  } catch (error) { console.error('[CRM][boas-vindas] Falha ao enviar a mensagem automática.', error); }
+}
+app.get('/api/admin/welcome', (req, res) => {
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
+  return res.json(welcomeSettings);
+});
+app.put('/api/admin/welcome', (req, res) => {
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera a mensagem automática.' });
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 1000) : '';
+  const enabled = req.body?.enabled === true;
+  if (enabled && !text) return res.status(400).json({ error: 'Escreva a mensagem antes de ligar.' });
+  try { writeJsonAtomically(WELCOME_FILE, { enabled, text }); }
+  catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
+  welcomeSettings = { enabled, text };
+  return res.json(welcomeSettings);
+});
 // ADR-002, seção 8 (PR 6c): migração assistida do Kanban que ficava no navegador (só o proprietário).
 app.use(kanbanMigrationRoutes({ file: path.join(DATA_DIR, 'kanban-migrations.json'), conversations: () => [...conversations.values()].filter(c => c.id !== 'demo-1').map(withAssignment), audit: auditLog }));
 app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth, sessions: { revoke: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }, unlock: unlockAccount } }));

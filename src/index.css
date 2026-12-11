@@ -908,3 +908,12 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .heatmap-table th,.heatmap-table td{border:1px solid var(--line);padding:7px 9px;text-align:center;white-space:nowrap}
 .heatmap-table tbody th{text-align:left;font-weight:600;text-transform:capitalize}
 .heatmap-total{font-weight:700}
+
+/* Configuração da mensagem automática de boas-vindas. */
+.welcome-settings{display:flex;flex-direction:column;gap:8px;margin:12px 0 16px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.welcome-settings span{display:flex;flex-direction:column;gap:2px}
+.welcome-settings small{color:var(--muted);font-size:12px}
+.welcome-toggle{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600}
+.welcome-settings textarea{font:inherit;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2,#f6f7f9);color:inherit;resize:vertical}
+.welcome-actions{display:flex;align-items:center;gap:10px}
+.welcome-actions button{padding:7px 16px;border-radius:8px;border:0;background:var(--primary);color:#fff;font-weight:600;cursor:pointer}
