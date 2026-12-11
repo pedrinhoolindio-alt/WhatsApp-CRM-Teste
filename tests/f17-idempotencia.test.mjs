@@ -9,7 +9,7 @@ import { messageRoutes } from '../src/crm/routes/messages.ts';
 import { createIdempotencyCache } from '../src/crm/idempotency.ts';
 import { DurableSendLedger } from '../src/crm/durable-send-ledger.ts';
 import { handleMessageStatusUpdates, nextDeliveryStatus } from '../src/whatsapp/contact-sync.ts';
-import { createSendKeys, fileSendSignature, textSendSignature, SEND_KEY_TTL_MS } from '../src/crm/send-keys.ts';
+import { createSendKeys, fileSendSignature, textSendSignature } from '../src/crm/send-keys.ts';
 
 const PHONE = '5585999990001';
 const JID = PHONE + '@s.whatsapp.net';
@@ -270,15 +270,13 @@ describe('F1.7 — chaves de envio no navegador', () => {
     assert.equal(keys.keyFor(c), kc);
   });
 
-  test('a chave pendente expira com o prazo do servidor', () => {
+  test('a chave pendente não expira enquanto o envio não for confirmado', () => {
     let clock = 1_000_000;
     const keys = createSendKeys({ storage: fakeStorage(), newKey, now: () => clock });
     const a = textSendSignature('conversa-1', 'oi');
     const key = keys.keyFor(a);
-    clock += SEND_KEY_TTL_MS - 1;
-    assert.equal(keys.keyFor(a), key);
-    clock += SEND_KEY_TTL_MS + 1;
-    assert.notEqual(keys.keyFor(a), key);
+    clock += 365 * 24 * 60 * 60_000;
+    assert.equal(keys.keyFor(a), key, 'mesmo após longo período, a tentativa reutiliza a chave original');
   });
 
   test('arquivo é identificado pelo conteúdo, não pelo nome ou tamanho', async () => {
