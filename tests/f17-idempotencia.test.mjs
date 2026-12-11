@@ -339,22 +339,14 @@ test('F1.7 — envio em andamento além do prazo continua reservado: a mesma cha
   } finally { await srv.close(); fs.rmSync(env.dir, { recursive: true, force: true }); }
 });
 
-test('F1.7 — armazenamento da aba que falha: chaves seguem em memória e não mudam', () => {
+test('F1.7 — armazenamento da aba indisponível bloqueia envio para não perder a chave', () => {
   let n = 0;
   const newKey = () => 'k' + (++n);
   const failingGet = { getItem: () => { throw new Error('bloqueado'); }, setItem: () => {} };
   const failingSet = { getItem: () => null, setItem: () => { throw new Error('cota cheia'); } };
-  for (const storage of [failingGet, failingSet]) {
+  for (const storage of [null, failingGet, failingSet]) {
     const keys = createSendKeys({ storage, newKey });
     const a = textSendSignature('conversa-1', 'oi');
-    const b = textSendSignature('conversa-1', 'outra');
-    const ka = keys.keyFor(a);
-    assert.equal(keys.keyFor(a), ka);
-    const kb = keys.keyFor(b);
-    assert.notEqual(kb, ka);
-    assert.equal(keys.keyFor(a), ka);
-    keys.confirm(a);
-    assert.notEqual(keys.keyFor(a), ka);
-    assert.equal(keys.keyFor(b), kb);
+    assert.throws(() => keys.keyFor(a), /armazenamento|salvar a chave/i);
   }
 });
