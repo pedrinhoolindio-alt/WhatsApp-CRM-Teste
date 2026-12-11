@@ -298,7 +298,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
       setConversations(prev => [full, ...prev.filter(item => item.id !== lead.id && item.id !== full.id)]);
       setActiveId(full.id);
       setInboxView('chat');
-    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao assumir atendimento.'); }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao assumir atendimento.'); void reloadConversations(); }
     finally { setAssignmentBusy(false); }
   }
 
@@ -382,7 +382,13 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     socket.on('whatsapp:disconnected', (reason: string) => { setConnected(false); setConnecting(false); setQr(''); setStatus('Desconectado'); if (reason) setError(reason); });
     socket.on('whatsapp:connecting', () => { setConnecting(true); setStatus('Conectando...'); });
     socket.on('whatsapp:error', (value: string) => { setError(value); setConnecting(false); });
+    // A mensagem do socket não traz responsável nem status: sem recarregar a lista do servidor,
+    // uma conversa já assumida (ou outro endereço do mesmo cliente) aparecia no Aquário e o
+    // "Pegar" respondia "não está mais na fila".
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const refreshSoon = () => { if (refreshTimer) clearTimeout(refreshTimer); refreshTimer = setTimeout(() => { refreshTimer = null; void reloadConversations(); }, 800); };
     socket.on('whatsapp:message', (incoming: any) => {
+      refreshSoon();
       setConversations(prev => {
         const idx = prev.findIndex(c => c.id === incoming.chatId || (Boolean(incoming.phone) && Boolean(c.phone) && c.phone === incoming.phone));
         const msg: Message = {
