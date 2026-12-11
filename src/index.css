@@ -877,3 +877,8 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .copilot-section{margin:10px 0}
 .copilot-section>b{display:block;font-size:11px;letter-spacing:.5px;text-transform:uppercase;color:var(--primary);margin-bottom:4px}
 .copilot-section .copilot-text{margin:0}
+
+/* Botões da sugestão do Copiloto com cara de clicáveis. */
+.copilot-actions .copilot-use{background:var(--primary);color:#fff;border-color:var(--primary);cursor:pointer}
+.copilot-actions .copilot-use:hover{filter:brightness(1.08)}
+.copilot-actions .copilot-copy{display:inline-flex;align-items:center;gap:5px;padding:7px 11px;font-size:12px;font-weight:600;color:var(--ink);cursor:pointer}

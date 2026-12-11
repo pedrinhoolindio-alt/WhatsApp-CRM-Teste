@@ -73,8 +73,19 @@ export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket
 
   async function copySuggestion() {
     if (!suggestion) return;
-    try { await navigator.clipboard.writeText(sectionsOf(suggestion.text).reply || suggestion.text); setError('Sugestão copiada.'); }
-    catch { setError('Não foi possível copiar automaticamente.'); }
+    const value = sectionsOf(suggestion.text).reply || suggestion.text;
+    // navigator.clipboard só existe em https/localhost; aberto pelo IP da rede, usa o método antigo.
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(value);
+      else {
+        const area = document.createElement('textarea');
+        area.value = value; area.style.position = 'fixed'; area.style.opacity = '0';
+        document.body.appendChild(area); area.select();
+        const ok = document.execCommand('copy'); area.remove();
+        if (!ok) throw new Error('copy');
+      }
+      setError('Sugestão copiada.');
+    } catch { setError('Não foi possível copiar automaticamente.'); }
   }
 
   const providerLabel = suggestion?.provider === 'demo'
@@ -107,8 +118,8 @@ export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket
           {part.reply && <div className="copilot-section"><b>Sugestão de resposta</b><p className="copilot-text">{part.reply}</p></div>}
         </>; })()}
         <div className="copilot-actions">
-          <button type="button" disabled={disabled} onClick={() => { onUseSuggestion(sectionsOf(suggestion.text).reply || suggestion.text); if (!embedded) setOpen(false); }} className="copilot-use">Revisar no campo de mensagem</button>
-          <button type="button" onClick={copySuggestion} aria-label="Copiar sugestão" title="Copiar sugestão" className="copilot-copy"><Copy size={14}/></button>
+          <button type="button" onClick={() => { onUseSuggestion(sectionsOf(suggestion.text).reply || suggestion.text); if (!embedded) setOpen(false); }} className="copilot-use">Usar na mensagem</button>
+          <button type="button" onClick={copySuggestion} aria-label="Copiar sugestão" title="Copiar sugestão" className="copilot-copy"><Copy size={14}/> Copiar</button>
         </div>
       </div> : <div className="copilot-empty"><Sparkles size={18}/> Quando houver uma sugestão, ela aparecerá aqui para você revisar.</div>}
       {error && <small role="status" className={'copilot-status' + (error.includes('copiada') ? ' ok' : '')}>{error}</small>}
