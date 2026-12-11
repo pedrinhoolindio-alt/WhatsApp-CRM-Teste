@@ -40,7 +40,7 @@ function makeEnv({ now, maxEntries, waitMs } = {}) {
     whatsapp: { socket: () => socket, connected: () => true },
     conversations, mediaFiles, mediaDir: dir,
     persistMediaIndex: () => {},
-    resolveRecipientJidFromPhone: async phone => { if (control.failResolveOnce) { control.failResolveOnce = false; return null; } return phone + '@s.whatsapp.net'; },
+    resolveRecipientJidFromPhone: async phone => { if (control.failResolveOnce) { control.failResolveOnce = false; throw new Error('falha simulada ao resolver destinatário'); } return phone + '@s.whatsapp.net'; },
     replyAccess: () => 'ok',
     durableSendLedger,
     idempotency: createIdempotencyCache({ ...(now ? { now } : {}), ...(maxEntries ? { maxEntries } : {}), ...(waitMs ? { waitMs } : {}) })
@@ -138,7 +138,7 @@ describe('F1.7 — envio idempotente', () => {
     const before = env.sent.length;
     env.control.failResolveOnce = true;
     const first = await sendText(srv.base, 'resolucao', { key: 'chave-resolve-falha-01' });
-    assert.equal(first.status, 422);
+    assert.equal(first.status, 502, 'falha interna antes de chamar o WhatsApp');
     const retry = await sendText(srv.base, 'resolucao', { key: 'chave-resolve-falha-01' });
     assert.equal(retry.status, 200);
     assert.equal(env.sent.length - before, 1);
