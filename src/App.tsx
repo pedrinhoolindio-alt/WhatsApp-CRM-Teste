@@ -157,7 +157,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const fileInputRef = useRef<HTMLInputElement>(null);
   // F1.7: chave de idempotência por envio (src/crm/send-keys.ts): sobrevive a recarregar a
   // página e cada envio pendente tem a sua; o servidor não manda duas vezes o mesmo envio.
-  const sendKeysRef = useRef(createSendKeys({ storage: typeof sessionStorage === 'undefined' ? null : sessionStorage }));
+  const sendKeysRef = useRef(createSendKeys({ storage: (() => { try { return typeof sessionStorage === 'undefined' ? null : sessionStorage; } catch { return null; } })() }));
   const [search, setSearch] = useState('');
   const [qr, setQr] = useState('');
   const [connected, setConnected] = useState(false);
