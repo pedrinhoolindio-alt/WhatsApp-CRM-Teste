@@ -204,15 +204,13 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
     // A rota respondeu sem passar por res.json (ex.: erro inesperado tratado pelo Express)
     // ou o navegador desistiu antes de 'finish': o resultado não é conclusivo. Mantemos a
     // intenção durável pendente para bloquear reenvio automático após a possível aceitação.
-    const abandonUnfinishedResponse = () => {
+    res.once('finish', () => {
       if (entry.done || entry.expiresAt !== Infinity) return;
-      // finish/close sem resposta conclusiva: a intenção fica durável e ambígua.
+      // Sem resposta HTTP conclusiva, a intenção fica durável e ambígua.
       if (cache.entries.get(cacheKey) === entry) cache.entries.delete(cacheKey);
       entry.expiresAt = 0;
       settle(null);
-    };
-    res.once('finish', abandonUnfinishedResponse);
-    res.once('close', abandonUnfinishedResponse);
+    });
     next();
   };
 }
