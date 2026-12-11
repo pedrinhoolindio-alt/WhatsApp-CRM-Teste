@@ -814,7 +814,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
         </div>
       </aside>
 
-      <main className="main-panel">
+      <main className={"main-panel" + (activeModule === 'inbox' && inboxView === 'chat' ? " chat-mode" : "")}>
         <header className="topbar">
           <label className="top-search"><Search size={17}/><input aria-label="Buscar conversas e contatos" placeholder="Buscar conversas e contatos..." value={search} onChange={e => { setSearch(e.target.value); if (activeModule !== 'inbox') navigateModule('inbox'); }}/></label>
           <div className="top-actions">

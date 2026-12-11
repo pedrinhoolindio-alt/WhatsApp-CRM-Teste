@@ -844,3 +844,12 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 /* Card de negócio: clicar abre a conversa; editar o negócio fica num botão próprio. */
 .deal-card-edit{margin:6px 0 0;padding:4px 8px;font-size:12px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}
 .deal-card-edit:hover{color:var(--primary);border-color:var(--primary)}
+
+/* Tela de conversa grande, como nos aplicativos de mensagens: sem título da página e rodapé,
+   lista estreita à esquerda e o chat ocupando toda a largura e altura que sobram. */
+.main-panel.chat-mode{padding:0 0 0 0}
+.main-panel.chat-mode>.topbar{padding:0 24px}
+.main-panel.chat-mode .page-head,.main-panel.chat-mode .app-footer{display:none}
+.main-panel.chat-mode .inbox{height:calc(100vh - 72px);max-height:none;min-height:0;border-radius:0;border-left:0;border-right:0;border-bottom:0;grid-template-columns:minmax(280px,30%) minmax(0,1fr)}
+.main-panel.chat-mode .inbox.details-open{grid-template-columns:minmax(260px,26%) minmax(0,1fr) 320px}
+.main-panel.chat-mode .chat-header{height:60px}
