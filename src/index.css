@@ -790,3 +790,29 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .commercial-footnote{font-size:10px;line-height:1.5;color:var(--muted);margin:12px 0 0}
 @media(max-width:900px){.commercial-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.commercial-grid{grid-template-columns:1fr}.commercial-head{align-items:center}.commercial-head p{max-width:260px}.commercial-kpis article{padding:12px}.commercial-kpis article>strong{font-size:23px}}
+
+
+/* Kanban: avatar real sem alterar a geometria dos cartões. */
+.kanban-contact-photo { object-fit: cover; flex: 0 0 auto; }
+.chat-back-kanban {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  margin: 0 0 4px;
+  padding: 4px 9px;
+  border: 1px solid var(--border, rgba(148,163,184,.28));
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted-foreground, inherit);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease, color .18s ease;
+}
+.chat-back-kanban:hover {
+  background: var(--surface-hover, rgba(148,163,184,.12));
+  border-color: var(--primary, currentColor);
+  color: var(--foreground, inherit);
+}
