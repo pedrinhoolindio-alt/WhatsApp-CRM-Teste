@@ -187,7 +187,7 @@ describe('F1.7 — envio idempotente', () => {
   });
 });
 
-test('F1.7 — a chave expira depois de 10 minutos', async () => {
+test('F1.7 — resultado durável continua protegido após expirar o cache em memória', async () => {
   let clock = Date.now();
   const env = makeEnv({ now: () => clock });
   const srv = await listen(env);
