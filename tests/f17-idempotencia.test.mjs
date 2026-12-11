@@ -11,16 +11,19 @@ import { DurableSendLedger } from '../src/crm/durable-send-ledger.ts';
 import { AuditUnavailableError } from '../src/ops/audit-log.ts';
 import { handleMessageStatusUpdates, nextDeliveryStatus } from '../src/whatsapp/contact-sync.ts';
 import { createSendKeys, fileSendSignature, textSendSignature } from '../src/crm/send-keys.ts';
+import { resolveUncertainSend, isUncertainResponse } from '../src/crm/uncertain-send.ts';
+import { SEND_KEY_TTL_MS, SEND_KEY_MAX_ENTRIES } from '../src/crm/send-ttl.ts';
 
 const PHONE = '5585999990001';
 const JID = PHONE + '@s.whatsapp.net';
 const USERS = {
   admin: { id: 'admin', name: 'Admin', email: 'a@x.test', role: 'admin', active: true },
-  outro: { id: 'outro', name: 'Outro', email: 'o@x.test', role: 'admin', active: true }
+  outro: { id: 'outro', name: 'Outro', email: 'o@x.test', role: 'admin', active: true },
+  atendente: { id: 'atendente', name: 'Atendente', email: 't@x.test', role: 'user', permissions: [], active: true }
 };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function makeEnv({ now, maxEntries, waitMs } = {}) {
+function makeEnv({ now, maxEntries, waitMs, ledgerOptions } = {}) {
   const conversations = new Map([[JID, { id: JID, name: 'Um', phone: PHONE, lastMessage: '', time: '', unread: 0, messages: [] }]]);
   const mediaFiles = new Map();
   const sent = [];
@@ -36,7 +39,7 @@ function makeEnv({ now, maxEntries, waitMs } = {}) {
     }
   };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-idem-'));
-  const durableSendLedger = new DurableSendLedger(path.join(dir, 'send-ledger.json'));
+  const durableSendLedger = new DurableSendLedger(path.join(dir, 'send-ledger.json'), ledgerOptions ?? {});
   const deps = {
     whatsapp: { socket: () => socket, connected: () => true },
     conversations, mediaFiles, mediaDir: dir,
@@ -339,13 +342,38 @@ describe('F1.7 — chaves de envio no navegador', () => {
     assert.equal(keys.keyFor(c), kc);
   });
 
-  test('a chave pendente não expira enquanto o envio não for confirmado', () => {
+  test('R-3: chave comum vence antes do livro; chave incerta só sai pela conferência', () => {
     let clock = 1_000_000;
     const keys = createSendKeys({ storage: fakeStorage(), newKey, now: () => clock });
     const a = textSendSignature('conversa-1', 'oi');
-    const key = keys.keyFor(a);
+    const b = textSendSignature('conversa-1', 'tchau');
+    const keyA = keys.keyFor(a);
+    const keyB = keys.keyFor(b);
+    keys.markUncertain(b);
+    clock += SEND_KEY_TTL_MS - 1;
+    assert.equal(keys.keyFor(a), keyA, 'dentro do prazo a nova tentativa reaproveita a chave');
+    clock += 2;
+    assert.notEqual(keys.keyFor(a), keyA, 'vencido o prazo do navegador (antes do livro), a chave não é reaproveitada');
     clock += 365 * 24 * 60 * 60_000;
-    assert.equal(keys.keyFor(a), key, 'mesmo após longo período, a tentativa reutiliza a chave original');
+    assert.equal(keys.keyFor(b), keyB, 'a chave incerta nunca expira sozinha');
+    assert.equal(keys.isUncertain(b), true);
+    keys.confirm(b);
+    assert.notEqual(keys.keyFor(b), keyB, 'depois da conferência "já foi", o mesmo texto é um envio novo');
+  });
+
+  test('R-4: teto de chaves por aba descarta as comuns mais antigas e nunca as incertas', () => {
+    let clock = 1;
+    const keys = createSendKeys({ storage: fakeStorage(), newKey, now: () => clock++, maxEntries: 3 });
+    const uncertain = textSendSignature('c', 'incerta');
+    const kept = keys.keyFor(uncertain);
+    keys.markUncertain(uncertain);
+    const first = textSendSignature('c', 'm-0');
+    const firstKey = keys.keyFor(first);
+    for (let i = 1; i <= 4; i++) keys.keyFor(textSendSignature('c', 'm-' + i));
+    assert.equal(keys.size(), 4, '3 comuns + 1 incerta');
+    assert.equal(keys.keyFor(uncertain), kept);
+    assert.notEqual(keys.keyFor(first), firstKey, 'a comum mais antiga saiu pelo teto');
+    assert.ok(SEND_KEY_MAX_ENTRIES >= 100);
   });
 
   test('arquivo é identificado pelo conteúdo, não pelo nome ou tamanho', async () => {
@@ -396,4 +424,136 @@ test('F1.7 — armazenamento da aba indisponível bloqueia envio para não perde
     const a = textSendSignature('conversa-1', 'oi');
     assert.throws(() => keys.keyFor(a), /armazenamento|salvar a chave/i);
   }
+});
+
+// R-4 (parecer v3): conferência do resultado incerto, ponta a ponta (rota + livro + cliente).
+describe('PR #141 (R-4) — conferência do envio incerto', () => {
+  const fakeStorage = () => { const data = new Map(); return { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)) }; };
+  const clientFetch = base => (input, init) => fetch(base + input, { ...init, headers: { ...(init.headers || {}), 'x-user': 'admin' } });
+
+  test('"já foi enviada": nada é reenviado e o mesmo texto pode ser mandado de novo depois', async () => {
+    const env = makeEnv();
+    const srv = await listen(env);
+    const keys = createSendKeys({ storage: fakeStorage() });
+    try {
+      const signature = textSendSignature(JID, 'Bom dia!');
+      const key = keys.keyFor(signature);
+      env.control.failAfterAccept = true;
+      const first = await sendText(srv.base, 'Bom dia!', { key });
+      const firstBody = await first.json();
+      assert.equal(first.status, 502);
+      assert.equal(isUncertainResponse(first.status, firstBody), true, 'falha depois de chamar o WhatsApp é incerta');
+      keys.markUncertain(signature);
+      const again = await sendText(srv.base, 'Bom dia!', { key: keys.keyFor(signature) });
+      assert.equal(again.status, 409);
+      assert.equal(isUncertainResponse(again.status, await again.json()), true);
+      assert.equal(env.sent.length, 1, 'o CRM não reenviou sozinho');
+
+      const resend = await resolveUncertainSend(clientFetch(srv.base), keys, { scope: 'send', key, signature }, 'sent');
+      assert.equal(resend, false);
+      assert.equal(keys.isUncertain(signature), false);
+      const replay = await sendText(srv.base, 'Bom dia!', { key });
+      assert.equal(replay.status, 200, 'a chave conferida reproduz o resultado');
+      assert.equal(env.sent.length, 1, 'sem reenviar');
+
+      const legit = await sendText(srv.base, 'Bom dia!', { key: keys.keyFor(signature) });
+      assert.equal(legit.status, 200);
+      assert.equal(env.sent.length, 2, 'o mesmo texto, depois da conferência, é um envio novo e legítimo');
+    } finally { await srv.close(); fs.rmSync(env.dir, { recursive: true, force: true }); }
+  });
+
+  test('"não foi, enviar de novo": a mesma chave envia exatamente uma vez', async () => {
+    const env = makeEnv();
+    const srv = await listen(env);
+    const keys = createSendKeys({ storage: fakeStorage() });
+    try {
+      const signature = textSendSignature(JID, 'Segue o boleto');
+      const key = keys.keyFor(signature);
+      env.control.failNext = true; // a chamada ao WhatsApp lança: incerto para o CRM
+      const first = await sendText(srv.base, 'Segue o boleto', { key });
+      assert.equal(first.status, 502);
+      keys.markUncertain(signature);
+      assert.equal(env.sent.length, 0);
+      const resend = await resolveUncertainSend(clientFetch(srv.base), keys, { scope: 'send', key, signature }, 'not_sent');
+      assert.equal(resend, true);
+      assert.equal(keys.keyFor(signature), key, 'a nova tentativa usa a mesma chave');
+      const retry = await sendText(srv.base, 'Segue o boleto', { key });
+      assert.equal(retry.status, 200);
+      const replay = await sendText(srv.base, 'Segue o boleto', { key });
+      assert.equal(replay.status, 200);
+      assert.equal(env.sent.length, 1, 'exatamente um envio');
+    } finally { await srv.close(); fs.rmSync(env.dir, { recursive: true, force: true }); }
+  });
+
+  test('um atendente não resolve a chave de outro', async () => {
+    const env = makeEnv();
+    const srv = await listen(env);
+    try {
+      env.control.failNext = true;
+      await sendText(srv.base, 'da ana', { key: 'chave-da-ana-01' });
+      const other = await fetch(srv.base + '/api/messages/send-intents/resolve', { method: 'POST', headers: { 'content-type': 'application/json', 'x-user': 'outro' }, body: JSON.stringify({ scope: 'send', key: 'chave-da-ana-01', decision: 'not_sent' }) });
+      assert.equal(other.status, 404, 'a chave do outro usuário não existe para ele');
+      assert.equal((await sendText(srv.base, 'da ana', { key: 'chave-da-ana-01' })).status, 409, 'continua pendente');
+    } finally { await srv.close(); fs.rmSync(env.dir, { recursive: true, force: true }); }
+  });
+
+  test('R-2: pendentes demais bloqueiam só o próprio atendente (429), não os outros', async () => {
+    const env = makeEnv({ ledgerOptions: { maxPendingPerOwner: 1 } });
+    const srv = await listen(env);
+    try {
+      env.control.failNext = true;
+      assert.equal((await sendText(srv.base, 'primeira', { key: 'chave-limite-01' })).status, 502);
+      const blocked = await sendText(srv.base, 'segunda', { key: 'chave-limite-02' });
+      assert.equal(blocked.status, 429);
+      assert.equal((await blocked.json()).code, 'send_uncertain_limit');
+      assert.equal((await sendText(srv.base, 'de outro', { key: 'chave-limite-03', user: 'outro' })).status, 200, 'outro atendente continua enviando');
+      assert.equal(env.sent.length, 1);
+    } finally { await srv.close(); fs.rmSync(env.dir, { recursive: true, force: true }); }
+  });
+
+  test('R-5: anexo de envio incerto só é removido com "não foi enviado"; "já foi" preserva', async () => {
+    const env = makeEnv();
+    const srv = await listen(env);
+    const resolve = (key, decision) => fetch(srv.base + '/api/messages/send-intents/resolve', { method: 'POST', headers: { 'content-type': 'application/json', 'x-user': 'admin' }, body: JSON.stringify({ scope: 'send-media', key, decision }) });
+    const filesInDir = () => fs.readdirSync(env.dir).filter(name => name !== 'send-ledger.json' && !name.endsWith('.tmp'));
+    try {
+      env.control.failAfterAccept = true;
+      const png = Buffer.from('89504e470d0a1a0a0001', 'hex');
+      assert.equal((await sendFile(srv.base, png, 'chave-midia-nao')).status, 502);
+      assert.equal(filesInDir().length, 1, 'anexo preservado após resultado incerto');
+      assert.equal(env.mediaFiles.size, 1);
+      assert.equal(env.deps.durableSendLedger.listPending()[0].mediaIds.length, 1, 'anexo ligado à intenção no livro');
+      const notSent = await resolve('chave-midia-nao', 'not_sent');
+      assert.equal(notSent.status, 200);
+      assert.equal((await notSent.json()).mediaRemoved, 1);
+      assert.equal(filesInDir().length, 0, '"não foi enviado": o anexo órfão sai do disco');
+      assert.equal(env.mediaFiles.size, 0, 'e do índice');
+
+      env.control.failAfterAccept = true;
+      const other = Buffer.from('89504e470d0a1a0a0002', 'hex');
+      assert.equal((await sendFile(srv.base, other, 'chave-midia-sim')).status, 502);
+      const sent = await resolve('chave-midia-sim', 'sent');
+      assert.equal((await sent.json()).mediaRemoved, 0);
+      assert.equal(filesInDir().length, 1, '"já foi": o anexo enviado nunca é apagado');
+      assert.equal(env.mediaFiles.size, 1);
+    } finally { await srv.close(); fs.rmSync(env.dir, { recursive: true, force: true }); }
+  });
+
+  test('admin lista e resolve pendentes; atendente comum recebe 403', async () => {
+    const env = makeEnv();
+    const srv = await listen(env);
+    try {
+      env.control.failNext = true;
+      await sendText(srv.base, 'para o admin', { key: 'chave-admin-001', user: 'outro' });
+      assert.equal((await fetch(srv.base + '/api/admin/send-intents', { headers: { 'x-user': 'atendente' } })).status, 403);
+      const list = await fetch(srv.base + '/api/admin/send-intents', { headers: { 'x-user': 'admin' } });
+      const body = await list.json();
+      assert.equal(body.stats.pending, 1);
+      assert.equal(body.pending[0].owner, 'outro');
+      assert.equal(JSON.stringify(body).includes('para o admin'), false, 'sem conteúdo da mensagem');
+      const resolved = await fetch(srv.base + '/api/admin/send-intents/' + body.pending[0].id + '/resolve', { method: 'POST', headers: { 'content-type': 'application/json', 'x-user': 'admin' }, body: JSON.stringify({ decision: 'not_sent' }) });
+      assert.equal(resolved.status, 200);
+      assert.equal((await sendText(srv.base, 'para o admin', { key: 'chave-admin-001', user: 'outro' })).status, 200);
+    } finally { await srv.close(); fs.rmSync(env.dir, { recursive: true, force: true }); }
+  });
 });

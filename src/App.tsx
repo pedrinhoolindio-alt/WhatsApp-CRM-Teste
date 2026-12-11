@@ -2,6 +2,7 @@ declare const __CRM_VERCEL_PREVIEW__: boolean;
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createSendKeys, fileSendSignature, textSendSignature } from './crm/send-keys';
+import { isUncertainResponse, resolveUncertainSend, type UncertainSend } from './crm/uncertain-send';
 import { io, Socket } from 'socket.io-client';
 import { loginCodeField, loginRequestBody, type CodeMode } from './ui/login-form';
 import { AccountsAdmin } from './ui/AccountsAdmin';
@@ -164,6 +165,9 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [connecting, setConnecting] = useState(false);
   const [status, setStatus] = useState('Desconectado');
   const [error, setError] = useState('');
+  // R-4 (PR #141): envio com resultado incerto aguardando conferência do atendente.
+  const [uncertainSend, setUncertainSend] = useState<UncertainSend | null>(null);
+  const [resolvingUncertain, setResolvingUncertain] = useState(false);
   const [editingContact, setEditingContact] = useState(false);
   const [editingContactId, setEditingContactId] = useState('');
   const [showContacts, setShowContacts] = useState(false);
@@ -502,48 +506,77 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     setConnected(false); setQr(''); setStatus('Desconectado');
   }
 
-  async function sendMessage() {
-    if (!message.trim() || !active) return;
-    const text = message.trim();
-    setMessage('');
+  async function sendMessage(retryText?: string) {
+    const text = retryText ?? message.trim();
+    if (!text || !active) return;
+    if (retryText === undefined) setMessage('');
+    const signature = textSendSignature(active.id, text);
+    let idempotencyKey = '';
     try {
-      const signature = textSendSignature(active.id, text);
-      const idempotencyKey = sendKeysRef.current.keyFor(signature);
+      idempotencyKey = sendKeysRef.current.keyFor(signature);
       const response = await apiFetch('/api/messages/send', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify({ jid: active.id, to: active.phone, text })
       });
       const data = await response.json();
+      if (isUncertainResponse(response.status, data)) {
+        sendKeysRef.current.markUncertain(signature);
+        setUncertainSend({ scope: 'send', key: idempotencyKey, signature, conversationId: active.id, text });
+        return;
+      }
       if (!response.ok) throw new Error(data.error || 'Falha ao enviar mensagem.');
       sendKeysRef.current.confirm(signature);
       const msg: Message = { id: data.id || String(Date.now()), fromMe: true, text, time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), deliveryStatus: 'pending' };
       setConversations(prev => prev.map(c => c.id === active.id ? { ...c, lastMessage: text, time: msg.time, messages: [...c.messages, msg] } : c));
-    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao enviar.'); setMessage(text); }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao enviar.'); if (retryText === undefined) setMessage(text); }
   }
 
-  async function sendAttachment() {
-    if (!selectedFile || !active || !connected || sendingAttachment) return;
-    if (selectedFile.size > 50 * 1024 * 1024) { setError('O arquivo excede o limite de 50 MB.'); return; }
-    const file = selectedFile;
-    const caption = message.trim();
+  /** Conferência do envio incerto: 'sent' encerra sem reenviar; 'not_sent' refaz com a mesma chave. */
+  async function resolveUncertain(decision: 'sent' | 'not_sent') {
+    const pending = uncertainSend;
+    if (!pending || resolvingUncertain) return;
+    setResolvingUncertain(true);
+    try {
+      const resend = await resolveUncertainSend((input, init) => apiFetch(input, init), sendKeysRef.current, pending, decision);
+      setUncertainSend(null);
+      if (decision === 'sent') { await reloadConversations(); return; }
+      if (resend && active?.id === pending.conversationId) {
+        if (pending.file) await sendAttachment(pending.file, pending.text);
+        else await sendMessage(pending.text);
+      } else if (resend) setError('Abra a conversa do envio para mandá-lo de novo.');
+    } catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível registrar a conferência.'); }
+    finally { setResolvingUncertain(false); }
+  }
+
+  async function sendAttachment(retryFile?: File, retryCaption?: string) {
+    const file = retryFile ?? selectedFile;
+    if (!file || !active || !connected || sendingAttachment) return;
+    if (file.size > 50 * 1024 * 1024) { setError('O arquivo excede o limite de 50 MB.'); return; }
+    const caption = retryCaption ?? message.trim();
     setSendingAttachment(true); setError('');
     try {
       const signature = await fileSendSignature(active.id, caption, await file.arrayBuffer());
       const params = new URLSearchParams({ jid: active.id, to: active.phone || '' });
+      const idempotencyKey = sendKeysRef.current.keyFor(signature);
       const response = await apiFetch('/api/messages/send-media?' + params.toString(), {
         method: 'POST',
-        headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), 'X-Caption': encodeURIComponent(caption), 'Idempotency-Key': sendKeysRef.current.keyFor(signature) },
+        headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), 'X-Caption': encodeURIComponent(caption), 'Idempotency-Key': idempotencyKey },
         body: file
       });
       const data = await response.json();
+      if (isUncertainResponse(response.status, data)) {
+        sendKeysRef.current.markUncertain(signature);
+        setUncertainSend({ scope: 'send-media', key: idempotencyKey, signature, conversationId: active.id, text: caption, file });
+        return;
+      }
       if (!response.ok) throw new Error(data.error || 'Não foi possível enviar o arquivo.');
       sendKeysRef.current.confirm(signature);
       const kindLabel = data.attachment?.kind === 'image' ? 'Imagem' : data.attachment?.kind === 'video' ? 'Vídeo' : data.attachment?.kind === 'audio' ? 'Áudio' : 'Documento';
       const time = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
       const sentMessage: Message = { id: data.id || String(Date.now()), fromMe: true, text: caption, time, deliveryStatus: 'pending', attachment: data.attachment };
       setConversations(prev => prev.map(conversation => conversation.id === active.id ? { ...conversation, lastMessage: caption || '[' + kindLabel + ' enviado]', time, messages: [...conversation.messages, sentMessage] } : conversation));
-      setSelectedFile(null); setMessage('');
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      if (!retryFile) { setSelectedFile(null); setMessage(''); }
+      if (fileInputRef.current && !retryFile) fileInputRef.current.value = '';
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao enviar o arquivo.'); }
     finally { setSendingAttachment(false); }
   }
@@ -931,11 +964,12 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
                 </div>)}
               </div>
               {selectedFile && <div className="attachment-pending"><FileText size={17}/><div><b>{selectedFile.name}</b><small>{formatAttachmentSize(selectedFile.size)} · Pré-visualização do envio</small></div><button type="button" onClick={() => { setSelectedFile(null); if (fileInputRef.current) fileInputRef.current.value = ''; }} aria-label="Remover arquivo selecionado">×</button></div>}
+              {uncertainSend && active?.id === uncertainSend.conversationId && <div className="error-banner" role="alert"><AlertCircle size={17}/><span><b>Resultado do envio incerto.</b> {uncertainSend.file ? 'O arquivo' : 'A mensagem'} pode ter sido entregue. Confira a conversa no WhatsApp antes de decidir; o CRM não reenvia sozinho.</span><button type="button" disabled={resolvingUncertain} onClick={() => resolveUncertain('sent')}>Já foi enviada</button><button type="button" disabled={resolvingUncertain} onClick={() => resolveUncertain('not_sent')}>Não foi, enviar de novo</button></div>}
               <div className="composer">
                 <input ref={fileInputRef} type="file" className="attachment-input" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" onChange={event => setSelectedFile(event.target.files?.[0] || null)} />
                 <button className="attach" type="button" title="Anexar arquivo" onClick={() => fileInputRef.current?.click()} disabled={!connected || sendingAttachment}><Paperclip size={20}/></button>
                 <input value={message} onChange={e => setMessage(e.target.value)} onKeyDown={e => e.key === 'Enter' && (selectedFile ? sendAttachment() : sendMessage())} placeholder={connected ? (selectedFile ? 'Legenda opcional do arquivo...' : 'Digite sua mensagem...') : 'Conecte o WhatsApp para enviar mensagens'} disabled={!connected || sendingAttachment}/>
-                <button className="send-button" onClick={selectedFile ? sendAttachment : sendMessage} disabled={!connected || sendingAttachment || (selectedFile ? false : !message.trim())} title={selectedFile ? 'Enviar arquivo' : 'Enviar mensagem'}>{sendingAttachment ? <RefreshCw size={17} className="spin"/> : <Send size={18}/>}</button>
+                <button className="send-button" onClick={() => (selectedFile ? sendAttachment() : sendMessage())} disabled={!connected || sendingAttachment || (selectedFile ? false : !message.trim())} title={selectedFile ? 'Enviar arquivo' : 'Enviar mensagem'}>{sendingAttachment ? <RefreshCw size={17} className="spin"/> : <Send size={18}/>}</button>
               </div>
               {!connected && <div className="connect-hint"><WifiOff size={13}/> Conecte o WhatsApp para enviar e receber mensagens reais.</div>}
             </> : <div className="no-chat"><MessageCircle size={44}/><h3>Selecione uma conversa</h3><p>Escolha uma conversa na lista para visualizar as mensagens.</p></div>}
