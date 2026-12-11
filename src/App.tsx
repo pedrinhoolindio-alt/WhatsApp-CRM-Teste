@@ -240,6 +240,10 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     setDraggedKanbanId('');
     setKanbanDropTarget(null);
   }
+  // Fila (Aquário): prévias de quem não vê a conversa inteira e, para quem vê (ex.: administrador),
+  // conversas abertas ainda sem responsável. Antes estas últimas não apareciam em lugar nenhum,
+  // embora entrassem no contador da Caixa de entrada.
+  const queueConversations = conversations.filter(c => c.preview || (!c.assignedTo && (c.status ?? 'queue') === 'queue'));
   function navigateModule(module: typeof activeModule) {
     if (!moduleAllowed(user, module)) return;
     setActiveModule(module);
@@ -863,18 +867,18 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
             </div>}
         </section> : activeModule === 'inbox' && inboxView !== 'chat' ? <section className="lead-queue-page">
           <div className="lead-queue-tabs">
-            <button type="button" className={inboxView === 'queue' ? 'active' : ''} onClick={() => setInboxView('queue')}>Aquário <b>{conversations.filter(c => c.preview).length}</b></button>
+            <button type="button" className={inboxView === 'queue' ? 'active' : ''} onClick={() => setInboxView('queue')}>Aquário <b>{queueConversations.length}</b></button>
             <button type="button" className={inboxView === 'mine' ? 'active' : ''} onClick={() => setInboxView('mine')}>Meus atendimentos <b>{conversations.filter(c => !c.preview && c.assignedTo === user.id && c.status !== 'closed').length}</b></button>
           </div>
           {inboxView === 'queue' ? <>
-            <div className="lead-queue-heading"><h2>Leads disponíveis</h2><p>{conversations.filter(c => c.preview).length} leads aguardando atendimento</p></div>
+            <div className="lead-queue-heading"><h2>Leads disponíveis</h2><p>{queueConversations.length} leads aguardando atendimento</p></div>
             <div className="lead-queue-toolbar"><label className="search-box"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar cliente, campanha ou telefone..."/></label><button type="button" onClick={() => reloadConversations()}>Atualizar fila</button></div>
             <div className="lead-queue-table-wrap"><table className="lead-queue-table"><thead><tr><th>Ação</th><th>Data de chegada</th><th>Canal</th><th>Campanha</th><th>Nome do contato</th><th>Telefone</th></tr></thead><tbody>
-              {conversations.filter(c => c.preview && (c.name.toLowerCase().includes(search.toLowerCase()) || c.phone.includes(search) || (c.campaign || '').toLowerCase().includes(search.toLowerCase()))).map(c => <tr key={c.id}>
+              {queueConversations.filter(c => (c.name.toLowerCase().includes(search.toLowerCase()) || c.phone.includes(search) || (c.campaign || '').toLowerCase().includes(search.toLowerCase()))).map(c => <tr key={c.id}>
                 <td><button type="button" className="lead-claim-button" onClick={() => claimActiveConversation(c.id)} disabled={assignmentBusy || !can('queue.claim')}>{assignmentBusy ? 'Aguarde...' : 'Pegar'}</button></td>
                 <td>{c.time || '—'}</td><td>{c.channel || 'WhatsApp'}</td><td>{c.campaign || 'Não informado'}</td><td>{c.name}</td><td>{c.phone || 'Não preenchido'}</td>
               </tr>)}
-              {conversations.filter(c => c.preview).length === 0 && <tr><td colSpan={6} className="lead-queue-empty">Nenhum lead disponível no momento.</td></tr>}
+              {queueConversations.length === 0 && <tr><td colSpan={6} className="lead-queue-empty">Nenhum lead disponível no momento.</td></tr>}
             </tbody></table></div>
           </> : <>
             <div className="lead-queue-heading"><h2>Meus atendimentos</h2><p>Leads assumidos por você.</p></div>
