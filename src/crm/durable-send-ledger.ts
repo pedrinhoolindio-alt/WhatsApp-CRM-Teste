@@ -1,7 +1,7 @@
 // F1.7 — livro durável de idempotência dos envios.
 // Intenções pendentes nunca são descartadas automaticamente: o resultado pode ser ambíguo.
 import fs from 'node:fs';
-import fsp from 'node:fs/promises';
+import fsp, { type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 
 type LedgerResult = { status: number; body: unknown };
@@ -46,7 +46,7 @@ export class DurableSendLedger {
   private async persist(data: LedgerData) {
     const directory = path.dirname(this.file);
     const temp = this.file + '.' + process.pid + '.tmp';
-    let handle: fs.promises.FileHandle | undefined;
+    let handle: FileHandle | undefined;
     try {
       await fsp.mkdir(directory, { recursive: true });
       handle = await fsp.open(temp, 'w', 0o600);
@@ -57,7 +57,7 @@ export class DurableSendLedger {
       handle = undefined;
       await fsp.rename(temp, this.file);
       await fsp.chmod(this.file, 0o600);
-      let dirHandle: fs.promises.FileHandle | undefined;
+      let dirHandle: FileHandle | undefined;
       try { dirHandle = await fsp.open(directory, 'r'); await dirHandle.sync(); }
       catch { /* Nem todo sistema de arquivos permite fsync em diretórios. */ }
       finally { await dirHandle?.close().catch(() => undefined); }
