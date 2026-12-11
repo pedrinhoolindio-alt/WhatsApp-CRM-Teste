@@ -503,14 +503,14 @@ let liveCopilot: ReturnType<typeof createLiveCopilot> | null = null;
 const { processIncomingMessage } = createIncomingHandlers({
   mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations,
   processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases,
-  recordQueueEntry: (conversationId, at) => {
+  recordQueueEntry: (conversationId, at, contactName) => {
     // Só cria o marco inicial. Histórico antigo sem timestamp não recebe horário inventado.
     if (assignments.has(conversationId)) return;
     assignments.set(conversationId, createQueuedAssignment(at));
     saveAssignments();
     // Novo atendimento receptivo: boas-vindas automáticas, uma vez só. O marco acima já está
     // gravado em disco, então um reinício não manda de novo para o mesmo atendimento.
-    void sendWelcome(conversationId, at);
+    void sendWelcome(conversationId, at, contactName);
   },
   onCustomerText: (conversationId, text) => { liveCopilot?.push(conversationId, text); },
   recordCustomerMessage: (conversationId, at) => {
@@ -959,14 +959,28 @@ app.use(auditRoutes({ audit: auditLog }));
 // ADR-002, seção 8A (PR 7a): horário de atendimento e limites dos alertas. Arquivo ilegível impede a partida.
 const settingsStore = new SettingsStore(path.join(DATA_DIR, 'settings.json'));
 app.use(settingsRoutes({ store: settingsStore, audit: auditLog }));
-async function sendWelcome(conversationId: string, at: string) {
+/** Troca {nome} pelo primeiro nome do contato (CRM, agenda ou perfil do WhatsApp). Sem nome,
+ * remove a variável e arruma a pontuação: "Olá, {nome}!" vira "Olá!". */
+function fillWelcome(text: string, contactName?: string) {
+  const first = (contactName || '').trim().split(/\s+/)[0] || '';
+  const clean = first && !/^[+\d\s()-]+$/.test(first) ? first : '';
+  if (clean) return text.replace(/\{\s*nome\s*\}/gi, clean);
+  return text
+    .replace(/\{\s*nome\s*\}[ \t]*,[ \t]*/gi, '')
+    .replace(/[ \t]*,?[ \t]*\{\s*nome\s*\}/gi, '')
+    .replace(/[ \t]+([!?.,])/g, '$1')
+    .replace(/(^|[.!?]\s+)(\p{Ll})/gu, (_m, lead, letter) => lead + letter.toLocaleUpperCase('pt-BR'))
+    .trim();
+}
+async function sendWelcome(conversationId: string, at: string, contactName?: string) {
   if (!welcomeSettings.enabled || !welcomeSettings.text.trim() || !sock || !isConnected) return;
   // Só para conversa que acabou de chegar: histórico antigo sincronizado não recebe boas-vindas.
   if (Date.now() - Date.parse(at) > 10 * 60 * 1000) return;
   try {
-    const sent = await sock.sendMessage(conversationId, { text: welcomeSettings.text.trim() });
+    const text = fillWelcome(welcomeSettings.text.trim(), contactName);
+    const sent = await sock.sendMessage(conversationId, { text });
     if (sent) cacheMessageForRetry(sent);
-    if (sent?.key?.id) storeSentMessage(conversationId, sent.key.id, welcomeSettings.text.trim());
+    if (sent?.key?.id) storeSentMessage(conversationId, sent.key.id, text);
     console.log('[CRM][boas-vindas] Mensagem automática enviada a um novo atendimento.');
   } catch (error) { console.error('[CRM][boas-vindas] Falha ao enviar a mensagem automática.', error); }
 }

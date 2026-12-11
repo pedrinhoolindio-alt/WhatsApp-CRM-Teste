@@ -21,9 +21,9 @@ export function WelcomeSettings({ apiFetch }: { apiFetch: (url: string, init?: R
   }
   return (
     <div className="welcome-settings">
-      <span><b>Mensagem automática de boas-vindas</b><small>Enviada uma vez, quando um cliente abre um novo atendimento.</small></span>
+      <span><b>Mensagem automática de boas-vindas</b><small>Enviada uma vez, quando um cliente abre um novo atendimento. Use <code>{'{nome}'}</code> para o primeiro nome do contato (nome no CRM, depois o da agenda do WhatsApp, depois o do perfil). Sem nome, a variável some: "Olá, {'{nome}'}!" vira "Olá!".</small></span>
       <label className="welcome-toggle"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)}/> Ligada</label>
-      <textarea rows={4} maxLength={1000} value={text} onChange={e => setText(e.target.value)} placeholder="Olá! Seja bem-vindo(a) ao atendimento..."/>
+      <textarea rows={4} maxLength={1000} value={text} onChange={e => setText(e.target.value)} placeholder="Olá, {nome}! Seja bem-vindo(a) ao atendimento do Pedro Alves..."/>
       <div className="welcome-actions"><button type="button" onClick={save} disabled={busy}>{busy ? 'Salvando...' : 'Salvar'}</button>{status && <small>{status}</small>}</div>
     </div>
   );

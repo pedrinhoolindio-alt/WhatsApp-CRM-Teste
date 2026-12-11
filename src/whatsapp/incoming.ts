@@ -29,7 +29,7 @@ export type IncomingDeps = {
   /** F1.7: outros endereços (PN/LID) de cada conversa (src/whatsapp/conversation-identity.ts). */
   conversationAliases?: ConversationAliases;
   /** Persiste a primeira entrada de uma conversa nova na fila. */
-  recordQueueEntry?: (conversationId: string, at: string) => void;
+  recordQueueEntry?: (conversationId: string, at: string, contactName?: string) => void;
   /** Registra o instante da mensagem recebida do cliente, sem armazenar seu conteúdo no marco. */
   recordCustomerMessage?: (conversationId: string, at: string) => void;
   /** Encaminha somente texto novo recebido do cliente para o Copiloto, se habilitado. */
@@ -229,7 +229,7 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
         // A primeira mensagem recebida inicia o relógio de espera. Mensagens seguintes não
         // reiniciam o TME; usamos o horário real do WhatsApp já normalizado.
         if (!existingConversation && !message.fromMe) {
-          recordQueueEntry?.(chatId, new Date(messageTimestamp).toISOString());
+          recordQueueEntry?.(chatId, new Date(messageTimestamp).toISOString(), contact.crmName || contact.whatsappName || (typeof item.pushName === 'string' ? item.pushName.trim() : ''));
         }
         if (!message.fromMe) recordCustomerMessage?.(chatId, new Date(messageTimestamp).toISOString());
         conversations.set(chatId, conversation);
