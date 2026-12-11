@@ -871,3 +871,9 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .chat-actions .chat-copilot-button.active{color:#fff;background:var(--primary);border-color:var(--primary)}
 .chat-panel .copilot-popover{top:61px;bottom:64px;right:0;width:min(380px,92%);max-height:none;border-radius:0;border-left:1px solid var(--line);box-shadow:-12px 0 30px rgba(11,29,63,.18);animation:copilot-slide .18s ease-out}
 @keyframes copilot-slide{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}
+
+/* Copiloto dentro do painel lateral: sem segunda janela, seções de leitura rápida. */
+.copilot-embedded{margin:0;border:0;border-radius:0;background:transparent}
+.copilot-section{margin:10px 0}
+.copilot-section>b{display:block;font-size:11px;letter-spacing:.5px;text-transform:uppercase;color:var(--primary);margin-bottom:4px}
+.copilot-section .copilot-text{margin:0}

@@ -66,7 +66,7 @@ export function createCopilotService(input: {
       const request: AiCompletionRequest = {
         systemInstruction: COPILOT_SYSTEM_INSTRUCTION,
         messages,
-        maxOutputTokens: 300
+        maxOutputTokens: 800
       };
 
       for (const provider of candidates()) {

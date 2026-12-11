@@ -3,21 +3,36 @@ import type { Socket } from 'socket.io-client';
 import { Copy, RefreshCw, Sparkles, X } from 'lucide-react';
 
 type Suggestion = { text: string; provider: 'ollama' | 'gemini' | 'demo'; model: string; createdAt: string };
-type Props = { conversationId?: string; disabled: boolean; hasTextMessages: boolean; socket: Socket; onUseSuggestion: (text: string) => void };
+type Props = { conversationId?: string; disabled: boolean; hasTextMessages: boolean; socket: Socket; onUseSuggestion: (text: string) => void; embedded?: boolean };
 
-export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket, onUseSuggestion }: Props) {
+// A IA responde em três partes (ver src/ai/prompt.ts). Sem os marcadores, tudo é a sugestão.
+function sectionsOf(text: string) {
+  const grab = (label: string, next: string[]) => {
+    const start = text.search(new RegExp(label + '\\s*:', 'i'));
+    if (start < 0) return '';
+    const rest = text.slice(start).replace(new RegExp('^' + label + '\\s*:', 'i'), '');
+    const ends = next.map(n => rest.search(new RegExp(n + '\\s*:', 'i'))).filter(i => i >= 0);
+    return (ends.length ? rest.slice(0, Math.min(...ends)) : rest).trim();
+  };
+  const summary = grab('RESUMO', ['COMO CONDUZIR', 'SUGESTÃO DE RESPOSTA']);
+  const tips = grab('COMO CONDUZIR', ['SUGESTÃO DE RESPOSTA']);
+  const reply = grab('SUGESTÃO DE RESPOSTA', []);
+  return summary || tips || reply ? { summary, tips, reply } : { summary: '', tips: '', reply: text.trim() };
+}
+
+export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket, onUseSuggestion, embedded = false }: Props) {
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   // Ícone flutuante discreto: o painel só abre quando o atendente clica (decisão do Pedro).
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(embedded);
   const activeConversationRef = useRef(conversationId);
 
   useEffect(() => {
     activeConversationRef.current = conversationId;
     setSuggestion(null);
     setError('');
-    setOpen(false);
+    setOpen(embedded);
     if (!conversationId) return;
     const receive = (payload: { conversationId?: string; suggestion?: Suggestion }) => {
       if (payload?.conversationId === conversationId && typeof payload.suggestion?.text === 'string') {
@@ -28,6 +43,12 @@ export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket
     socket.on('crm:copilot:suggestion', receive);
     return () => { socket.off('crm:copilot:suggestion', receive); };
   }, [conversationId, socket]);
+
+  // Aberto pelo botão Copiloto da conversa: já lê e analisa a conversa, sem outro clique.
+  useEffect(() => {
+    if (embedded && conversationId && hasTextMessages && !disabled) void generate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [embedded, conversationId]);
 
   async function generate() {
     if (!conversationId || disabled || busy) return;
@@ -52,7 +73,7 @@ export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket
 
   async function copySuggestion() {
     if (!suggestion) return;
-    try { await navigator.clipboard.writeText(suggestion.text); setError('Sugestão copiada.'); }
+    try { await navigator.clipboard.writeText(sectionsOf(suggestion.text).reply || suggestion.text); setError('Sugestão copiada.'); }
     catch { setError('Não foi possível copiar automaticamente.'); }
   }
 
@@ -69,26 +90,30 @@ export function CopilotPanel({ conversationId, disabled, hasTextMessages, socket
   }
 
   return (
-    <div className="copilot-card copilot-popover" role="dialog" aria-label="Copiloto do Atendente">
+    <div className={'copilot-card' + (embedded ? ' copilot-embedded' : ' copilot-popover')} role="dialog" aria-label="Copiloto do Atendente">
       <div className="copilot-head">
         <span><Sparkles size={14}/> COPILOTO DO ATENDENTE</span>
-        <span className="copilot-head-right"><small>Revisão humana</small><button type="button" className="copilot-close" onClick={() => setOpen(false)} aria-label="Fechar Copiloto" title="Fechar"><X size={15}/></button></span>
+        <span className="copilot-head-right"><small>Revisão humana</small>{!embedded && <button type="button" className="copilot-close" onClick={() => setOpen(false)} aria-label="Fechar Copiloto" title="Fechar"><X size={15}/></button>}</span>
       </div>
-      <p className="copilot-intro">Sugestões de resposta para apoiar o atendimento. Nada é enviado automaticamente.</p>
+      <p className="copilot-intro">Resumo da conversa, dicas de condução e uma sugestão de resposta. Nada é enviado automaticamente.</p>
       {suggestion ? <div className="copilot-suggestion">
         <div className="copilot-meta">
           <span>{providerLabel} · {suggestion.model}</span>
           <button type="button" onClick={() => { setSuggestion(null); setError(''); }} aria-label="Descartar sugestão" title="Descartar sugestão"><X size={14}/></button>
         </div>
-        <p className="copilot-text">{suggestion.text}</p>
+        {(() => { const part = sectionsOf(suggestion.text); return <>
+          {part.summary && <div className="copilot-section"><b>Resumo</b><p className="copilot-text">{part.summary}</p></div>}
+          {part.tips && <div className="copilot-section"><b>Como conduzir</b><p className="copilot-text">{part.tips}</p></div>}
+          {part.reply && <div className="copilot-section"><b>Sugestão de resposta</b><p className="copilot-text">{part.reply}</p></div>}
+        </>; })()}
         <div className="copilot-actions">
-          <button type="button" disabled={disabled} onClick={() => { onUseSuggestion(suggestion.text); setOpen(false); }} className="copilot-use">Revisar no campo de mensagem</button>
+          <button type="button" disabled={disabled} onClick={() => { onUseSuggestion(sectionsOf(suggestion.text).reply || suggestion.text); if (!embedded) setOpen(false); }} className="copilot-use">Revisar no campo de mensagem</button>
           <button type="button" onClick={copySuggestion} aria-label="Copiar sugestão" title="Copiar sugestão" className="copilot-copy"><Copy size={14}/></button>
         </div>
       </div> : <div className="copilot-empty"><Sparkles size={18}/> Quando houver uma sugestão, ela aparecerá aqui para você revisar.</div>}
       {error && <small role="status" className={'copilot-status' + (error.includes('copiada') ? ' ok' : '')}>{error}</small>}
       <button type="button" onClick={generate} disabled={disabled || !hasTextMessages || busy} className="copilot-generate">
-        {busy ? <><RefreshCw size={14} className="spin"/> Gerando sugestão...</> : <><Sparkles size={14}/> Gerar sugestão</>}
+        {busy ? <><RefreshCw size={14} className="spin"/> Analisando a conversa...</> : <><Sparkles size={14}/> {suggestion ? 'Analisar de novo' : 'Analisar conversa'}</>}
       </button>
       <small className="copilot-note">A IA analisa o histórico autorizado. Confira e edite a resposta antes de enviar.</small>
     </div>
