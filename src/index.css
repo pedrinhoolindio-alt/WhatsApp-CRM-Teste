@@ -794,3 +794,11 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 /* Botão Encerrar no topo do chat: visível sem abrir o painel de detalhes. */
 .chat-actions .chat-close-button { width: auto; padding: 0 12px; border-radius: 8px; font-weight: 600; font-size: 13px; background: #dc2626; color: #fff; border: none; }
 .chat-actions .chat-close-button:disabled { opacity: .6; }
+
+/* A conversa rola por dentro: com muitas mensagens o painel crescia além da Caixa de entrada
+   (que corta o excesso) e a caixa de digitar sumia lá embaixo. */
+.inbox{grid-template-rows:minmax(0,1fr)}
+.chat-panel{min-height:0;overflow:hidden}
+.messages-area{min-height:0}
+.chat-header{flex-wrap:nowrap}
+.chat-person{min-width:0;flex:1}
