@@ -77,3 +77,20 @@ test('falha ao persistir begin não deixa chave fantasma na memória', async () 
     assert.equal((await ledger.begin('send\\0user\\0ghost-key-123', 'fp')).kind, 'started');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('capacidade recupera espaço após expiração dos resultados concluídos', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-send-ledger-'));
+  const file = path.join(dir, 'send-ledger.json');
+  let now = 1_000;
+  try {
+    const ledger = new DurableSendLedger(file, 100, 3, () => now);
+    for (let i = 0; i < 3; i++) {
+      const key = 'send\\0user\\0completed-' + i;
+      await ledger.begin(key, 'fp-' + i);
+      await ledger.complete(key, 'fp-' + i, { status: 200, body: { ok: true } });
+    }
+    await assert.rejects(() => ledger.begin('send\\0user\\0fourth-123', 'fp-4'), /Limite do livro/);
+    now += 101;
+    assert.equal((await ledger.begin('send\\0user\\0fourth-123', 'fp-4')).kind, 'started');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
