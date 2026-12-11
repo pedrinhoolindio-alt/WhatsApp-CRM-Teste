@@ -51,6 +51,8 @@ import { auditRoutes } from './src/ops/audit-routes.js';
 import { kanbanMigrationRoutes } from './src/crm/routes/kanban-migration.js';
 import { SettingsStore, settingsRoutes } from './src/crm/routes/settings.js';
 import { DealsStore, dealRoutes } from './src/crm/routes/deals.js';
+import { validateNewDeal } from './src/domain/deals.js';
+import { randomBytes } from 'node:crypto';
 import { ActivitiesStore, activityRoutes } from './src/crm/routes/activities.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canAssign, canViewAllContacts } from './src/domain/access-contract.js';
@@ -291,7 +293,7 @@ function assignToStarter(conversationId: string, user: { id: string; name: strin
     assignedTo: user.id, assignedName: user.name, assignedAt: at, status: 'in_progress',
     statusVersion: (previous?.statusVersion ?? 0) + 1, statusChangedAt: at
   });
-  saveAssignments();
+  saveAssignments();  ensureDealForConversation(conversationId, user.id);
 }
 const conversationAccess = createConversationAccess({ conversations, assignments, withAssignment });
 function canViewConversation(user: CrmUser, conversation: StoredConversation) { return conversationAccess.canView(user, conversation); }
@@ -946,6 +948,25 @@ app.get('/api/users', requireAuth, (req, res) => {
 });
 // Funil comercial do Senac (PR 2 do novo layout): negócios/leads com as 7 etapas, em data/deals.json.
 const dealsStore = new DealsStore(path.join(DATA_DIR, 'deals.json'));
+// Todo atendimento é uma oportunidade: ao ficar com alguém (Pegar ou conversa iniciada pelo CRM),
+// a conversa vira um card em Negócios, um por conversa/telefone, sem duplicar.
+function ensureDealForConversation(conversationId: string, ownerId: string) {
+  const conversation = conversations.get(conversationId);
+  if (!conversation) return;
+  const phone = (conversation.phone || '').replace(/\D/g, '');
+  const exists = dealsStore.list().some(deal => deal.conversationId === conversationId || (phone && (deal.phone || '').replace(/\D/g, '') === phone));
+  if (exists) return;
+  const checked = validateNewDeal({ name: (conversation.name || phone || 'Contato do WhatsApp').slice(0, 120), phone: phone || null, origin: 'whatsapp', conversationId });
+  if (!checked.ok) { console.error('[CRM][deals] Não foi possível criar o negócio automático:', checked.error); return; }
+  const at = new Date().toISOString();
+  try {
+    dealsStore.put({ ...checked.value, id: 'd_' + randomBytes(12).toString('base64url'), stage: 'lead_recebido', ownerId, version: 1, createdAt: at, createdBy: ownerId, updatedAt: at, stageHistory: [{ stage: 'lead_recebido', at, by: ownerId }] });
+  } catch (error) { console.error('[CRM][deals] Falha ao gravar o negócio automático.', error); }
+}
+// Atendimentos que já estão com alguém (de antes desta regra) também viram negócio.
+for (const [conversationId, record] of assignments) {
+  if (record.assignedTo && record.status !== 'closed') ensureDealForConversation(conversationId, record.assignedTo);
+}
 app.use(dealRoutes({ store: dealsStore, audit: auditLog, ownerExists: id => assignableUser(id) !== null }));
 // Notas e atividades do Cliente (PR 5, issue #128), em data/activities.json.
 const activitiesStore = new ActivitiesStore(path.join(DATA_DIR, 'activities.json'));
@@ -955,7 +976,7 @@ function clientVisible(user: CrmUser, clientKey: string): boolean {
   return [...conversations.values()].some(conversation => canViewConversation(user, conversation) && (conversation.id === clientKey || sameClient(clientKey, conversation.phone)));
 }
 app.use(activityRoutes({ store: activitiesStore, deals: dealsStore, audit: auditLog, clientVisible, accountActive: id => assignableUser(id) !== null }));
-app.use(conversationRoutes({ conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access: conversationAccess, assignableUser, audit: auditLog }));
+app.use(conversationRoutes({ onAssigned: (id, userId) => ensureDealForConversation(id, userId), conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access: conversationAccess, assignableUser, audit: auditLog }));
 
 const aiConfig = readAiConfig(process.env);
 const copilotService = createCopilotService({

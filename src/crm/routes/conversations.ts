@@ -21,6 +21,8 @@ import { auditDenied, beginAudit } from '../audited.js';
 import { messageMarkersOf, serviceEventForTransition } from '../../domain/service-timeline.js';
 
 export type ConversationRoutesDeps = {
+  /** Atendimento ficou com alguém (Pegar): vira negócio no funil. */
+  onAssigned?: (conversationId: string, userId: string) => void;
   conversations: Map<string, StoredConversation>;
   assignments: Map<string, AssignmentRecord>;
   saveAssignments: () => void;
@@ -36,7 +38,7 @@ export type ConversationRoutesDeps = {
 
 const NOT_FOUND = { error: 'Conversa não encontrada.' };
 
-export function conversationRoutes({ assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access, assignableUser, audit }: ConversationRoutesDeps) {
+export function conversationRoutes({ onAssigned, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access, assignableUser, audit }: ConversationRoutesDeps) {
   const router = express.Router();
 
   // F1.6: se a gravação falhar, a memória já voltou ao estado do disco; responde erro sem
@@ -150,6 +152,7 @@ export function conversationRoutes({ assignments, saveAssignments, emitConversat
     put(conversation.id, { assignedTo: user.id, assignedName: user.name, assignedAt: new Date().toISOString(), status: 'in_progress' }, user.id);
     if (!saved(res)) return step.error('save_failed');
     step.ok({ statusBefore: describe(current).status, statusAfter: 'in_progress', assignedAfter: user.id });
+    onAssigned?.(conversation.id, user.id);
     emitConversationHistory();
     return res.json({ ok: true, conversation: withAssignment(conversation) });
   });
