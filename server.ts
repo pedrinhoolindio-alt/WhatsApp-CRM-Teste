@@ -42,6 +42,7 @@ import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessa
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import { formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
 import { takeEarlyStatus } from './src/whatsapp/early-status.js';
+import { fillGreetingGender } from './src/crm/name-gender.js';
 import { EMPTY_KNOWLEDGE, knowledgeForPrompt, normalizeKnowledge, type KnowledgeBase } from './src/crm/knowledge.js';
 import { publicWhatsAppError, WHATSAPP_PUBLIC_ERRORS } from './src/whatsapp/public-error.js';
 import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, socketSessionUser, login as loginUser, logout as logoutUser, whoAmI, createUser, ownerUser, currentUser, verifyOwnerReauth, changePassword, configureUserAccounts, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
@@ -61,7 +62,7 @@ import { canViewReports, has } from './src/domain/access-contract.js';
 import { canAssign, canViewAllContacts } from './src/domain/access-contract.js';
 import { sameClient } from './src/domain/activities.js';
 import { createQueuedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
-import { calculateSlaAlerts, calculateConversationClock } from './src/domain/sla-engine.js';
+import { calculateSlaAlerts, calculateConversationClock, firstReplyOf } from './src/domain/sla-engine.js';
 import { visibleSlaAlerts } from './src/crm/sla-audience.js';
 import { readAiConfig } from './src/ai/config.js';
 import { isWhatsAppHomologationMode, canStartWhatsApp, canResumeWhatsAppSession } from './src/whatsapp/homologation.js';
@@ -964,6 +965,7 @@ app.use(settingsRoutes({ store: settingsStore, audit: auditLog }));
 function fillWelcome(text: string, contactName?: string) {
   const first = (contactName || '').trim().split(/\s+/)[0] || '';
   const clean = first && !/^[+\d\s()-]+$/.test(first) ? first : '';
+  text = fillGreetingGender(text, clean);
   if (clean) return text.replace(/\{\s*nome\s*\}/gi, clean);
   return text
     .replace(/\{\s*nome\s*\}[ \t]*,[ \t]*/gi, '')
@@ -1188,7 +1190,20 @@ app.get('/api/sla/clocks', (req, res) => {
       assignedName: assignment?.assignedName ?? null
     });
   }
-  return res.json({ scope: canSeeAll ? 'all' : 'own', serverTime: new Date(now).toISOString(), clocks });
+  // Média da 1ª resposta humana hoje (atendimentos visíveis com resposta no dia de hoje).
+  const today = new Date(now).toLocaleDateString('pt-BR', { timeZone: settings.timezone });
+  let replySum = 0, replyCount = 0;
+  for (const [id, assignment] of assignments) {
+    const conversation = conversations.get(id);
+    if (!conversation || !assignment.firstReplyAt) continue;
+    if (new Date(assignment.firstReplyAt).toLocaleDateString('pt-BR', { timeZone: settings.timezone }) !== today) continue;
+    if (conversationAccess.access(user, conversation) === 'none') continue;
+    if (!canSeeAll && assignment.assignedTo !== user.id) continue;
+    const reply = firstReplyOf(assignment, settings, now);
+    if (reply.seconds === null) continue;
+    replySum += reply.seconds; replyCount++;
+  }
+  return res.json({ scope: canSeeAll ? 'all' : 'own', serverTime: new Date(now).toISOString(), clocks, firstReplyToday: { count: replyCount, averageSeconds: replyCount ? Math.round(replySum / replyCount) : null } });
 });
 const lastSlaSnapshotBySocket = new Map<string, string>();
 function emitSlaAlerts(socket: import('socket.io').Socket) {

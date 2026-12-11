@@ -985,3 +985,8 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .chat-claim-bar button{padding:8px 18px;border-radius:999px;border:0;background:#16a34a;color:#fff;font-weight:700;cursor:pointer}
 .chat-claim-bar button:disabled{opacity:.6;cursor:default}
 .chat-claim-bar small{color:var(--muted,#6b7280)}
+.chat-sla-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:3px}
+.chat-person .chat-sla-row .sla-timer{margin-top:0}
+.sla-timer.sla-neutral{color:var(--text,#1f2937);background:rgba(100,116,139,.1);border-color:rgba(100,116,139,.3)}
+.sla-first-reply{font-variant-numeric:tabular-nums;font-weight:600}
+.sla-text-ok{color:#15803d}.sla-text-attention{color:#b45309}.sla-text-breach{color:#b91c1c}

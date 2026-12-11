@@ -13,7 +13,12 @@ export type SlaClock = {
   name: string;
   status: string;
   assignedName: string | null;
+  firstReplySeconds: number | null;
+  firstReplyRunningSeconds: number | null;
+  firstReplyAttentionSeconds: number;
+  firstReplyBreachSeconds: number;
 };
+type FirstReplyToday = { count: number; averageSeconds: number | null };
 type ApiFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 export const CLOCK_LABELS: Record<SlaClock['indicator'], string> = {
@@ -26,7 +31,7 @@ export const LEVEL_LABELS: Record<SlaClock['level'], string> = { ok: 'No prazo',
 const STATUS_LABELS: Record<string, string> = { queue: 'Na fila', in_progress: 'Em atendimento', waiting: 'Aguardando cliente' };
 
 export function useSlaClocks(apiFetch: ApiFetch, enabled: boolean) {
-  const [state, setState] = useState<{ scope: 'all' | 'own'; clocks: Record<string, SlaClock>; list: SlaClock[]; fetchedAt: number }>({ scope: 'own', clocks: {}, list: [], fetchedAt: Date.now() });
+  const [state, setState] = useState<{ scope: 'all' | 'own'; clocks: Record<string, SlaClock>; list: SlaClock[]; fetchedAt: number; firstReplyToday: FirstReplyToday }>({ scope: 'own', clocks: {}, list: [], fetchedAt: Date.now(), firstReplyToday: { count: 0, averageSeconds: null } });
   const busy = useRef(false);
   const reload = useCallback(async () => {
     if (!enabled || busy.current) return;
@@ -36,7 +41,7 @@ export function useSlaClocks(apiFetch: ApiFetch, enabled: boolean) {
       if (!r.ok) return;
       const data = await r.json();
       const list: SlaClock[] = Array.isArray(data.clocks) ? data.clocks : [];
-      setState({ scope: data.scope === 'all' ? 'all' : 'own', list, clocks: Object.fromEntries(list.map(c => [c.conversationId, c])), fetchedAt: Date.now() });
+      setState({ scope: data.scope === 'all' ? 'all' : 'own', list, clocks: Object.fromEntries(list.map(c => [c.conversationId, c])), fetchedAt: Date.now(), firstReplyToday: { count: Number(data.firstReplyToday?.count) || 0, averageSeconds: typeof data.firstReplyToday?.averageSeconds === 'number' ? data.firstReplyToday.averageSeconds : null } });
     } catch { /* tenta de novo na próxima volta */ }
     finally { busy.current = false; }
   }, [apiFetch, enabled]);
@@ -67,6 +72,29 @@ export function formatDuration(seconds: number) {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
+export function liveFirstReply(clock: SlaClock, fetchedAt: number, now: number) {
+  if (clock.firstReplySeconds !== null) {
+    const seconds = clock.firstReplySeconds;
+    return { seconds, done: true, level: (seconds >= clock.firstReplyBreachSeconds ? 'breach' : seconds >= clock.firstReplyAttentionSeconds ? 'attention' : 'ok') as SlaClock['level'] };
+  }
+  if (clock.firstReplyRunningSeconds === null) return null;
+  const seconds = Math.max(0, Math.floor(clock.firstReplyRunningSeconds + (now - fetchedAt) / 1000));
+  return { seconds, done: false, level: (seconds >= clock.firstReplyBreachSeconds ? 'breach' : seconds >= clock.firstReplyAttentionSeconds ? 'attention' : 'ok') as SlaClock['level'] };
+}
+
+/** Tempo da primeira resposta humana (a boas-vindas automática não conta). */
+export function FirstReplyChip({ clock, fetchedAt }: { clock?: SlaClock; fetchedAt: number }) {
+  const now = useNow();
+  if (!clock || clock.indicator === 'tme') return null;
+  const reply = liveFirstReply(clock, fetchedAt, now);
+  if (!reply) return null;
+  return (
+    <span className={`sla-timer sla-${reply.level}`} title="Primeira resposta humana pelo CRM, contada desde a entrada na fila. A boas-vindas automática não conta.">
+      <b>{formatDuration(reply.seconds)}</b><span>{reply.done ? '1ª resposta' : 'Sem 1ª resposta'}</span>
+    </span>
+  );
+}
+
 /** Chip do temporizador. compact = só o tempo (lista de conversas); senão, tempo + o que mede + estado. */
 export function SlaTimer({ clock, fetchedAt, compact = false }: { clock?: SlaClock; fetchedAt: number; compact?: boolean }) {
   const now = useNow();
@@ -83,7 +111,7 @@ export function SlaTimer({ clock, fetchedAt, compact = false }: { clock?: SlaClo
 }
 
 /** Painel do supervisor: todos os atendimentos abertos e seus temporizadores, piores primeiro. */
-export function SlaBoard({ clocks, fetchedAt, onOpen }: { clocks: SlaClock[]; fetchedAt: number; onOpen: (conversationId: string) => void }) {
+export function SlaBoard({ clocks, fetchedAt, onOpen, firstReplyToday }: { clocks: SlaClock[]; fetchedAt: number; onOpen: (conversationId: string) => void; firstReplyToday?: FirstReplyToday }) {
   const now = useNow();
   const rows = clocks.map(c => ({ c, ...liveClock(c, fetchedAt, now) }))
     .sort((a, b) => ({ breach: 0, attention: 1, ok: 2 }[a.level] - { breach: 0, attention: 1, ok: 2 }[b.level]) || b.seconds - a.seconds);
@@ -96,11 +124,12 @@ export function SlaBoard({ clocks, fetchedAt, onOpen }: { clocks: SlaClock[]; fe
           <span className="sla-timer sla-breach"><span className="sla-timer-dot"/><b>{count('breach')}</b><span>Demora crítica</span></span>
           <span className="sla-timer sla-attention"><span className="sla-timer-dot"/><b>{count('attention')}</b><span>Atenção</span></span>
           <span className="sla-timer sla-ok"><span className="sla-timer-dot"/><b>{count('ok')}</b><span>No prazo</span></span>
+          <span className="sla-timer sla-neutral" title="Média do tempo até a primeira resposta humana, nos atendimentos respondidos hoje. A boas-vindas automática não conta."><b>{firstReplyToday?.averageSeconds != null ? formatDuration(firstReplyToday.averageSeconds) : '—'}</b><span>Média da 1ª resposta hoje{firstReplyToday?.count ? ` (${firstReplyToday.count})` : ''}</span></span>
         </div>
       </div>
       {rows.length === 0 ? <p className="sla-board-empty">Nenhum atendimento aberto agora.</p> : (
         <table className="sla-board-table">
-          <thead><tr><th>Cliente</th><th>Atendente</th><th>Situação</th><th>O que está medindo</th><th>Tempo</th><th>Estado</th></tr></thead>
+          <thead><tr><th>Cliente</th><th>Atendente</th><th>Situação</th><th>O que está medindo</th><th>Tempo</th><th>Estado</th><th>1ª resposta</th></tr></thead>
           <tbody>
             {rows.map(({ c, seconds, level }) => (
               <tr key={c.conversationId} className={`sla-row-${level}`} onClick={() => onOpen(c.conversationId)} title="Abrir conversa">
@@ -110,6 +139,7 @@ export function SlaBoard({ clocks, fetchedAt, onOpen }: { clocks: SlaClock[]; fe
                 <td>{CLOCK_LABELS[c.indicator]}</td>
                 <td className="sla-board-time">{formatDuration(seconds)}</td>
                 <td><span className={`sla-timer sla-${level}`}><span className="sla-timer-dot"/><span>{LEVEL_LABELS[level]}</span></span></td>
+                <td>{(() => { const r = liveFirstReply(c, fetchedAt, now); return r ? <span className={`sla-first-reply sla-text-${r.level}`}>{formatDuration(r.seconds)}{r.done ? '' : ' (aguardando)'}</span> : '—'; })()}</td>
               </tr>
             ))}
           </tbody>

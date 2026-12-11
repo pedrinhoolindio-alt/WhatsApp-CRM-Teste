@@ -176,7 +176,24 @@ export type SlaClock = {
   elapsedSeconds: number;
   attentionSeconds: number;
   breachSeconds: number;
+  /** Tempo até a primeira resposta humana pelo CRM neste ciclo (a boas-vindas automática não conta).
+   * null enquanto ninguém respondeu; aí firstReplyRunningSeconds traz o tempo correndo. */
+  firstReplySeconds: number | null;
+  firstReplyRunningSeconds: number | null;
+  firstReplyAttentionSeconds: number;
+  firstReplyBreachSeconds: number;
 };
+
+/** Primeira resposta humana de um ciclo: do último ingresso na fila até a 1ª resposta do CRM. */
+export function firstReplyOf(assignment: AssignmentRecord | undefined, settings: SlaSettings, nowMs: number) {
+  const events = orderedEvents(assignment);
+  const lastQueue = [...events].reverse().find(e => e.type === 'queue_entered');
+  if (!lastQueue) return { seconds: null as number | null, running: null as number | null };
+  const start = Date.parse(lastQueue.at);
+  const firstReplyAt = validAt(assignment?.firstReplyAt);
+  if (firstReplyAt !== null && firstReplyAt >= start && firstReplyAt <= nowMs) return { seconds: elapsed(start, firstReplyAt, settings), running: null };
+  return { seconds: null, running: elapsed(start, nowMs, settings) };
+}
 
 export function calculateConversationClock(
   conversation: StoredConversation,
@@ -189,7 +206,12 @@ export function calculateConversationClock(
   const status = assignment?.status ?? conversation.status ?? 'queue';
   if (status === 'closed') return null;
   const events = orderedEvents(assignment);
+  const firstReply = firstReplyOf(assignment, settings, nowMs);
   const make = (indicator: SlaIndicator, seconds: number): SlaClock => ({
+    firstReplySeconds: firstReply.seconds,
+    firstReplyRunningSeconds: firstReply.running,
+    firstReplyAttentionSeconds: settings.thresholds.tpr.attention * 60,
+    firstReplyBreachSeconds: settings.thresholds.tpr.breach * 60,
     conversationId: conversation.id,
     indicator,
     level: levelFor(indicator, seconds, settings) ?? 'ok',
