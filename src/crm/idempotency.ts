@@ -85,21 +85,6 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
     const user = currentUser(req);
     const cacheKey = `${scope}\u0000${user?.id ?? ''}\u0000${key}`;
     const print = fingerprint(req);
-    if (ledger) {
-      try {
-        const durable = ledger.begin(cacheKey, print);
-        if (durable.kind === 'conflict') return res.status(422).json({ error: 'Esta chave de envio já foi usada para outro conteúdo.' });
-        if (durable.kind === 'pending') return res.status(409).json({ error: 'O resultado do envio anterior é incerto. Confira a conversa no WhatsApp antes de tentar novamente; o CRM não repetirá o envio automaticamente.' });
-        if (durable.kind === 'completed') {
-          res.set('Idempotent-Replayed', 'true');
-          return res.status(durable.entry.result!.status).json(durable.entry.result!.body);
-        }
-      } catch (error) {
-        console.error('[CRM][send-ledger] Não foi possível reservar a chave de envio:', error);
-        res.set('Retry-After', '5');
-        return res.status(503).json({ error: 'Não foi possível registrar a intenção de envio com segurança. Nenhuma mensagem foi enviada.' });
-      }
-    }
     const existing = cache.entries.get(cacheKey);
     if (existing) {
       if (existing.fingerprint !== print) return res.status(422).json({ error: 'Esta chave de envio já foi usada para outro conteúdo.' });
@@ -114,6 +99,21 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
       if (!result) return res.status(409).json({ error: 'O envio anterior com esta chave não foi concluído. Tente de novo.' });
       res.set('Idempotent-Replayed', 'true');
       return res.status(result.status).json(result.body);
+    }
+    if (ledger) {
+      try {
+        const durable = ledger.begin(cacheKey, print);
+        if (durable.kind === 'conflict') return res.status(422).json({ error: 'Esta chave de envio já foi usada para outro conteúdo.' });
+        if (durable.kind === 'pending') return res.status(409).json({ error: 'O resultado do envio anterior é incerto. Confira a conversa no WhatsApp antes de tentar novamente; o CRM não repetirá o envio automaticamente.' });
+        if (durable.kind === 'completed') {
+          res.set('Idempotent-Replayed', 'true');
+          return res.status(durable.entry.result!.status).json(durable.entry.result!.body);
+        }
+      } catch (error) {
+        console.error('[CRM][send-ledger] Não foi possível reservar a chave de envio:', error);
+        res.set('Retry-After', '5');
+        return res.status(503).json({ error: 'Não foi possível registrar a intenção de envio com segurança. Nenhuma mensagem foi enviada.' });
+      }
     }
 
     if (cache.entries.size >= cache.maxEntries) {
