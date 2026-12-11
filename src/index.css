@@ -802,3 +802,41 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .messages-area{min-height:0}
 .chat-header{flex-wrap:nowrap}
 .chat-person{min-width:0;flex:1}
+
+/* ---- Chat no estilo de aplicativo de mensagens (familiar para os atendentes) ----
+   Fundo com textura leve, balões verdes à direita (enviadas) e claros à esquerda (recebidas),
+   hora e checks dentro do balão, check azul quando lida, caixa de digitar arredondada. */
+:root .app-shell .chat-panel .messages-area{background-color:#efeae2;background-image:radial-gradient(rgba(0,0,0,.045) 1px,transparent 1.2px),radial-gradient(rgba(0,0,0,.03) 1px,transparent 1.2px);background-size:22px 22px,22px 22px;background-position:0 0,11px 11px;padding:18px clamp(16px,6%,72px)}
+:root .app-shell .chat-panel .message-row{margin:2px 0}
+:root .app-shell .chat-panel .message-row.mine + .message-row:not(.mine),:root .app-shell .chat-panel .message-row:not(.mine) + .message-row.mine{margin-top:10px}
+:root .app-shell .chat-panel .message-bubble{position:relative;background:#fff;color:#111b21;border:0;border-radius:8px;box-shadow:0 1px .5px rgba(11,20,26,.13);padding:6px 9px 6px;max-width:min(72%,520px)}
+:root .app-shell .chat-panel .mine .message-bubble{background:#d9fdd3;color:#111b21;border-radius:8px}
+:root .app-shell .chat-panel .message-row:not(.mine) .message-bubble{border-top-left-radius:0}
+:root .app-shell .chat-panel .message-row.mine .message-bubble{border-top-right-radius:0}
+:root .app-shell .chat-panel .message-row:not(.mine) .message-bubble::before{content:"";position:absolute;top:0;left:-7px;border-style:solid;border-width:0 8px 9px 0;border-color:transparent #fff transparent transparent}
+:root .app-shell .chat-panel .message-row.mine .message-bubble::before{content:"";position:absolute;top:0;right:-7px;border-style:solid;border-width:0 0 9px 8px;border-color:transparent transparent transparent #d9fdd3}
+:root .app-shell .chat-panel .message-bubble p{font-size:14.2px;line-height:1.38}
+:root .app-shell .chat-panel .message-bubble span,:root .app-shell .chat-panel .mine .message-bubble span{color:#667781;font-size:11px;margin-top:2px}
+:root .app-shell .chat-panel .message-bubble span[title="Lida"]{color:#53bdeb}
+:root .app-shell .chat-panel .chat-header{background:#f0f2f5;border-bottom:1px solid #e9edef}
+:root .app-shell .chat-panel .chat-person b{color:#111b21}
+:root .app-shell .chat-panel .chat-person small{color:#667781}
+:root .app-shell .chat-panel .composer{margin:0;border:0;border-radius:0;background:#f0f2f5;padding:8px 14px;gap:10px}
+:root .app-shell .chat-panel .composer input:not([type=file]){flex:1;background:#fff;border:0;border-radius:22px;padding:10px 16px;color:#111b21;font-size:15px;outline:none}
+:root .app-shell .chat-panel .composer .attach{background:none;border:0;box-shadow:none;color:#54656f}
+:root .app-shell .chat-panel .send-button{width:42px;height:42px;border-radius:50%;background:#00a884;color:#fff}
+:root .app-shell .chat-panel .send-button:hover{background:#008f6f}
+
+/* Tema escuro: as mesmas formas com as cores escuras do padrão de mensageiros. */
+:root:not([data-theme="light"]) .app-shell .chat-panel .messages-area,:root[data-theme="dark"] .app-shell .chat-panel .messages-area{background-color:#0b141a;background-image:radial-gradient(rgba(255,255,255,.035) 1px,transparent 1.2px),radial-gradient(rgba(255,255,255,.025) 1px,transparent 1.2px)}
+:root:not([data-theme="light"]) .app-shell .chat-panel .message-bubble,:root[data-theme="dark"] .app-shell .chat-panel .message-bubble{background:#202c33;color:#e9edef}
+:root:not([data-theme="light"]) .app-shell .chat-panel .mine .message-bubble,:root[data-theme="dark"] .app-shell .chat-panel .mine .message-bubble{background:#005c4b;color:#e9edef}
+:root:not([data-theme="light"]) .app-shell .chat-panel .message-row:not(.mine) .message-bubble::before,:root[data-theme="dark"] .app-shell .chat-panel .message-row:not(.mine) .message-bubble::before{border-color:transparent #202c33 transparent transparent}
+:root:not([data-theme="light"]) .app-shell .chat-panel .message-row.mine .message-bubble::before,:root[data-theme="dark"] .app-shell .chat-panel .message-row.mine .message-bubble::before{border-color:transparent transparent transparent #005c4b}
+:root:not([data-theme="light"]) .app-shell .chat-panel .message-bubble span,:root[data-theme="dark"] .app-shell .chat-panel .message-bubble span{color:#8696a0}
+:root[data-theme="dark"] .app-shell .chat-panel .message-bubble span[title="Lida"]{color:#53bdeb}
+:root[data-theme="dark"] .app-shell .chat-panel .chat-header,:root[data-theme="dark"] .app-shell .chat-panel .composer{background:#202c33;border-color:#2a3942}
+:root[data-theme="dark"] .app-shell .chat-panel .chat-person b{color:#e9edef}
+:root[data-theme="dark"] .app-shell .chat-panel .chat-person small{color:#8696a0}
+:root[data-theme="dark"] .app-shell .chat-panel .composer input:not([type=file]){background:#2a3942;color:#e9edef}
+:root[data-theme="dark"] .app-shell .chat-panel .composer .attach{color:#8696a0}
