@@ -100,6 +100,14 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
       res.set('Idempotent-Replayed', 'true');
       return res.status(result.status).json(result.body);
     }
+
+
+    if (cache.entries.size >= cache.maxEntries) {
+      // Tudo ocupado por envios em andamento: recusa a chave nova em vez de crescer sem limite.
+      res.set('Retry-After', '5');
+      return res.status(503).json({ error: 'Muitos envios em andamento. Aguarde alguns segundos e tente de novo.' });
+    }
+
     if (ledger) {
       try {
         const durable = ledger.begin(cacheKey, print);
@@ -114,12 +122,6 @@ export function idempotent(cache: IdempotencyCache, scope: string, fingerprint: 
         res.set('Retry-After', '5');
         return res.status(503).json({ error: 'Não foi possível registrar a intenção de envio com segurança. Nenhuma mensagem foi enviada.' });
       }
-    }
-
-    if (cache.entries.size >= cache.maxEntries) {
-      // Tudo ocupado por envios em andamento: recusa a chave nova em vez de crescer sem limite.
-      res.set('Retry-After', '5');
-      return res.status(503).json({ error: 'Muitos envios em andamento. Aguarde alguns segundos e tente de novo.' });
     }
 
     let settle!: (result: Result | null) => void;
