@@ -772,7 +772,7 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .commercial-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
 .commercial-head h2{font-size:18px;margin:0}.commercial-head p,.commercial-card-title p{font-size:12px;color:var(--muted);margin:5px 0 0}
 .commercial-head>button{display:flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:9px;padding:9px 12px;background:var(--surface);color:var(--ink-2);font-size:12px}
-.commercial-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.commercial-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
 .commercial-kpis article,.commercial-card{min-width:0;border:1px solid var(--line);border-radius:13px;background:var(--surface);padding:16px;box-shadow:var(--shadow)}
 .commercial-kpis article{display:flex;flex-direction:column;gap:8px}
 .commercial-kpis article>span{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}
