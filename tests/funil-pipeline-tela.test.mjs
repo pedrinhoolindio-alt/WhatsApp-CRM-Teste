@@ -75,7 +75,7 @@ describe('pipeline: formulário', () => {
     assert.match(source, /\/api\/deals\/\$\{encodeURIComponent\(deal\.id\)\}\/stage/);
     assert.equal(source.split('expectedVersion').length - 1, 2, 'etapa e edição mandam a versão');
     const app = fs.readFileSync('src/App.tsx', 'utf8');
-    assert.match(app, /activeModule === 'businesses' \? <DealsPipeline user=\{user\}\/>/);
+    assert.match(app, /activeModule === 'businesses' \? <DealsPipeline user=\{user\}[\s/]/);
     assert.match(app, /activeModule === 'kanban' \? <section className="kanban-page">/);
   });
 });
