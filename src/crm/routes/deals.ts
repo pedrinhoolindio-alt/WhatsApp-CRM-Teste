@@ -282,6 +282,11 @@ export function dealRoutes({ store, pipelineStages, audit, ownerExists, now = ()
     }
     const checked = validatePipelineStages(req.body?.stages);
     if (!checked.ok) return res.status(400).json({ error: checked.error });
+    const activeBefore = new Set(pipelineStages.list().map(stage => stage.id));
+    const archivedIds = new Set(pipelineStages.all().filter(stage => !stage.active).map(stage => stage.id));
+    if (checked.value.some(stage => archivedIds.has(stage.id) && !activeBefore.has(stage.id))) {
+      return res.status(400).json({ error: 'Uma etapa arquivada não pode ter seu identificador reutilizado. Escolha outro nome para a nova etapa.' });
+    }
     const nextIds = new Set(checked.value.map(stage => stage.id));
     const occupied = store.list().filter(deal => !nextIds.has(deal.stage));
     if (occupied.length) {
