@@ -92,7 +92,7 @@ export function recordReply(record: AssignmentRecord, at: string): AssignmentRec
   const events = [...(record.serviceEvents ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const lastQueue = [...events].reverse().find(event => event.type === 'queue_entered');
   const claim = [...events].reverse().find(event => event.type === 'claimed'
-    && (!lastQueue || Date.parse(event.at) > Date.parse(lastQueue.at)));
+    && (!lastQueue || Date.parse(event.at) >= Date.parse(lastQueue.at)));
   const hasHumanReplyThisCycle = claim !== undefined
     && record.firstReplyAt !== undefined
     && Date.parse(record.firstReplyAt) >= Date.parse(claim.at);
