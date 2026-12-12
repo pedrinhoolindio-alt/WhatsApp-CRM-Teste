@@ -295,7 +295,8 @@ function assignToStarter(conversationId: string, user: { id: string; name: strin
   assignments.set(conversationId, {
     ...(previous ?? {}),
     assignedTo: user.id, assignedName: user.name, assignedAt: at, status: 'in_progress',
-    statusVersion: (previous?.statusVersion ?? 0) + 1, statusChangedAt: at
+    statusVersion: (previous?.statusVersion ?? 0) + 1, statusChangedAt: at,
+    serviceEvents: [...(previous?.serviceEvents ?? []), { type: 'claimed', at, actorId: user.id, assignedTo: user.id }]
   });
   saveAssignments();  ensureDealForConversation(conversationId, user.id);
 }
@@ -1012,7 +1013,7 @@ app.get('/api/bi/sla-context', (req, res) => {
   const user = currentUser(req);
   if (!user) return res.status(401).json({ error: 'Não autenticado.' });
   res.setHeader('Cache-Control', 'no-store');
-  const visible = [];
+  const visible: Array<{ conversationId: string; assignedTo: string | null; serviceEvents: Array<{ type: string; at: string }>; firstReplyAt: string | null }> = [];
   for (const conversation of conversations.values()) {
     if (conversation.id === 'demo-1' || conversationAccess.access(user, conversation) !== 'full') continue;
     const assignment = assignments.get(conversation.id);
