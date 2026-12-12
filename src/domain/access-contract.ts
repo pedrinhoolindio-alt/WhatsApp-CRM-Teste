@@ -404,6 +404,7 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'GET /api/admin/audit': { access: 'admin', capability: 'audit.view' },
   'GET /api/admin/settings': { access: 'admin', capability: 'settings.manage' },
   'PUT /api/admin/settings': { access: 'admin', capability: 'settings.manage' },
+  'GET /api/bi/sla-context': { access: 'scoped', rule: 'expediente e marcos SLA só das conversas com acesso full; sem conteúdo, telefone ou ids de atores' },
   'GET /api/deals': { access: 'scoped', rule: 'canViewDeal: os próprios; todos com deals.view_all' },
   'POST /api/deals': { access: 'scoped', rule: 'canCreateDeal; responsável = quem cria, ou outra conta ativa com deals.manage' },
   'PUT /api/deals/:id': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); fora do alcance = 404; troca de responsável exige deals.manage' },

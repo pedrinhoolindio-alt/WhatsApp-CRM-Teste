@@ -66,6 +66,7 @@ const ROUTES = [
   ['GET', '/api/admin/audit', 'admin'],
   ['GET', '/api/admin/settings', 'admin'],
   ['PUT', '/api/admin/settings', 'admin'],
+  ['GET', '/api/bi/sla-context', 'sessao'],
   ['GET', '/api/deals', 'sessao'],
   ['POST', '/api/deals', 'sessao'],
   ['PUT', '/api/deals/:id', 'sessao'],
