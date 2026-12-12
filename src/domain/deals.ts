@@ -1,7 +1,7 @@
 // Negócios e oportunidades do funil comercial genérico. As etapas padrão podem evoluir sem depender do segmento da empresa.
 //
 // O negócio é separado do status do atendimento: a conversa diz "quem está atendendo agora";
-// o negócio diz "em que ponto da matrícula este interessado está". Um negócio pode existir sem
+// o negócio indica em que ponto da negociação comercial o interessado está. Um negócio pode existir sem
 // conversa (lead de formulário, telefone, presencial) e pode apontar para uma conversa.
 //
 // O modelo mantém campos de qualificação opcionais para diferentes segmentos. Nenhuma etapa
@@ -19,12 +19,12 @@ export const DEAL_STAGES = [
   { id: 'ganho', label: 'Ganho' },
   { id: 'perdido', label: 'Perdido' }
 ] as const;
-export type DealStage = (typeof DEAL_STAGES)[number]['id'] | 'lead_recebido' | 'contato_realizado' | 'interesse_qualificado' | 'inscricao_iniciada' | 'inscricao_concluida' | 'selecao_aprovacao' | 'matricula_confirmada';
+export type DealStage = string;
 
 /** Canais de origem previstos no handoff (seção 3). */
 export const DEAL_ORIGINS = [
   { id: 'instagram', label: 'Instagram' },
-  { id: 'site', label: 'Site / página de matrícula' },
+  { id: 'site', label: 'Site / página comercial' },
   { id: 'whatsapp', label: 'WhatsApp' },
   { id: 'telefone', label: 'Telefone' },
   { id: 'presencial', label: 'Atendimento presencial' },
@@ -44,8 +44,6 @@ const LEGACY_STAGE_MAP: Readonly<Record<string, (typeof DEAL_STAGES)[number]['id
   selecao_aprovacao: 'decisao',
   matricula_confirmada: 'ganho'
 });
-const STAGE_IDS: ReadonlySet<string> = new Set([...DEAL_STAGES.map(stage => stage.id), ...Object.keys(LEGACY_STAGE_MAP)]);
-
 /** Converte etapas antigas para o funil genérico sem descartar o histórico de movimentações. */
 export function normalizeLegacyStage(stage: string): (typeof DEAL_STAGES)[number]['id'] {
   return LEGACY_STAGE_MAP[stage] ?? stage as (typeof DEAL_STAGES)[number]['id'];
@@ -53,7 +51,7 @@ export function normalizeLegacyStage(stage: string): (typeof DEAL_STAGES)[number
 const ORIGIN_IDS: ReadonlySet<string> = new Set(DEAL_ORIGINS.map(origin => origin.id));
 
 export function isDealStage(value: unknown): value is DealStage {
-  return typeof value === 'string' && STAGE_IDS.has(value);
+  return typeof value === 'string' && /^[a-z][a-z0-9_]{1,39}$/.test(value);
 }
 export function isDealOrigin(value: unknown): value is DealOrigin {
   return typeof value === 'string' && ORIGIN_IDS.has(value);
@@ -103,7 +101,7 @@ const LIMITS: Readonly<Record<Exclude<keyof DealFields, 'origin' | 'nextStepAt'>
 
 const LABELS: Readonly<Record<keyof DealFields, string>> = Object.freeze({
   name: 'Nome', phone: 'Telefone', email: 'E-mail', course: 'Produto/serviço de interesse', origin: 'Origem',
-  campaign: 'Campanha', objective: 'Objetivo', availability: 'Disponibilidade', admissionType: 'Forma de ingresso',
+  campaign: 'Campanha', objective: 'Objetivo', availability: 'Disponibilidade', admissionType: 'Modalidade/condição',
   nextStep: 'Próximo passo', nextStepAt: 'Data do próximo passo', conversationId: 'Conversa'
 });
 

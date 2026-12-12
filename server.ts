@@ -50,7 +50,7 @@ import { auditDenied, beginAudit } from './src/crm/audited.js';
 import { auditRoutes } from './src/ops/audit-routes.js';
 import { kanbanMigrationRoutes } from './src/crm/routes/kanban-migration.js';
 import { SettingsStore, settingsRoutes } from './src/crm/routes/settings.js';
-import { DealsStore, dealRoutes } from './src/crm/routes/deals.js';
+import { DealsStore, PipelineStagesStore, dealRoutes } from './src/crm/routes/deals.js';
 import { ActivitiesStore, activityRoutes } from './src/crm/routes/activities.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canAssign, canViewAllContacts } from './src/domain/access-contract.js';
@@ -911,9 +911,10 @@ app.get('/api/users', requireAuth, (req, res) => {
   const owner = ownerUser();
   return res.json({ users: owner ? [{ id: owner.id, name: owner.name }, ...accounts] : accounts });
 });
-// Funil comercial do Senac (PR 2 do novo layout): negócios/leads com as 7 etapas, em data/deals.json.
+// Funil comercial independente de segmento: negócios e etapas configuráveis, persistidos em data/.
 const dealsStore = new DealsStore(path.join(DATA_DIR, 'deals.json'));
-app.use(dealRoutes({ store: dealsStore, audit: auditLog, ownerExists: id => assignableUser(id) !== null }));
+const pipelineStagesStore = new PipelineStagesStore(path.join(DATA_DIR, 'pipeline-stages.json'));
+app.use(dealRoutes({ store: dealsStore, pipelineStages: pipelineStagesStore, audit: auditLog, ownerExists: id => assignableUser(id) !== null }));
 // Notas e atividades do Cliente (PR 5, issue #128), em data/activities.json.
 const activitiesStore = new ActivitiesStore(path.join(DATA_DIR, 'activities.json'));
 /** Mesma regra de GET /api/contacts: contacts.view_all vê os contatos salvos; senão, só clientes de conversas visíveis. */

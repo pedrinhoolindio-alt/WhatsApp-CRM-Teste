@@ -32,6 +32,12 @@ export function DealsPipeline({ user }: Props) {
   const [editing, setEditing] = useState<Editing | null>(null);
   const [form, setForm] = useState<DealForm>(EMPTY_DEAL_FORM);
   const [formError, setFormError] = useState('');
+  const [canManageStages, setCanManageStages] = useState(false);
+  const [managingStages, setManagingStages] = useState(false);
+  const [stageDraft, setStageDraft] = useState<UiDealStage[]>([]);
+  const [newStageName, setNewStageName] = useState('');
+  const [stageError, setStageError] = useState('');
+  const [savingStages, setSavingStages] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -41,6 +47,7 @@ export function DealsPipeline({ user }: Props) {
     setDeals(Array.isArray(data.deals) ? data.deals : []);
     setStages(Array.isArray(data.stages) ? data.stages : []);
     setOrigins(Array.isArray(data.origins) ? data.origins : []);
+    setCanManageStages(data.canManageStages === true);
     setError('');
   }
   useEffect(() => { void load(); }, []);
@@ -49,6 +56,54 @@ export function DealsPipeline({ user }: Props) {
   const columns = useMemo(() => groupByStage(visible, stages), [visible, stages]);
   const courses = useMemo(() => courseOptions(deals), [deals]);
   const filtered = filters.text || filters.owner !== 'all' || filters.origin || filters.course;
+
+  function openStageManager() {
+    setStageDraft(stages.map(stage => ({ ...stage })));
+    setNewStageName('');
+    setStageError('');
+    setManagingStages(true);
+  }
+
+  function stageIdFromLabel(label: string) {
+    return label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32);
+  }
+
+  function addStage() {
+    const label = newStageName.trim();
+    if (!label) return setStageError('Informe o nome da nova etapa.');
+    if (label.length > 40) return setStageError('Use até 40 caracteres no nome da etapa.');
+    if (stageDraft.length >= 20) return setStageError('O funil permite até 20 etapas ativas.');
+    if (stageDraft.some(stage => stage.label.trim().toLocaleLowerCase('pt-BR') === label.toLocaleLowerCase('pt-BR'))) return setStageError('Já existe uma etapa com esse nome.');
+    const rawBase = stageIdFromLabel(label) || 'etapa';
+    const base = rawBase.length < 2 ? 'etapa_' + rawBase : rawBase;
+    let id = base;
+    let suffix = 2;
+    while (stageDraft.some(stage => stage.id === id) || ['ganho', 'perdido'].includes(id)) id = base.slice(0, 28) + '_' + suffix++;
+    setStageDraft(prev => [...prev, { id, label }]);
+    setNewStageName('');
+    setStageError('');
+  }
+
+  async function saveStageDraft() {
+    if (savingStages) return;
+    setSavingStages(true);
+    setStageError('');
+    try {
+      const { response, data } = await api('/api/admin/pipeline-stages', { method: 'PUT', body: JSON.stringify({ stages: stageDraft }) });
+      if (!response.ok) {
+        const occupied = Array.isArray(data.occupiedStages) ? data.occupiedStages.join(', ') : '';
+        setStageError(occupied ? (data.error + ' Etapas ocupadas: ' + occupied) : (data.error || 'Não foi possível salvar as etapas.'));
+        return;
+      }
+      setStages(Array.isArray(data.stages) ? data.stages : stageDraft);
+      setManagingStages(false);
+    } catch {
+      setStageError('Falha de conexão ao salvar as etapas.');
+    } finally {
+      setSavingStages(false);
+    }
+  }
 
   function replace(deal: UiDeal) {
     setDeals(prev => prev.some(item => item.id === deal.id) ? prev.map(item => item.id === deal.id ? deal : item) : [deal, ...prev]);
@@ -106,6 +161,7 @@ export function DealsPipeline({ user }: Props) {
             <button type="button" className={view === 'board' ? 'active' : ''} aria-pressed={view === 'board'} onClick={() => setView('board')}><LayoutGrid size={15}/> Quadro</button>
             <button type="button" className={view === 'list' ? 'active' : ''} aria-pressed={view === 'list'} onClick={() => setView('list')}><List size={15}/> Lista</button>
           </div>
+          {canManageStages && <button type="button" className="deals-clear" onClick={openStageManager}>Gerenciar etapas</button>}
           <button type="button" className="deals-new" onClick={openNew}><Plus size={16}/> Novo negócio</button>
         </div>
       </div>
@@ -156,7 +212,25 @@ export function DealsPipeline({ user }: Props) {
           </table>
           {visible.length === 0 && <div className="deals-empty">{deals.length ? 'Nenhum negócio com esses filtros.' : 'Nenhum negócio cadastrado ainda.'}</div>}
         </div>}
-      {!loading && deals.length === 0 && view === 'board' && <p className="deals-hint">Cadastre o primeiro interessado em <b>Novo negócio</b>. Ele entra em "Lead recebido".</p>}
+      {!loading && deals.length === 0 && view === 'board' && <p className="deals-hint">Cadastre a primeira oportunidade em <b>Novo negócio</b>. Ela entra em "Novo lead".</p>}
+
+
+      {managingStages && <div className="modal-backdrop" role="presentation"><section className="qr-modal deal-modal" role="dialog" aria-modal="true" aria-label="Gerenciar etapas do funil">
+        <div className="deal-modal-head"><h2>Etapas do funil</h2><button type="button" onClick={() => setManagingStages(false)} aria-label="Fechar"><X size={18}/></button></div>
+        <p className="deal-modal-sub">Altere nomes e ordem. Para arquivar, remova uma etapa; etapas com negócios ativos não podem ser arquivadas.</p>
+        <div className="deal-form">
+          {stageDraft.map((stage, index) => <div className="deal-stage-editor" key={stage.id}>
+            <input aria-label={'Nome da etapa ' + stage.label} maxLength={40} value={stage.label} onChange={e => setStageDraft(prev => prev.map(item => item.id === stage.id ? { ...item, label: e.target.value } : item))}/>
+            <button type="button" disabled={index === 0 || savingStages} onClick={() => setStageDraft(prev => { const next = [...prev]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })} aria-label={'Mover ' + stage.label + ' para cima'}>↑</button>
+            <button type="button" disabled={index === stageDraft.length - 1 || savingStages} onClick={() => setStageDraft(prev => { const next = [...prev]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; return next; })} aria-label={'Mover ' + stage.label + ' para baixo'}>↓</button>
+            <button type="button" disabled={['ganho', 'perdido'].includes(stage.id) || savingStages} onClick={() => setStageDraft(prev => prev.filter(item => item.id !== stage.id))} aria-label={'Arquivar ' + stage.label}>Arquivar</button>
+          </div>)}
+          <label className="deal-field"><span>Nova etapa</span><input maxLength={40} value={newStageName} onChange={e => setNewStageName(e.target.value)} placeholder="Ex.: Demonstração agendada"/></label>
+          <button type="button" className="deals-clear" onClick={addStage} disabled={savingStages}>Adicionar etapa</button>
+        </div>
+        {stageError && <p className="deal-form-error" role="alert">{stageError}</p>}
+        <div className="contact-editor-actions"><button type="button" onClick={() => setManagingStages(false)} disabled={savingStages}>Cancelar</button><button type="button" onClick={saveStageDraft} disabled={savingStages}>{savingStages ? 'Salvando...' : 'Salvar etapas'}</button></div>
+      </section></div>}
 
       {editing && <div className="modal-backdrop" role="presentation"><form className="qr-modal deal-modal" role="dialog" aria-modal="true" aria-label={editing.mode === 'new' ? 'Novo negócio' : 'Editar negócio'} onSubmit={e => { e.preventDefault(); void save(); }}>
         <div className="deal-modal-head"><h2>{editing.mode === 'new' ? 'Novo negócio' : editing.deal.name}</h2><button type="button" onClick={() => setEditing(null)} aria-label="Fechar"><X size={18}/></button></div>
@@ -170,7 +244,7 @@ export function DealsPipeline({ user }: Props) {
           {field('campaign', 'Campanha', { maxLength: 120 })}
           {field('objective', 'Objetivo', { maxLength: 300 })}
           {field('availability', 'Disponibilidade', { maxLength: 200 })}
-          {field('admissionType', 'Forma de ingresso', { maxLength: 120 })}
+          {field('admissionType', 'Modalidade/condição', { maxLength: 120 })}
           {field('nextStep', 'Próximo passo combinado', { maxLength: 300 })}
           {field('nextStepAt', 'Data do próximo passo', { type: 'datetime-local' })}
         </div>
