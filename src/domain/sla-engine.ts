@@ -123,7 +123,7 @@ export function calculateConversationSla(
   // Transferência (assigned) não reinicia o relógio; retorno à fila exige um novo claim.
   const lastQueueAt = [...events].reverse().find(e => e.type === 'queue_entered');
   const lastClaim = [...events].reverse().find(e => e.type === 'claimed'
-    && (!lastQueueAt || Date.parse(e.at) > Date.parse(lastQueueAt.at)));
+    && (!lastQueueAt || Date.parse(e.at) >= Date.parse(lastQueueAt.at)));
   const firstReplyAt = validAt(assignment?.firstReplyAt);
   if (lastClaim && status !== 'closed' && (firstReplyAt === null || firstReplyAt < Date.parse(lastClaim.at) || firstReplyAt > nowMs)) {
     add('tpr', elapsed(Date.parse(lastClaim.at), nowMs, settings));
