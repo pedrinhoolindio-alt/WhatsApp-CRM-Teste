@@ -24,6 +24,8 @@ type Props = {
   clients?: ClientOption[];
   onOpenClient?: (client: ClientOption) => void;
   onItemsChange?: (items: Activity[]) => void;
+  defaultDealId?: string;
+  focusDealId?: string;
   focusClientKey?: string;
   onClearClientFilter?: () => void;
 };
@@ -38,7 +40,7 @@ function clientLabel(client?: ClientOption, key?: string) {
   return client ? (client.crmName || client.name || client.whatsappName || client.phone || key || 'Cliente') : (key || 'Cliente');
 }
 
-export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], currentUserId, isAdmin = false, members = [], clients = [], onOpenClient, onItemsChange, focusClientKey = '', onClearClientFilter }: Props) {
+export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], currentUserId, isAdmin = false, members = [], clients = [], onOpenClient, onItemsChange, focusClientKey = '', onClearClientFilter, defaultDealId = '', focusDealId = '' }: Props) {
   const [items, setItems] = useState<Activity[]>([]);
   const [directory, setDirectory] = useState<ClientOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -49,7 +51,7 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
   const [body, setBody] = useState('');
   const [dueAt, setDueAt] = useState('');
   const [assigneeId, setAssigneeId] = useState(currentUserId);
-  const [dealId, setDealId] = useState('');
+  const [dealId, setDealId] = useState(defaultDealId);
   const [filter, setFilter] = useState<'open' | 'overdue' | 'done' | 'all'>('open');
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
@@ -100,6 +102,7 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
   }, [clients, directory]);
 
   const visible = useMemo(() => items.filter(item => {
+    if (focusDealId && item.dealId !== focusDealId) return false;
     if (!clientKey && focusClientKey && item.clientKey !== focusClientKey) return false;
     if (!clientKey && filter === 'open' && (item.kind !== 'task' || item.doneAt)) return false;
     if (!clientKey && filter === 'overdue' && !item.overdue) return false;
@@ -115,7 +118,7 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
     if (aOpen !== bOpen) return aOpen ? -1 : 1;
     if (aOpen) return (a.dueAt || '9999').localeCompare(b.dueAt || '9999');
     return b.createdAt.localeCompare(a.createdAt);
-  }), [items, filter, search, clientByKey, names, clientKey, focusClientKey]);
+  }), [items, filter, search, clientByKey, names, clientKey, focusClientKey, focusDealId]);
 
   async function send(path: string, method: string, payload: unknown) {
     const response = await fetch(path, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -139,7 +142,7 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
       }
       if (dealId) payload.dealId = dealId;
       await send('/api/clients/' + encodeURIComponent(clientKey) + '/activities', 'POST', payload);
-      setTitle(''); setBody(''); setDueAt(''); setDealId(''); setKind('task'); setAssigneeId(currentUserId);
+      setTitle(''); setBody(''); setDueAt(''); setDealId(defaultDealId); setKind('task'); setAssigneeId(currentUserId);
       await load();
     } catch (err) { setError(err instanceof Error ? err.message : 'Não foi possível salvar.'); }
     finally { setBusy(false); }
@@ -186,7 +189,7 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
 
   return <section className="activity-panel">
     <div className="activity-panel-head">
-      <div><h3><ClipboardList size={17}/> {clientKey ? 'Notas e atividades' : 'Agenda de atividades'}</h3><p>{clientKey ? 'Acompanhamento interno deste cliente; nada é enviado a ele.' : 'Tarefas e follow-ups dos clientes que você pode acessar.'}</p></div>
+      <div><h3><ClipboardList size={17}/> {clientKey ? (focusDealId ? 'Atividades do negócio' : 'Notas e atividades') : 'Agenda de atividades'}</h3><p>{clientKey ? (focusDealId ? 'Atividades vinculadas exclusivamente a este negócio.' : 'Acompanhamento interno deste cliente; nada é enviado a ele.') : 'Tarefas e follow-ups dos clientes que você pode acessar.'}</p></div>
       <button type="button" className="client-refresh" onClick={() => void load()} disabled={loading}><RefreshCw size={14}/> Atualizar</button>
     </div>
     {error && <div className="activity-error"><AlertCircle size={15}/>{error}</div>}
@@ -201,7 +204,7 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
         <label className="activity-field">Responsável<select value={assigneeId} onChange={event => setAssigneeId(event.target.value)}><option value={currentUserId}>{names.get(currentUserId) || 'Eu (responsável padrão)'}</option>{members.filter(member => member.id !== currentUserId).map(member => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label>
         <label className="activity-field">Prazo (opcional)<input type="datetime-local" value={dueAt} onChange={event => setDueAt(event.target.value)}/></label>
       </div>}
-      {clientDeals.length > 0 && <label className="activity-field">Vincular ao negócio (opcional)<select value={dealId} onChange={event => setDealId(event.target.value)}><option value="">Sem vínculo</option>{clientDeals.map(deal => <option key={deal.id} value={deal.id}>{deal.course || deal.name || deal.id}</option>)}</select></label>}
+      {clientDeals.length > 0 && !focusDealId && <label className="activity-field">Vincular ao negócio (opcional)<select value={dealId} onChange={event => setDealId(event.target.value)}><option value="">Sem vínculo</option>{clientDeals.map(deal => <option key={deal.id} value={deal.id}>{deal.course || deal.name || deal.id}</option>)}</select></label>}
       <button type="button" className="activity-primary" onClick={() => void create()} disabled={busy || !title.trim()}><Plus size={15}/> Registrar {kind === 'task' ? 'tarefa' : 'nota'}</button>
     </div>}
     {!clientKey && <div className="activity-toolbar">
