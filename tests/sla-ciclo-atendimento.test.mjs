@@ -42,3 +42,28 @@ test('reabertura pelo cliente abre novo ciclo: sem TPR até novo claim e respost
   assert.equal(recordReply(reply, at(10, 9)).firstReplyAt, at(10, 8), 'segunda resposta não altera o marco');
 });
 
+
+
+test('claim no mesmo instante da entrada na fila inicia o TPR', () => {
+  const sameInstant = at(8, 1);
+  const record = assignment('in_progress', [
+    ev('queue_entered', sameInstant, null),
+    ev('claimed', sameInstant, 'a')
+  ]);
+  assert.equal(tpr(record, at(8, 6))?.elapsedSeconds, 300);
+  const replied = recordReply(record, at(8, 3));
+  assert.equal(replied.firstReplyAt, at(8, 3));
+  assert.equal(firstReplyOf(replied, settings(), Date.parse(at(8, 10))).seconds, 120);
+});
+
+test('eventos fora de ordem são ordenados antes de identificar o claim do ciclo', () => {
+  const record = assignment('in_progress', [
+    ev('claimed', at(8, 5), 'a'),
+    ev('assigned', at(8, 7), 'b'),
+    ev('queue_entered', at(8), null)
+  ]);
+  assert.equal(tpr(record, at(8, 10))?.elapsedSeconds, 300);
+  const replied = recordReply(record, at(8, 9));
+  assert.equal(replied.firstReplyAt, at(8, 9));
+  assert.equal(firstReplyOf(replied, settings(), Date.parse(at(8, 12))).seconds, 240);
+});
