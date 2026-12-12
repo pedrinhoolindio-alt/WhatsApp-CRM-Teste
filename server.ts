@@ -1006,22 +1006,26 @@ app.use(auditRoutes({ audit: auditLog }));
 const settingsStore = new SettingsStore(path.join(DATA_DIR, 'settings.json'));
 app.use(settingsRoutes({ store: settingsStore, audit: auditLog }));
 /** Contexto mínimo para o BI calcular primeira resposta corrida/útil.
- * Só inclui conversas com acesso completo; não expõe conteúdo, telefone, observações ou IDs de atores.
+ * Só inclui conversas com acesso completo; não expõe conteúdo, telefone ou observações.
+ * Expõe apenas o responsável histórico do evento claimed (necessário para atribuir o KPI
+ * ao atendente que iniciou o relógio), nunca o responsável atual nem outros atores.
  * A configuração de expediente é pública para leitura autenticada; alteração segue restrita ao admin.
  */
 app.get('/api/bi/sla-context', (req, res) => {
   const user = currentUser(req);
   if (!user) return res.status(401).json({ error: 'Não autenticado.' });
   res.setHeader('Cache-Control', 'no-store');
-  const visible: Array<{ conversationId: string; assignedTo: string | null; serviceEvents: Array<{ type: string; at: string }>; firstReplyAt: string | null }> = [];
+  const visible: Array<{ conversationId: string; serviceEvents: Array<{ type: string; at: string; assignedTo?: string | null }>; firstReplyAt: string | null }> = [];
   for (const conversation of conversations.values()) {
     if (conversation.id === 'demo-1' || conversationAccess.access(user, conversation) !== 'full') continue;
     const assignment = assignments.get(conversation.id);
     if (!assignment) continue;
     visible.push({
       conversationId: conversation.id,
-      assignedTo: assignment.assignedTo ?? null,
-      serviceEvents: (assignment.serviceEvents ?? []).map(event => ({ type: event.type, at: event.at })),
+      serviceEvents: (assignment.serviceEvents ?? []).map(event => ({
+        type: event.type, at: event.at,
+        ...(event.type === 'claimed' ? { assignedTo: event.assignedTo ?? event.actorId ?? null } : {})
+      })),
       firstReplyAt: assignment.firstReplyAt ?? null
     });
   }
