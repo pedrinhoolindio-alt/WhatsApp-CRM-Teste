@@ -63,6 +63,47 @@ describe('cálculo', () => {
     assert.equal(r.value, null);
     assert.match(r.notApplicable, /curso/);
   });
+  test('1ª resposta corrida e útil usam claim e resposta confirmada pelo CRM', () => {
+    const conversation = {
+      id: 'chat-sla', name: 'Cliente fictício', assignedTo: 'a1', status: 'closed',
+      messages: [{ fromMe: false, at: '2026-12-09T18:00:00.000Z' }],
+      serviceEvents: [
+        { type: 'queue_entered', at: '2026-12-09T18:30:00.000Z' },
+        { type: 'claimed', at: '2026-12-09T19:00:00.000Z' },
+        { type: 'closed', at: '2026-12-10T14:00:00.000Z' }
+      ],
+      firstReplyAt: '2026-12-10T13:00:00.000Z'
+    };
+    const settings = {
+      timezone: 'America/Fortaleza',
+      businessHours: {
+        days: [{ day: 3, start: '08:00', end: '17:00' }, { day: 4, start: '08:00', end: '17:00' }],
+        holidays: []
+      },
+      thresholds: {
+        tme: { attention: 5, breach: 15 }, tpr: { attention: 2, breach: 5 },
+        tma: { attention: 30, breach: 60 }, noReply: { attention: 5, breach: 15 }
+      }
+    };
+    const data = base({ conversations: [conversation], slaSettings: settings });
+    const range = periodRange('30d', NOW);
+    const elapsed = computeKpi(kpiById('primeira_resposta'), data, range, {}, NOW);
+    const useful = computeKpi(kpiById('primeira_resposta_util'), data, range, {}, NOW);
+    assert.equal(elapsed.value, 1080, '18 horas corridas entre claim e primeira resposta');
+    assert.equal(useful.value, 180, '3 horas úteis: 1h na quarta e 2h na quinta');
+    assert.equal(elapsed.rows[0].at, '2026-12-09T19:00:00.000Z', 'o período usa o início do atendimento');
+    assert.equal(useful.rows[0].num, 180);
+  });
+  test('1ª resposta não infere resposta por fromMe nem cria marco para histórico sem claim', () => {
+    const data = base({ conversations: [{
+      id: 'legacy', name: 'Histórico antigo', messages: [
+        { fromMe: false, at: '2026-12-09T10:00:00.000Z' },
+        { fromMe: true, at: '2026-12-09T10:01:00.000Z' }
+      ]
+    }] });
+    assert.equal(computeKpi(kpiById('primeira_resposta'), data, periodRange('30d', NOW), {}, NOW).value, null);
+    assert.equal(computeKpi(kpiById('primeira_resposta_util'), data, periodRange('30d', NOW), {}, NOW).value, null);
+  });
   test('1ª resposta: minutos entre a 1ª mensagem do cliente e a 1ª resposta depois dela', () => {
     const t0 = NOW.getTime() - 2 * day;
     assert.equal(firstResponseMinutes([{ fromMe: true, at: new Date(t0 - 60000).toISOString() }, { fromMe: false, at: new Date(t0).toISOString() }, { fromMe: true, at: new Date(t0 + 15 * 60000).toISOString() }]), 15);
