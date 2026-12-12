@@ -136,3 +136,42 @@ export function changedFields(deal: UiDeal, form: DealForm): Partial<Record<Deal
   }
   return out;
 }
+
+
+/** Tarefa pendente mais próxima de um negócio; não mistura notas nem tarefas de outros negócios. */
+export type UiDealActivity = {
+  id: string;
+  dealId: string | null;
+  kind: 'task' | 'note';
+  title: string;
+  dueAt: string | null;
+  assigneeId: string | null;
+  doneAt: string | null;
+  createdAt: string;
+  overdue: boolean;
+};
+
+export function nextDealTask(activities: UiDealActivity[], dealId: string): UiDealActivity | null {
+  return activities
+    .filter(item => item.dealId === dealId && item.kind === 'task' && !item.doneAt)
+    .sort((a, b) => (a.dueAt || '9999').localeCompare(b.dueAt || '9999') || a.createdAt.localeCompare(b.createdAt))[0] ?? null;
+}
+
+/** Nome legível do responsável sem expor identificadores internos quando a conta não está na lista. */
+export function activityAssigneeLabel(
+  activity: Pick<UiDealActivity, 'assigneeId'>,
+  members: Array<{ id: string; name: string }>,
+  currentUserId: string
+): string {
+  if (!activity.assigneeId) return 'Não atribuído';
+  const member = members.find(item => item.id === activity.assigneeId);
+  if (member?.name) return member.name;
+  return activity.assigneeId === currentUserId ? 'Você' : 'Responsável não disponível';
+}
+
+/** Data/hora local para leitura no cartão, sem alterar o instante armazenado pela API. */
+export function activityDueText(value: string | null): string {
+  if (!value) return 'sem prazo';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'prazo inválido' : date.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}

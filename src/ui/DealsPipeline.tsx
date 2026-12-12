@@ -1,16 +1,17 @@
 // Pipeline comercial genérico: etapas padrão independentes do segmento da empresa, com filtros,
 // quadro ou lista, cadastro, edição e troca de etapa (arrastar ou escolher). O servidor confere
 // permissão e versão em cada mudança; a tela só mostra o que ele devolve.
-import { useEffect, useMemo, useState } from 'react';
-import { ActivitiesPanel } from './ActivitiesPanel';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivitiesPanel, type Activity } from './ActivitiesPanel';
 import { Filter, LayoutGrid, List, Plus, RefreshCw, Search, X } from 'lucide-react';
 import {
   changedFields, courseOptions, EMPTY_DEAL_FORM, EMPTY_FILTERS, fieldsOf, filterDeals, formOf, groupByStage,
-  labelOf, nextStepText, ownerLabel, type DealFilters, type DealForm, type UiDeal, type UiDealOrigin, type UiDealStage
+  labelOf, nextStepText, nextDealTask, activityDueText, activityAssigneeLabel, ownerLabel, type DealFilters, type DealForm, type UiDeal, type UiDealOrigin, type UiDealStage
 } from './deals-view';
 
 type Props = {
   user: { id: string };
+  members?: Array<{ id: string; name: string }>;
   initialDealPrefill?: { name: string; phone: string } | null;
   onInitialDealPrefillConsumed?: () => void;
 };
@@ -23,8 +24,11 @@ async function api(input: string, init: RequestInit = {}) {
   return { response, data };
 }
 
-export function DealsPipeline({ user, initialDealPrefill = null, onInitialDealPrefillConsumed }: Props) {
+export function DealsPipeline({ user, members = [], initialDealPrefill = null, onInitialDealPrefillConsumed }: Props) {
   const [deals, setDeals] = useState<UiDeal[]>([]);
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [activityLoadError, setActivityLoadError] = useState('');
+  const activityRequestId = useRef(0);
   const [stages, setStages] = useState<UiDealStage[]>([]);
   const [origins, setOrigins] = useState<UiDealOrigin[]>([]);
   const [loading, setLoading] = useState(true);
@@ -56,6 +60,52 @@ export function DealsPipeline({ user, initialDealPrefill = null, onInitialDealPr
     setError('');
   }
   useEffect(() => { void load(); }, []);
+
+  // A agenda continua sendo a fonte operacional: o pipeline apenas lê as tarefas
+  // vinculadas aos negócios e nunca grava uma cópia em nextStep/nextStepAt.
+  // Cada leitura recebe uma sequência; respostas antigas não podem sobrescrever uma
+  // atualização mais recente feita localmente ou após recuperar o foco da tela.
+  const loadActivities = useCallback(async () => {
+    const requestId = ++activityRequestId.current;
+    try {
+      const { response, data } = await api('/api/activities', { cache: 'no-store' });
+      if (requestId !== activityRequestId.current) return;
+      if (!response.ok) {
+        setActivityLoadError(data.error || 'Não foi possível carregar a agenda vinculada aos negócios.');
+        return;
+      }
+      setActivities(Array.isArray(data.activities) ? data.activities : []);
+      setActivityLoadError('');
+    } catch {
+      if (requestId === activityRequestId.current) {
+        setActivityLoadError('Falha de conexão ao carregar a agenda vinculada aos negócios.');
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const refreshOnFocus = () => { void loadActivities(); };
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') refreshOnFocus();
+    };
+    refreshOnFocus();
+    window.addEventListener('focus', refreshOnFocus);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      activityRequestId.current += 1;
+      window.removeEventListener('focus', refreshOnFocus);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [loadActivities]);
+
+  const handleActivityItemsChange = useCallback((items: Activity[]) => {
+    if (editing?.mode !== 'edit') return;
+    const clientKey = (editing.deal.phone || '').replace(/\D/g, '');
+    if (!clientKey) return;
+    activityRequestId.current += 1;
+    setActivities(previous => [...previous.filter(item => item.clientKey !== clientKey), ...items]);
+    setActivityLoadError('');
+  }, [editing]);
 
   useEffect(() => {
     if (!initialDealPrefill) return;
@@ -179,6 +229,7 @@ export function DealsPipeline({ user, initialDealPrefill = null, onInitialDealPr
         </div>
       </div>
       {error && <div className="error-banner" role="alert">{error}<button type="button" onClick={() => setError('')}>Fechar</button></div>}
+      {activityLoadError && <div className="error-banner" role="status">A agenda não pôde ser sincronizada: {activityLoadError}</div>}
       {loading ? <div className="deals-empty"><RefreshCw size={20} className="spin"/> Carregando negócios...</div>
         : view === 'board' ? <div className="deals-board">
           {columns.map(({ stage, deals: cards }) => (
@@ -190,13 +241,15 @@ export function DealsPipeline({ user, initialDealPrefill = null, onInitialDealPr
               <div className="deals-column-cards">
                 {cards.map(deal => {
                   const next = nextStepText(deal);
+                  const task = nextDealTask(activities, deal.id);
                   return <div key={deal.id} className={'deal-card' + (dragged === deal.id ? ' dragging' : '')} draggable={!busy}
                     onDragStart={e => { setDragged(deal.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', deal.id); }}
                     onDragEnd={() => { setDragged(''); setDropTarget(''); }}>
                     <button type="button" className="deal-card-open" onClick={() => openEdit(deal)} aria-label={'Abrir negócio de ' + deal.name}>
                       <span className="deal-card-top"><span className="avatar deal-avatar">{deal.name.slice(0, 1).toUpperCase()}</span><span><b>{deal.name}</b><small>{deal.course || 'Produto/serviço não informado'}</small></span></span>
                       <span className="deal-card-tags"><i>{labelOf(origins, deal.origin)}</i><i className="owner">{ownerLabel(deal.ownerId, user.id)}</i></span>
-                      {next && <span className={'deal-card-next' + (next.late ? ' late' : '')}>{next.late ? 'Atrasado: ' : 'Próximo: '}{next.text}</span>}
+                      {next && <span className={'deal-card-next' + (next.late ? ' late' : '')}>Combinado: {next.text}{next.late ? ' · Atrasado' : ''}</span>}
+                      {task && <span className={'deal-card-next' + (task.overdue ? ' late' : '')}>Agenda: {task.title} · {activityDueText(task.dueAt)} · Responsável: {activityAssigneeLabel(task, members, user.id)}{task.overdue ? ' · Atrasada' : ''}</span>}
                     </button>
                     <label className="deal-card-stage">Etapa
                       <select value={deal.stage} disabled={busy} onChange={e => void moveTo(deal, e.target.value)} aria-label={'Etapa de ' + deal.name}>
@@ -212,15 +265,15 @@ export function DealsPipeline({ user, initialDealPrefill = null, onInitialDealPr
         </div>
         : <div className="deals-list">
           <table>
-            <thead><tr><th>Interessado</th><th>Produto/serviço</th><th>Etapa</th><th>Origem</th><th>Responsável</th><th>Próximo passo</th></tr></thead>
-            <tbody>{visible.map(deal => { const next = nextStepText(deal); return (
+            <thead><tr><th>Interessado</th><th>Produto/serviço</th><th>Etapa</th><th>Origem</th><th>Responsável</th><th>Próximo passo / agenda</th></tr></thead>
+            <tbody>{visible.map(deal => { const next = nextStepText(deal); const task = nextDealTask(activities, deal.id); return (
               <tr key={deal.id} onClick={() => openEdit(deal)} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') openEdit(deal); }}>
                 <td><b>{deal.name}</b><small>{deal.phone || deal.email || ''}</small></td>
                 <td>{deal.course || '—'}</td>
                 <td><span className="deal-stage-pill">{labelOf(stages, deal.stage)}</span></td>
                 <td>{labelOf(origins, deal.origin)}</td>
                 <td>{ownerLabel(deal.ownerId, user.id)}</td>
-                <td className={next?.late ? 'late' : ''}>{next?.text || '—'}</td>
+                <td className={next?.late || task?.overdue ? 'late' : ''}>{next && <div>Combinado: {next.text}{next.late ? ' · Atrasado' : ''}</div>}{task && <div>Agenda: {task.title} · {activityDueText(task.dueAt)} · Responsável: {activityAssigneeLabel(task, members, user.id)}{task.overdue ? ' · Atrasada' : ''}</div>}{!next && !task ? '—' : null}</td>
               </tr>); })}</tbody>
           </table>
           {visible.length === 0 && <div className="deals-empty">{deals.length ? 'Nenhum negócio com esses filtros.' : 'Nenhum negócio cadastrado ainda.'}</div>}
@@ -264,7 +317,7 @@ export function DealsPipeline({ user, initialDealPrefill = null, onInitialDealPr
         {editing.mode === 'edit' && (editing.deal.phone || '').replace(/\D/g, '').length >= 8
           ? <ActivitiesPanel key={editing.deal.id} clientKey={(editing.deal.phone || '').replace(/\D/g, '')} clientName={editing.deal.name}
               clientDeals={[{ id: editing.deal.id, course: editing.deal.course, name: editing.deal.name }]}
-              defaultDealId={editing.deal.id} focusDealId={editing.deal.id} currentUserId={user.id}/>
+              defaultDealId={editing.deal.id} focusDealId={editing.deal.id} currentUserId={user.id} onItemsChange={handleActivityItemsChange}/>
           : editing.mode === 'edit' ? <p className="deal-modal-sub">Para registrar atividades neste negócio, cadastre primeiro um telefone válido para o cliente.</p> : null}
         {formError && <p className="deal-form-error" role="alert">{formError}</p>}
         <div className="contact-editor-actions"><button type="button" onClick={() => setEditing(null)}>Cancelar</button><button type="submit" disabled={busy || !form.name.trim()}>{busy ? 'Salvando...' : 'Salvar'}</button></div>
