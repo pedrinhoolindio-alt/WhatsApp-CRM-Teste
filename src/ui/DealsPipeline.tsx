@@ -79,7 +79,7 @@ export function DealsPipeline({ user, initialDealPrefill = null, onInitialDealPr
 
   const handleActivityItemsChange = useCallback((items: Activity[]) => {
     if (editing?.mode !== 'edit') return;
-    const clientKey = (editing.deal.phone || '').replace(/\\D/g, '');
+    const clientKey = (editing.deal.phone || '').replace(/\D/g, '');
     if (!clientKey) return;
     setActivities(previous => [...previous.filter(item => item.clientKey !== clientKey), ...items]);
     setActivityLoadError('');
