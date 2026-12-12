@@ -3,10 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { currentUser } from '../../auth.js';
-import { KPI_CATALOG, kpiById, PERIODS, type BiPeriod, type BiSavedReport } from '../../ui/bi-engine.js';
+import { DIMENSIONS as BI_DIMENSIONS, KPI_CATALOG, kpiById, PERIODS, type BiPeriod, type BiSavedReport } from '../../ui/bi-engine.js';
 
 const KPI_IDS = new Set(KPI_CATALOG.map(kpi => kpi.id));
-const DIMENSIONS = new Set(['owner', 'origin', 'stage', 'month', 'course']);
+// Mesmo catálogo de dimensões da tela (inclui "channel"), para não recusar relatórios válidos.
+const DIMENSIONS = new Set<string>(BI_DIMENSIONS.map(item => item.id));
 const PERIOD_IDS = new Set<BiPeriod>(PERIODS.map(item => item.id));
 function isBiPeriod(value: unknown): value is BiPeriod {
   return typeof value === 'string' && PERIOD_IDS.has(value as BiPeriod);
@@ -25,7 +26,7 @@ function validFilters(value: unknown): value is BiSavedReport['filters'] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const entries = Object.entries(value as Record<string, unknown>);
   return entries.length <= 3 && entries.every(([key, item]) =>
-    FILTERS.has(key) && typeof item === 'string' && item.length <= 160 && !/[\\u0000-\\u001f]/.test(item));
+    FILTERS.has(key) && typeof item === 'string' && item.length <= 160 && !/[\u0000-\u001f]/.test(item));
 }
 function validReport(value: unknown): value is BiSavedReport {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
