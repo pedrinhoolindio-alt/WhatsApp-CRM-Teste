@@ -27,6 +27,9 @@ const CADENCE_STEPS: ReadonlySet<string> = new Set(CADENCE.map(item => item.step
 
 export type ActivityFields = { title: string; body: string | null; dueAt: string | null };
 
+/** Registro mínimo e sem conteúdo sensível de cada alteração feita após a criação. */
+export type ActivityChange = { at: string; actorId: string; fields: string[]; action: 'updated' | 'completed' | 'reopened' };
+
 export type Activity = ActivityFields & {
   id: string;
   clientKey: string;
@@ -40,6 +43,8 @@ export type Activity = ActivityFields & {
   createdAt: string;
   createdBy: string;
   updatedAt: string;
+  /** Opcional para leitura de arquivos antigos; novas atividades sempre inicializam []. */
+  history?: ActivityChange[];
 };
 
 export const ACTIVITY_FIELD_KEYS = ['title', 'body', 'dueAt'] as const satisfies readonly (keyof ActivityFields)[];
@@ -151,7 +156,17 @@ export function isStoredActivity(value: unknown): value is Activity {
   for (const key of ACTIVITY_FIELD_KEYS) if (checked.value[key] !== (item[key] ?? null)) return false;
   const iso = (v: unknown) => typeof v === 'string' && !Number.isNaN(Date.parse(v));
   const done = item.doneAt === null ? item.doneBy === null : iso(item.doneAt) && typeof item.doneBy === 'string' && item.doneBy.length > 0;
-  return typeof item.id === 'string' && /^a_[A-Za-z0-9_-]{8,40}$/.test(item.id)
+  const historyValid = item.history === undefined || (Array.isArray(item.history) && item.history.length <= 100 && item.history.every((entry: unknown) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+    const change = entry as Record<string, unknown>;
+    return iso(change.at) && typeof change.actorId === 'string' && change.actorId.length > 0 && change.actorId.length <= 128
+      && Array.isArray(change.fields) && change.fields.length >= 1 && change.fields.length <= 4
+      && change.fields.every(field => typeof field === 'string' && ['title', 'body', 'dueAt', 'assigneeId', 'done'].includes(field))
+      && (change.action === 'updated'
+        ? !change.fields.includes('done')
+        : item.kind === 'task' && change.fields.includes('done') && (change.action === 'completed' || change.action === 'reopened'));
+  }));
+  return historyValid && typeof item.id === 'string' && /^a_[A-Za-z0-9_-]{8,40}$/.test(item.id)
     && isClientKey(item.clientKey)
     && (item.dealId === null || (typeof item.dealId === 'string' && /^d_[A-Za-z0-9_-]{8,40}$/.test(item.dealId)))
     && (item.kind === 'task' ? (typeof item.assigneeId === 'string' && item.assigneeId.length > 0) : item.assigneeId === null)
