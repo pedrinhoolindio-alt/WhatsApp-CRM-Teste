@@ -2,6 +2,7 @@
 // quadro ou lista, cadastro, edição e troca de etapa (arrastar ou escolher). O servidor confere
 // permissão e versão em cada mudança; a tela só mostra o que ele devolve.
 import { useEffect, useMemo, useState } from 'react';
+import { ActivitiesPanel } from './ActivitiesPanel';
 import { Filter, LayoutGrid, List, Plus, RefreshCw, Search, X } from 'lucide-react';
 import {
   changedFields, courseOptions, EMPTY_DEAL_FORM, EMPTY_FILTERS, fieldsOf, filterDeals, formOf, groupByStage,
@@ -260,6 +261,11 @@ export function DealsPipeline({ user, initialDealPrefill = null, onInitialDealPr
           {field('nextStep', 'Próximo passo combinado', { maxLength: 300 })}
           {field('nextStepAt', 'Data do próximo passo', { type: 'datetime-local' })}
         </div>
+        {editing.mode === 'edit' && (editing.deal.phone || '').replace(/\D/g, '').length >= 8
+          ? <ActivitiesPanel key={editing.deal.id} clientKey={(editing.deal.phone || '').replace(/\D/g, '')} clientName={editing.deal.name}
+              clientDeals={[{ id: editing.deal.id, course: editing.deal.course, name: editing.deal.name }]}
+              defaultDealId={editing.deal.id} focusDealId={editing.deal.id} currentUserId={user.id}/>
+          : editing.mode === 'edit' ? <p className="deal-modal-sub">Para registrar atividades neste negócio, cadastre primeiro um telefone válido para o cliente.</p> : null}
         {formError && <p className="deal-form-error" role="alert">{formError}</p>}
         <div className="contact-editor-actions"><button type="button" onClick={() => setEditing(null)}>Cancelar</button><button type="submit" disabled={busy || !form.name.trim()}>{busy ? 'Salvando...' : 'Salvar'}</button></div>
       </form></div>}
