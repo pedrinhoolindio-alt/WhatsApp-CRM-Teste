@@ -74,11 +74,17 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   async function load() {
     setLoading(true); setError('');
     try {
-      const [dealData, activityData, preferenceData] = await Promise.all([readJson('/api/deals'), readJson('/api/activities'), readJson('/api/bi/preferences')]);
-      const preferences = preferenceData.preferences || {};
-      if (isIdList(preferences.execIds)) setExecIds(preferences.execIds);
-      setSaved(parseSavedReports(JSON.stringify(preferences.savedReports || [])));
-      setPreferencesReady(true);
+      const [dealData, activityData] = await Promise.all([readJson('/api/deals'), readJson('/api/activities')]);
+      try {
+        const preferenceData = await readJson('/api/bi/preferences');
+        const preferences = preferenceData.preferences || {};
+        if (isIdList(preferences.execIds)) setExecIds(preferences.execIds);
+        setSaved(parseSavedReports(JSON.stringify(preferences.savedReports || [])));
+        setPreferencesReady(true);
+      } catch (cause) {
+        // A falha nas preferências não deve derrubar os indicadores nem sobrescrever dados salvos.
+        setNotice(cause instanceof Error ? cause.message : 'Não foi possível carregar as preferências do BI.');
+      }
       setRemote({
         deals: Array.isArray(dealData.deals) ? dealData.deals : [],
         stages: Array.isArray(dealData.stages) ? dealData.stages : [],
