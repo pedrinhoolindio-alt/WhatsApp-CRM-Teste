@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { deadlineForSave, toDateTimeLocalValue } from './activity-date';
 import { AlertCircle, CalendarClock, Check, ChevronRight, ClipboardList, FileText, Plus, RefreshCw, Trash2 } from 'lucide-react';
 
+export type ActivityChange = { at: string; actorId: string; fields: string[]; action: 'updated' | 'completed' | 'reopened' };
+
 export type Activity = {
   id: string; clientKey: string; dealId: string | null; assigneeId: string | null;
   kind: 'task' | 'note'; title: string; body: string | null; dueAt: string | null;
   cadenceStep: string | null; doneAt: string | null; doneBy: string | null;
-  version: number; createdAt: string; createdBy: string; updatedAt: string; overdue: boolean;
+  version: number; createdAt: string; createdBy: string; updatedAt: string; overdue: boolean; history?: ActivityChange[];
 };
 type Member = { id: string; name: string };
 type DealOption = { id: string; course?: string | null; name?: string | null };
