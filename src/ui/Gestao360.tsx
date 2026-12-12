@@ -27,8 +27,6 @@ type Props = {
   operation?: ReactNode;
 };
 
-const EXEC_KEY = 'pulse.bi.exec.v1';
-const REPORTS_KEY = 'pulse.bi.reports.v1';
 const DEFAULT_EXEC = ['leads', 'matriculas', 'conversao', 'primeira_resposta', 'atendimentos', 'tarefas_atrasadas'];
 const DEFAULT_BI = ['leads', 'matriculas', 'conversao'];
 const PERIOD_SHORT: Record<BiPeriod, string> = { '7d': '7 dias', '30d': '30 dias', '90d': '90 dias', mes: 'Este mês', ano: 'Este ano', tudo: 'Tudo' };
@@ -39,9 +37,6 @@ async function readJson(path: string) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || 'Não foi possível carregar os dados do BI.');
   return data;
-}
-function readLocal<T>(key: string, fallback: T, check: (v: unknown) => v is T): T {
-  try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return check(v) ? v : fallback; } catch { return fallback; }
 }
 const isIdList = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string' && !!kpiById(x));
 
@@ -57,12 +52,13 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [loadedAt, setLoadedAt] = useState<Date>(new Date());
-  const [execIds, setExecIds] = useState<string[]>(() => readLocal(EXEC_KEY, DEFAULT_EXEC, isIdList));
+  const [execIds, setExecIds] = useState<string[]>(DEFAULT_EXEC);
+  const [preferencesReady, setPreferencesReady] = useState(false);
   const [trendId, setTrendId] = useState('leads');
   const [biIds, setBiIds] = useState<string[]>(DEFAULT_BI);
   const [dim, setDim] = useState<BiDimension>('owner');
   const [view, setView] = useState<'table' | 'bars'>('table');
-  const [saved, setSaved] = useState<BiSavedReport[]>(() => parseSavedReports(localStorage.getItem(REPORTS_KEY)));
+  const [saved, setSaved] = useState<BiSavedReport[]>([]);
   const [reportName, setReportName] = useState('');
   const [notice, setNotice] = useState('');
   const [drill, setDrill] = useState<Drill | null>(null);
@@ -71,6 +67,7 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const preferencesSaveQueue = useRef<Promise<void>>(Promise.resolve());
   const drillHeading = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
 
@@ -78,6 +75,37 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
     setLoading(true); setError('');
     try {
       const [dealData, activityData] = await Promise.all([readJson('/api/deals'), readJson('/api/activities')]);
+      try {
+        const preferenceData = await readJson('/api/bi/preferences');
+        let preferences = preferenceData.preferences || {};
+        // Migração única e conservadora do Meu BI antigo: só ocorre quando ainda não há
+        // arquivo do usuário no servidor. O localStorage original não é apagado.
+        if (preferenceData.stored === false) {
+          let legacyExec: unknown = null;
+          let legacyReports: BiSavedReport[] = [];
+          try { legacyExec = JSON.parse(localStorage.getItem('pulse.bi.exec.v1') || 'null'); } catch { /* legado inválido */ }
+          try { legacyReports = parseSavedReports(localStorage.getItem('pulse.bi.reports.v1')); } catch { /* legado inválido */ }
+          const migrated = {
+            execIds: isIdList(legacyExec) ? legacyExec : preferences.execIds,
+            savedReports: legacyReports.length ? legacyReports : (preferences.savedReports || [])
+          };
+          if ((isIdList(legacyExec) && legacyExec.length) || legacyReports.length) {
+            const savedResponse = await fetch('/api/bi/preferences', {
+              method: 'PUT', credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(migrated)
+            });
+            if (!savedResponse.ok) throw new Error('Não foi possível migrar suas preferências antigas do BI.');
+            preferences = (await savedResponse.json()).preferences || migrated;
+            setNotice('Preferências anteriores do Meu BI migradas para sua conta. O dado antigo foi preservado no navegador.');
+          }
+        }
+        if (isIdList(preferences.execIds)) setExecIds(preferences.execIds);
+        setSaved(parseSavedReports(JSON.stringify(preferences.savedReports || [])));
+        setPreferencesReady(true);
+      } catch (cause) {
+        // A falha nas preferências não deve derrubar os indicadores nem sobrescrever dados salvos.
+        setNotice(cause instanceof Error ? cause.message : 'Não foi possível carregar as preferências do BI.');
+      }
       setRemote({
         deals: Array.isArray(dealData.deals) ? dealData.deals : [],
         stages: Array.isArray(dealData.stages) ? dealData.stages : [],
@@ -90,8 +118,20 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
     } finally { setLoading(false); }
   }
   useEffect(() => { void load(); }, []);
-  useEffect(() => { try { localStorage.setItem(EXEC_KEY, JSON.stringify(execIds)); } catch { /* sem armazenamento local */ } }, [execIds]);
-  useEffect(() => { try { localStorage.setItem(REPORTS_KEY, JSON.stringify(saved)); } catch { /* idem */ } }, [saved]);
+  useEffect(() => {
+    if (!preferencesReady) return;
+    const snapshot = JSON.stringify({ execIds, savedReports: saved });
+    preferencesSaveQueue.current = preferencesSaveQueue.current
+      .catch(() => undefined)
+      .then(async () => {
+        const response = await fetch('/api/bi/preferences', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: snapshot });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.error || 'Não foi possível salvar as preferências do BI.');
+        }
+      })
+      .catch(cause => setNotice(cause instanceof Error ? cause.message : 'Falha ao salvar preferências do BI.'));
+  }, [preferencesReady, execIds, saved]);
   useEffect(() => { if (drill) drillHeading.current?.focus(); }, [drill]);
   useEffect(() => { setAnalysis(null); }, [useSample, period, filters, biIds, dim, execIds]);
   useEffect(() => {
@@ -151,7 +191,7 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
     const existing = saved.find(r => r.name.toLowerCase() === name.toLowerCase());
     const report: BiSavedReport = { id: existing?.id ?? `r${Date.now()}`, name: name.slice(0, 80), kpis: biIds, dim, period, filters, view, createdAt: existing?.createdAt ?? at, updatedAt: at, contract: 1 };
     setSaved(list => [report, ...list.filter(r => r.id !== report.id)].slice(0, 50));
-    setNotice(existing ? `Relatório “${report.name}” atualizado.` : `Relatório “${report.name}” salvo neste navegador.`);
+    setNotice(existing ? `Relatório “${report.name}” atualizado.` : `Relatório “${report.name}” salvo na sua conta.`);
   }
   function openReport(report: BiSavedReport) {
     setBiIds(report.kpis); setDim(report.dim); setPeriod(report.period); setFilters(report.filters || {}); setView(report.view); setReportName(report.name);
@@ -455,7 +495,7 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
           <button type="button" className="bi-link" onClick={() => openReport(r)}>{r.name}</button>
           <small>{r.kpis.length} KPIs · por {DIMENSIONS.find(d => d.id === r.dim)?.label.toLowerCase()}</small>
           <button type="button" className="bi-icon-btn" aria-label={`Excluir relatório ${r.name}`} onClick={() => setSaved(list => list.filter(x => x.id !== r.id))}><Trash2 size={15}/></button>
-        </li>)}</ul><p className="bi-footnote">Salvos só neste navegador, para sua conta. Ao abrir, os números são recalculados com os dados de agora.</p></div>}
+        </li>)}</ul><p className="bi-footnote">Salvos na sua conta. Ao abrir, os números são recalculados com os dados de agora.</p></div>}
       </aside>
       <section className="bi-card bi-result" aria-label="Resultado do relatório">
         <div className="bi-card-title"><h3>{reportName.trim() || 'Relatório personalizado'}</h3><small>{periodLabel} · {filterText} · por {dimLabel.toLowerCase()}</small></div>
