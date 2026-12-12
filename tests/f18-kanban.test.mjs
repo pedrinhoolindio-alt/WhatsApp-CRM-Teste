@@ -197,6 +197,7 @@ describe('versão do status no servidor (servidor real)', () => {
     await incoming(PHONE_A, 'IN-A2', 'de novo');
     await incoming(PHONE_B, 'IN-B2', 'de novo');
     await until(async () => (await conv(owner, PN(PHONE_B))) !== undefined && (await conv(owner, PN(PHONE_A))) !== undefined);
-    assert.deepEqual([(await conv(owner, PN(PHONE_A))).statusVersion, (await conv(owner, PN(PHONE_B))).statusVersion], [3, 4]);
+    // A estava encerrada: a volta do cliente abre novo atendimento na fila e sobe a versão (edb0e94).
+    assert.deepEqual([(await conv(owner, PN(PHONE_A))).statusVersion, (await conv(owner, PN(PHONE_B))).statusVersion], [4, 4]);
   });
 });
