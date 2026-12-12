@@ -3,7 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { changedFields, courseOptions, EMPTY_DEAL_FORM, EMPTY_FILTERS, fieldsOf, filterDeals, formOf, fromLocalInput, groupByStage, nextStepText, ownerLabel, toLocalInput } from '../src/ui/deals-view.ts';
-import { DEAL_STAGES, normalizeLegacyStage } from '../src/domain/deals.ts';
+import { DEAL_STAGES, isDealStage, normalizeLegacyStage } from '../src/domain/deals.ts';
 
 const deal = (over = {}) => ({
   id: 'd_' + Math.random().toString(36).slice(2, 12), name: 'Ana Souza', phone: '5585999990001', email: 'ana@exemplo.test', course: 'Gastronomia',
@@ -93,5 +93,24 @@ describe('pipeline: compatibilidade com negócios antigos', () => {
     assert.equal(normalizeLegacyStage('selecao_aprovacao'), 'decisao');
     assert.equal(normalizeLegacyStage('matricula_confirmada'), 'ganho');
     assert.equal(normalizeLegacyStage('perdido'), 'perdido');
+  });
+});
+
+
+describe('pipeline: etapas configuráveis', () => {
+  test('aceita identificadores de etapas personalizadas e recusa formatos inválidos', () => {
+    assert.equal(isDealStage('demo_agendada'), true);
+    assert.equal(isDealStage('novo-lead'), false);
+    assert.equal(isDealStage('1etapa'), false);
+    assert.equal(isDealStage(''), false);
+  });
+
+  test('interface oferece gerenciamento de etapas apenas quando o servidor autoriza', () => {
+    const source = fs.readFileSync(new URL('../src/ui/DealsPipeline.tsx', import.meta.url), 'utf8');
+    assert.match(source, /data\.canManageStages === true/);
+    assert.match(source, /canManageStages && <button[^>]*Gerenciar etapas/);
+    assert.match(source, /api\('\/api\/admin\/pipeline-stages'/);
+    assert.match(source, /Arquivar/);
+    assert.match(source, /Adicionar etapa/);
   });
 });
