@@ -16,9 +16,10 @@ type Props = {
   chatDisabled?: boolean;
   onOpenPipeline: () => void;
   onCreateDeal: (prefill: { name: string; phone: string }) => void;
+  onOpenAgenda?: (clientKey: string) => void;
 };
 
-export function ClientDetail({ client, user, members = [], onBack, onChat, chatDisabled, onOpenPipeline, onCreateDeal }: Props) {
+export function ClientDetail({ client, user, members = [], onBack, onChat, chatDisabled, onOpenPipeline, onCreateDeal, onOpenAgenda }: Props) {
   const [deals, setDeals] = useState<UiDeal[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [stages, setStages] = useState<UiDealStage[]>([]);
@@ -98,7 +99,7 @@ export function ClientDetail({ client, user, members = [], onBack, onChat, chatD
       </div>
 
       <div className="client-card">
-        <div className="client-card-head"><h3><History size={16}/> Linha do tempo</h3></div>
+        <div className="client-card-head"><h3><History size={16}/> Linha do tempo</h3>{onOpenAgenda && <button type="button" onClick={() => onOpenAgenda(clientKey)}>Ver agenda deste cliente</button>}</div>
         {loading ? <p className="client-empty">Carregando…</p> : timeline.length === 0 ? <p className="client-empty">Sem movimentações no funil ainda.</p> :
           <ol className="client-timeline">{timeline.map((item, index) => <li key={`${index}-${item.at}-${item.text}`} className={item.kind}>
             <span className="client-timeline-dot"/>

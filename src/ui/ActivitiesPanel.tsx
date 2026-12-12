@@ -24,6 +24,8 @@ type Props = {
   clients?: ClientOption[];
   onOpenClient?: (client: ClientOption) => void;
   onItemsChange?: (items: Activity[]) => void;
+  focusClientKey?: string;
+  onClearClientFilter?: () => void;
 };
 
 function digits(value: string) { return value.replace(/\D/g, ''); }
@@ -36,7 +38,7 @@ function clientLabel(client?: ClientOption, key?: string) {
   return client ? (client.crmName || client.name || client.whatsappName || client.phone || key || 'Cliente') : (key || 'Cliente');
 }
 
-export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], currentUserId, isAdmin = false, members = [], clients = [], onOpenClient, onItemsChange }: Props) {
+export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], currentUserId, isAdmin = false, members = [], clients = [], onOpenClient, onItemsChange, focusClientKey = '', onClearClientFilter }: Props) {
   const [items, setItems] = useState<Activity[]>([]);
   const [directory, setDirectory] = useState<ClientOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -98,6 +100,7 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
   }, [clients, directory]);
 
   const visible = useMemo(() => items.filter(item => {
+    if (!clientKey && focusClientKey && item.clientKey !== focusClientKey) return false;
     if (!clientKey && filter === 'open' && (item.kind !== 'task' || item.doneAt)) return false;
     if (!clientKey && filter === 'overdue' && !item.overdue) return false;
     if (!clientKey && filter === 'done' && (item.kind !== 'task' || !item.doneAt)) return false;
@@ -112,7 +115,7 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
     if (aOpen !== bOpen) return aOpen ? -1 : 1;
     if (aOpen) return (a.dueAt || '9999').localeCompare(b.dueAt || '9999');
     return b.createdAt.localeCompare(a.createdAt);
-  }), [items, filter, search, clientByKey, names]);
+  }), [items, filter, search, clientByKey, names, clientKey, focusClientKey]);
 
   async function send(path: string, method: string, payload: unknown) {
     const response = await fetch(path, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -202,6 +205,7 @@ export function ActivitiesPanel({ clientKey, clientName, clientDeals = [], curre
       <button type="button" className="activity-primary" onClick={() => void create()} disabled={busy || !title.trim()}><Plus size={15}/> Registrar {kind === 'task' ? 'tarefa' : 'nota'}</button>
     </div>}
     {!clientKey && <div className="activity-toolbar">
+      {focusClientKey && <div className="activity-filters"><span>Filtrando cliente: {clientLabel(clientByKey.get(focusClientKey), focusClientKey)}</span><button type="button" onClick={onClearClientFilter}>Mostrar todos</button></div>}
       <div className="activity-filters">{(['open','overdue','done','all'] as const).map(value => <button key={value} type="button" className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>{value === 'open' ? 'Pendentes' : value === 'overdue' ? 'Atrasadas' : value === 'done' ? 'Concluídas' : 'Todas'}</button>)}</div>
       <input className="activity-search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar cliente, tarefa ou responsável..."/>
     </div>}
