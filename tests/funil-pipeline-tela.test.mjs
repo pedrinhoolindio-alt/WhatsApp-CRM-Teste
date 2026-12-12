@@ -21,11 +21,11 @@ describe('pipeline: agrupar e filtrar', () => {
     assert.deepEqual(columns.map(col => col.stage.label), DEAL_STAGES.map(s => s.label));
     assert.equal(columns.length, 8);
     assert.deepEqual(columns[0].deals.map(d => d.name), ['Bruno', 'Ana Souza']);
-    assert.deepEqual(columns[6].deals.map(d => d.name), []);
-    assert.deepEqual(columns[7].deals.map(d => d.name), ['Caio']);
+    assert.deepEqual(columns[6].deals.map(d => d.name), ['Caio']);
+    assert.deepEqual(columns[7].deals.map(d => d.name), []);
   });
 
-  test('busca sem acento e por telefone; filtros de responsável, origem e curso', () => {
+  test('busca sem acento e por telefone; filtros de responsável, origem e produto/serviço', () => {
     const list = [deal(), deal({ name: 'João', course: 'Moda', origin: 'site', ownerId: null, phone: '5585988887777' }), deal({ name: 'Bia', ownerId: 'outra', course: 'gastronomia' })];
     assert.deepEqual(filterDeals(list, { ...EMPTY_FILTERS, text: 'joao' }, 'lia').map(d => d.name), ['João']);
     assert.deepEqual(filterDeals(list, { ...EMPTY_FILTERS, text: '8888' }, 'lia').map(d => d.name), ['João']);
