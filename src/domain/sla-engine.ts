@@ -198,7 +198,7 @@ export function firstReplyOf(assignment: AssignmentRecord | undefined, settings:
   const events = orderedEvents(assignment);
   const lastQueue = [...events].reverse().find(e => e.type === 'queue_entered');
   const claim = [...events].reverse().find(e => e.type === 'claimed'
-    && (!lastQueue || Date.parse(e.at) > Date.parse(lastQueue.at)));
+    && (!lastQueue || Date.parse(e.at) >= Date.parse(lastQueue.at)));
   if (!claim) return { seconds: null as number | null, running: null as number | null };
   const start = Date.parse(claim.at);
   const firstReplyAt = validAt(assignment?.firstReplyAt);
