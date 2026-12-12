@@ -1,6 +1,6 @@
 import type { AiConfig } from './config.js';
 import type { AiCompletionRequest, AiMessage, AiProvider, CopilotInput, CopilotSuggestion } from './contracts.js';
-import { COPILOT_SYSTEM_INSTRUCTION } from './prompt.js';
+import { COPILOT_SYSTEM_INSTRUCTION, REPORT_ANALYST_INSTRUCTION } from './prompt.js';
 
 export class AiDisabledError extends Error {
   constructor() {
@@ -89,6 +89,35 @@ export function createCopilotService(input: {
           };
         } catch {
           // Não registrar conteúdo, credenciais ou mensagens; no modo automático tenta o próximo provedor habilitado.
+        }
+      }
+      throw new AiUnavailableError();
+    },
+
+    /**
+     * Análise de um relatório do BI (Visão 360). Recebe só números agregados já em texto
+     * (sem nomes de clientes, telefones ou mensagens). No modo demonstração devolve o
+     * texto de reserva montado por regras, sem chamar provedor.
+     */
+    async analyzeReport(report: { report: string; fallback: string }, signal?: AbortSignal): Promise<CopilotSuggestion> {
+      if (!input.config.enabled) throw new AiDisabledError();
+      if (input.config.demoMode) {
+        if (signal?.aborted) throw new Error('Solicitação cancelada.');
+        return { text: report.fallback, provider: 'demo', model: 'analise-por-regras', createdAt: now().toISOString() };
+      }
+      const request: AiCompletionRequest = {
+        systemInstruction: REPORT_ANALYST_INSTRUCTION,
+        messages: [{ role: 'user', content: report.report.slice(0, 12000) }],
+        maxOutputTokens: 900
+      };
+      for (const provider of candidates()) {
+        try {
+          if (!await provider.isAvailable(signal)) continue;
+          const text = await provider.generate(request, signal);
+          if (!text.trim()) continue;
+          return { text: text.trim().slice(0, 6000), provider: provider.name, model: provider.model, createdAt: now().toISOString() };
+        } catch {
+          // Sem registrar conteúdo; tenta o próximo provedor habilitado.
         }
       }
       throw new AiUnavailableError();

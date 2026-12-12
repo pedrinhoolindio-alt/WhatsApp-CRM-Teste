@@ -40,7 +40,7 @@ import { acquireSessionLock, SessionLockedError, SESSION_LOCK_HEARTBEAT_MS, type
 import { readReconnectDelays, decideAfterClose, type ReconnectStopReason } from './src/whatsapp/reconnect.js';
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
-import { formatTime, toPublicMediaAttachment } from './src/whatsapp/messages.js';
+import { formatTime, isOwnChat, toPublicMediaAttachment } from './src/whatsapp/messages.js';
 import { takeEarlyStatus } from './src/whatsapp/early-status.js';
 import { fillGreetingGender } from './src/crm/name-gender.js';
 import { EMPTY_KNOWLEDGE, knowledgeForPrompt, normalizeKnowledge, type KnowledgeBase } from './src/crm/knowledge.js';
@@ -53,6 +53,9 @@ import { auditDenied, beginAudit } from './src/crm/audited.js';
 import { auditRoutes } from './src/ops/audit-routes.js';
 import { kanbanMigrationRoutes } from './src/crm/routes/kanban-migration.js';
 import { SettingsStore, settingsRoutes } from './src/crm/routes/settings.js';
+import { createDevStaticGuard } from './src/security/dev-static-guard.js';
+import { DistributionStore, distributionRoutes } from './src/crm/routes/distribution.js';
+import { autoAssignedRecord, openLoadByUser, planDistribution, type DistributionCandidate, type QueuedLead } from './src/domain/lead-distribution.js';
 import { DealsStore, dealRoutes } from './src/crm/routes/deals.js';
 import { validateNewDeal } from './src/domain/deals.js';
 import { randomBytes } from 'node:crypto';
@@ -299,6 +302,9 @@ function assignToStarter(conversationId: string, user: { id: string; name: strin
   });
   saveAssignments();  ensureDealForConversation(conversationId, user.id);
 }
+// Distribuição automática de leads (src/domain/lead-distribution.ts): ligada mais abaixo,
+// depois que contas e configurações carregam. Até lá, o lead só espera na fila.
+let distributeQueueHook: (() => void) | null = null;
 const conversationAccess = createConversationAccess({ conversations, assignments, withAssignment });
 function canViewConversation(user: CrmUser, conversation: StoredConversation) { return conversationAccess.canView(user, conversation); }
 function visibleConversations(user: CrmUser) { return conversationAccess.visible(user); }
@@ -538,6 +544,7 @@ const { processIncomingMessage } = createIncomingHandlers({
       saveAssignments();
       console.log('[CRM][fila] Cliente voltou a escrever depois do encerramento: novo atendimento na fila.');
       void sendWelcome(conversationId, at, contactName);
+      setImmediate(() => distributeQueueHook?.());
       return;
     }
     // Só cria o marco inicial. Histórico antigo sem timestamp não recebe horário inventado.
@@ -547,6 +554,7 @@ const { processIncomingMessage } = createIncomingHandlers({
     // Novo atendimento receptivo: boas-vindas automáticas, uma vez só. O marco acima já está
     // gravado em disco, então um reinício não manda de novo para o mesmo atendimento.
     void sendWelcome(conversationId, at, contactName);
+    setImmediate(() => distributeQueueHook?.());
   },
   onCustomerText: (conversationId, text) => { liveCopilot?.push(conversationId, text); },
   recordCustomerMessage: (conversationId, at) => {
@@ -781,6 +789,15 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
         reconnectAttempts = 0;
         reconnectInfo = null;
         console.log('[Baileys][connection.update] Conexão ABERTA com sucesso!');
+        // A conversa do número com ele mesmo ("Mensagem para mim") não é atendimento: tira do
+        // CRM a que tenha entrado antes desta regra. As mensagens continuam no celular.
+        for (const id of [...conversations.keys()]) {
+          if (!isOwnChat([id], currentSocket.user)) continue;
+          conversations.delete(id);
+          if (assignments.delete(id)) { try { saveAssignments(); } catch { console.error('[CRM] Falha ao gravar a fila sem a conversa do próprio número.'); } }
+          io.emit('whatsapp:conversation-removed', { chatId: id });
+          console.log('[CRM] Conversa do próprio número retirada dos atendimentos.');
+        }
         io.emit('whatsapp:connected');
         emitStatus();
       }
@@ -1118,6 +1135,25 @@ function ensureDealForConversation(conversationId: string, ownerId: string) {
     dealsStore.put({ ...checked.value, id: 'd_' + randomBytes(12).toString('base64url'), stage: 'lead_recebido', ownerId, version: 1, createdAt: at, createdBy: ownerId, updatedAt: at, stageHistory: [{ stage: 'lead_recebido', at, by: ownerId }] });
   } catch (error) { console.error('[CRM][deals] Falha ao gravar o negócio automático.', error); }
 }
+// Transferir ou pegar o atendimento leva junto o negócio (o responsável do card em Negócios
+// passa a ser quem ficou com a conversa). Registrado na auditoria como deals.update.
+function moveDealWithConversation(conversationId: string, ownerId: string, actorId: string) {
+  const conversation = conversations.get(conversationId);
+  const phone = (conversation?.phone || '').replace(/\D/g, '');
+  const deal = dealsStore.list().find(item => item.conversationId === conversationId || (phone && (item.phone || '').replace(/\D/g, '') === phone));
+  if (!deal || deal.ownerId === ownerId) return;
+  const actor = { id: actorId, kind: (ownerUser()?.id === actorId ? 'admin' : 'user') as 'admin' | 'user' };
+  const base = { actor, action: 'deals.update' as const, target: { type: 'deal' as const, id: deal.id } };
+  let requestId: string;
+  try { requestId = auditLog.intent(base); } catch { console.error('[CRM][deals] Auditoria indisponível: negócio não acompanhou a transferência.'); return; }
+  try {
+    dealsStore.put({ ...deal, ownerId, version: deal.version + 1, updatedAt: new Date().toISOString() });
+    auditLog.outcome(requestId, { ...base, result: 'ok', details: { changed: [], ownerBefore: deal.ownerId, ownerAfter: ownerId } });
+  } catch {
+    auditLog.outcome(requestId, { ...base, result: 'error', details: { code: 'save_failed' } });
+    console.error('[CRM][deals] Falha ao mover o negócio junto com o atendimento.');
+  }
+}
 // Atendimentos que já estão com alguém (de antes desta regra) também viram negócio.
 for (const [conversationId, record] of assignments) {
   if (record.assignedTo && record.status !== 'closed') ensureDealForConversation(conversationId, record.assignedTo);
@@ -1131,7 +1167,82 @@ function clientVisible(user: CrmUser, clientKey: string): boolean {
   return [...conversations.values()].some(conversation => canViewConversation(user, conversation) && (conversation.id === clientKey || sameClient(clientKey, conversation.phone)));
 }
 app.use(activityRoutes({ store: activitiesStore, deals: dealsStore, audit: auditLog, clientVisible, accountActive: id => assignableUser(id) !== null }));
-app.use(conversationRoutes({ onAssigned: (id, userId) => ensureDealForConversation(id, userId), conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access: conversationAccess, assignableUser, audit: auditLog }));
+app.use(conversationRoutes({ onAssigned: (id, userId, actorId) => { ensureDealForConversation(id, userId); moveDealWithConversation(id, userId, actorId); }, conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access: conversationAccess, assignableUser, audit: auditLog }));
+
+// Distribuição de leads (pedido do Pedro, 11/12): cada atendente é "manual" (puxa da fila) ou
+// "automático" (recebe sozinho, quem tem menos atendimentos abertos, até o máximo dele).
+// Só recebe quem está conectado ao CRM agora; sem ninguém disponível, o lead fica na fila.
+const distributionStore = new DistributionStore(path.join(DATA_DIR, 'distribution.json'));
+/** Contas ativas que podem pegar da fila (o administrador geral não está no arquivo). */
+function queueAttendants() {
+  try { return usersStore.list().filter(account => account.active && account.permissions.includes('queue.claim')); } catch { return []; }
+}
+function onlineUserIds() {
+  const ids = new Set<string>();
+  for (const client of io.sockets.sockets.values()) { const user = client.data.crmUser as CrmUser | undefined; if (user) ids.add(user.id); }
+  return ids;
+}
+let distributing = false;
+function distributeQueue() {
+  if (distributing) return;
+  distributing = true;
+  try {
+    const attendants = queueAttendants();
+    if (!attendants.length) return;
+    const online = onlineUserIds();
+    const load = openLoadByUser(assignments.values());
+    const lastAssigned = new Map<string, string>();
+    for (const record of assignments.values()) {
+      if (record.assignedTo && record.assignedAt && (lastAssigned.get(record.assignedTo) ?? '') < record.assignedAt) lastAssigned.set(record.assignedTo, record.assignedAt);
+    }
+    const candidates: DistributionCandidate[] = attendants.map(account => ({
+      id: account.id, name: account.name, setting: distributionStore.get(account.id), online: online.has(account.id),
+      load: load.get(account.id) ?? 0, lastAssignedAt: lastAssigned.get(account.id) ?? null
+    }));
+    if (!candidates.some(c => c.setting.mode === 'auto' && c.online)) return;
+    const queue: QueuedLead[] = [];
+    for (const [conversationId, record] of assignments) {
+      if (record.status !== 'queue' || record.assignedTo) continue;
+      const conversation = conversations.get(conversationId);
+      // Só receptivo: precisa ter mensagem do cliente.
+      if (!conversation || conversation.id === 'demo-1' || !conversation.messages.some(m => !m.fromMe)) continue;
+      const entered = [...(record.serviceEvents ?? [])].reverse().find(e => e.type === 'queue_entered');
+      queue.push({ conversationId, queuedAt: entered?.at ?? record.statusChangedAt ?? '' });
+    }
+    if (!queue.length) return;
+    const now = new Date().toISOString();
+    const plan = planDistribution(queue, candidates, now);
+    if (!plan.length) return;
+    for (const item of plan) assignments.set(item.conversationId, autoAssignedRecord(assignments.get(item.conversationId)!, { id: item.userId, name: item.userName }, now));
+    try { saveAssignments(); }
+    catch (error) { console.error('[CRM][distribuição] Falha ao gravar a distribuição automática:', error); return; }
+    for (const item of plan) {
+      ensureDealForConversation(item.conversationId, item.userId);
+      moveDealWithConversation(item.conversationId, item.userId, 'system:distribution');
+      const base = { actor: { id: 'system:distribution', kind: 'admin' as const }, action: 'conversations.assign' as const, target: { type: 'conversation' as const, id: item.conversationId }, conversationId: item.conversationId };
+      try { auditLog.outcome(auditLog.intent(base), { ...base, result: 'ok', details: { kind: 'auto', assignedAfter: item.userId, statusAfter: 'in_progress' } }); }
+      catch { console.error('[CRM][distribuição] Auditoria indisponível para a distribuição automática.'); }
+      const name = conversations.get(item.conversationId)?.name || 'Novo cliente';
+      for (const client of io.sockets.sockets.values()) {
+        if ((client.data.crmUser as CrmUser | undefined)?.id === item.userId) client.emit('crm:lead-assigned', { conversationId: item.conversationId, name });
+      }
+    }
+    console.log(`[CRM][distribuição] ${plan.length} lead(s) entregue(s) automaticamente.`);
+    emitConversationHistory();
+    broadcastSlaAlerts();
+  } finally {
+    distributing = false;
+  }
+}
+distributeQueueHook = distributeQueue;
+// Fila parada também anda: quando alguém conecta, encerra um atendimento ou muda o limite.
+setInterval(distributeQueue, 20_000).unref();
+app.use(distributionRoutes({
+  store: distributionStore, audit: auditLog,
+  accountExists: id => { try { return Boolean(usersStore.get(id)); } catch { return false; } },
+  attendantCount: () => (ownerUser() ? 1 : 0) + queueAttendants().length,
+  onChange: () => setImmediate(distributeQueue)
+}));
 
 const aiConfig = readAiConfig(process.env);
 const copilotService = createCopilotService({
@@ -1160,7 +1271,7 @@ function recordHeat(conversationId: string, text: string) {
   saveAssignments();
   emitConversationHistory();
 }
-app.use(copilotRoutes({ conversations, access: conversationAccess, service: copilotService, onAnalysis: recordHeat }));
+app.use(copilotRoutes({ conversations, access: conversationAccess, service: copilotService, onAnalysis: recordHeat, canViewReports: user => canViewReports(actorOf(user)) }));
 // Mapa de calor: atendimentos encerrados agrupados pela etapa em que pararam e pelo motivo.
 app.get('/api/reports/heatmap', (req, res) => {
   if (!canViewReports(actorOf(currentUser(req)))) return res.status(403).json({ error: 'Sua conta não vê relatórios.' });
@@ -1328,6 +1439,8 @@ async function startServer() {
       server: { middlewareMode: true, hmr: false },
       appType: 'spa'
     });
+    // O Vite dev serviria qualquer arquivo do projeto (sessão do WhatsApp, data/, homolog/).
+    app.use(createDevStaticGuard(__dirname).middleware as express.RequestHandler);
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(__dirname, 'dist');
@@ -1337,7 +1450,10 @@ async function startServer() {
     });
   }
 
-  server.listen(PORT, '0.0.0.0', () => {
+  // Desenvolvimento escuta só no próprio computador (o túnel também usa 127.0.0.1); produção
+  // aceita a rede. CRM_HOST troca isso de propósito (ex.: 0.0.0.0 num contêiner).
+  const HOST = process.env.CRM_HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
+  server.listen(PORT, HOST, () => {
     console.log(`WhatsApp CRM disponível na porta ${PORT}`);
     // Primeiro lê o histórico das planilhas; o espelho começa depois (com ou sem sucesso),
     // para já enxergar as conversas devolvidas e não regravá-las como novas.

@@ -72,11 +72,25 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/deals | sessão; `canCreateDeal`; responsável = quem cria, outra conta só com `deals.manage`; auditada `deals.create` | src/crm/routes/deals.ts |
 | PUT | /api/deals/:id | sessão; `canEditDeal` + `expectedVersion` (409); fora do alcance = 404; auditada `deals.update` | src/crm/routes/deals.ts |
 | POST | /api/deals/:id/stage | sessão; `canEditDeal` + `expectedVersion` (409); 7 etapas do Senac; auditada `deals.stage` | src/crm/routes/deals.ts |
+| POST | /api/deals/:id/sale | sessão; `canEditDeal` + `expectedVersion` (409); produto e preço (centavos) obrigatórios; leva à etapa final; auditada `deals.sale` sem o preço | src/crm/routes/deals.ts |
+| GET | /api/admin/distribution | admin; modo de distribuição de leads de cada conta (manual/automático e limite) | src/crm/routes/distribution.ts |
+| PUT | /api/admin/distribution/:id | admin; validação no servidor (400 sem gravar); auditada `distribution.update` | src/crm/routes/distribution.ts |
+| GET | /api/queue/policy | sessão; diz se o lead novo fica só na Sala de Espera (mais de um atendente) | src/crm/routes/distribution.ts |
 | GET | /api/activities | sessão; só de clientes visíveis (contato/conversa visível ou negócio visível do mesmo telefone); `?client` fora do alcance = 404 | src/crm/routes/activities.ts |
 | POST | /api/clients/:key/activities | sessão; cliente visível; negócio opcional visível e do mesmo cliente; responsável = conta ativa; auditada `activities.create` | src/crm/routes/activities.ts |
 | POST | /api/clients/:key/cadence | sessão; cliente visível; 5 tarefas T0 a D+7; uma em andamento por cliente e negócio (409); auditada `activities.cadence` | src/crm/routes/activities.ts |
 | PUT | /api/activities/:id | sessão; cliente visível + `expectedVersion` (409); dados: autor ou admin; concluir/reabrir: responsável, autor ou admin; auditada `activities.update` | src/crm/routes/activities.ts |
 | DELETE | /api/activities/:id | sessão; só nota; autor ou admin; `expectedVersion` (409); auditada `activities.delete` | src/crm/routes/activities.ts |
+| POST | /api/conversations/:id/read | sessão; `canViewConversation`, senão 404; zera não lidas | src/crm/routes/contacts.ts |
+| GET | /api/conversations/:id/photo | sessão; foto de perfil só com acesso full, senão `url: null` | server.ts |
+| GET | /api/admin/customer-wait | admin; tempos de follow-up e de sugestão de encerrar | server.ts |
+| PUT | /api/admin/customer-wait | admin; minutos inteiros de 1 a 43200, encerrar depois do follow-up (400) | server.ts |
+| GET | /api/admin/knowledge | admin; base de conhecimento do Copiloto | server.ts |
+| PUT | /api/admin/knowledge | admin; base normalizada no servidor | server.ts |
+| GET | /api/admin/welcome | admin; mensagem automática de boas-vindas | server.ts |
+| PUT | /api/admin/welcome | admin; texto obrigatório para ligar (400) | server.ts |
+| GET | /api/reports/heatmap | sessão; `canViewReports`, senão 403 | server.ts |
+| GET | /api/sla/clocks | sessão; os próprios temporizadores; todos para admin ou `alerts.view_all` | server.ts |
 
 O teste "inventário" lê `server.ts`, `src/accounts/routes.ts` e `src/crm/routes/*.ts` e falha se aparecer rota `/api` que não esteja nesta tabela.
 

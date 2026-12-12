@@ -70,11 +70,25 @@ const ROUTES = [
   ['POST', '/api/deals', 'sessao'],
   ['PUT', '/api/deals/:id', 'sessao'],
   ['POST', '/api/deals/:id/stage', 'sessao'],
+  ['POST', '/api/deals/:id/sale', 'sessao'],
+  ['GET', '/api/admin/distribution', 'admin'],
+  ['PUT', '/api/admin/distribution/:id', 'admin'],
+  ['GET', '/api/queue/policy', 'sessao'],
   ['GET', '/api/activities', 'sessao'],
   ['POST', '/api/clients/:key/activities', 'sessao'],
   ['POST', '/api/clients/:key/cadence', 'sessao'],
   ['PUT', '/api/activities/:id', 'sessao'],
-  ['DELETE', '/api/activities/:id', 'sessao']
+  ['DELETE', '/api/activities/:id', 'sessao'],
+  ['POST', '/api/conversations/:id/read', 'sessao'],
+  ['GET', '/api/conversations/:id/photo', 'sessao'],
+  ['GET', '/api/admin/customer-wait', 'admin'],
+  ['PUT', '/api/admin/customer-wait', 'admin'],
+  ['GET', '/api/admin/knowledge', 'admin'],
+  ['PUT', '/api/admin/knowledge', 'admin'],
+  ['GET', '/api/admin/welcome', 'admin'],
+  ['PUT', '/api/admin/welcome', 'admin'],
+  ['GET', '/api/reports/heatmap', 'sessao'],
+  ['GET', '/api/sla/clocks', 'sessao']
 ];
 const PUBLIC = new Set(ROUTES.filter(([, , access]) => access === 'publica').map(([m, p]) => `${m} ${p}`));
 

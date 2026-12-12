@@ -1,3 +1,4 @@
+import { QUEUE_NAME } from './labels';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 // Cronômetros do atendimento, ao vivo. O servidor calcula os tempos (respeitando o expediente)
@@ -32,13 +33,13 @@ type ApiFetch = (url: string, init?: RequestInit) => Promise<Response>;
 type Level = SlaClock['level'];
 
 export const CLOCK_LABELS: Record<SlaClock['indicator'], string> = {
-  tme: 'Esperando na fila',
+  tme: 'Esperando na ' + QUEUE_NAME,
   tpr: 'Aguardando 1ª resposta',
   tma: 'Tempo de atendimento',
   noReply: 'Cliente esperando resposta'
 };
 export const LEVEL_LABELS: Record<Level, string> = { ok: 'No prazo', attention: 'Atenção', breach: 'Demora crítica' };
-const STATUS_LABELS: Record<string, string> = { queue: 'Na fila', in_progress: 'Em atendimento', waiting: 'Aguardando cliente' };
+const STATUS_LABELS: Record<string, string> = { queue: 'Na ' + QUEUE_NAME, in_progress: 'Em atendimento', waiting: 'Aguardando cliente' };
 const emptyAverage: Average = { count: 0, averageSeconds: null };
 const average = (value: any): Average => ({ count: Number(value?.count) || 0, averageSeconds: typeof value?.averageSeconds === 'number' ? value.averageSeconds : null });
 

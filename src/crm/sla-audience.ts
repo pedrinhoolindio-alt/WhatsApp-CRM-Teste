@@ -1,4 +1,4 @@
-// F1.8 — filtra alertas pela autorização da conversa e evita expor ids reais na prévia da fila.
+// F1.8 — filtra alertas (dono do atendimento, supervisor/administrador e, para a fila, quem pode pegar) pela autorização da conversa e evita expor ids reais na prévia da fila.
 import type { CrmUser } from '../auth.js';
 import { actorOf, type ConversationAccessControl } from './access.js';
 import { has } from '../domain/access-contract.js';
@@ -21,7 +21,10 @@ export function visibleSlaAlerts(input: {
     if (!conversation) continue;
     const level = access.access(user, conversation);
     if (level === 'none') continue;
-    if (!canSeeAll && assignments.get(conversation.id)?.assignedTo !== user.id) continue;
+    const record = assignments.get(conversation.id);
+    // Lead esquecido na fila (sem responsável): também avisa quem pode pegá-lo, não só o supervisor.
+    const waitingInQueue = !record?.assignedTo && (record?.status ?? 'queue') === 'queue' && has(actor, 'queue.claim');
+    if (!canSeeAll && record?.assignedTo !== user.id && !waitingInQueue) continue;
     visible.push({
       ...alert,
       // A prévia recebe o mesmo id opaco da lista; nunca o JID que contém o telefone.

@@ -34,3 +34,13 @@ test('atendente recebe alerta de conversa atribuída e o administrador recebe o 
   assert.equal(visibleSlaAlerts({ ...args, user: agent })[0].conversationId, conversation.id);
   assert.equal(visibleSlaAlerts({ ...args, user: owner })[0].conversationId, conversation.id);
 });
+
+test('lead esquecido na fila também avisa quem pode pegar da fila; atendimento de outro não', () => {
+  const agent = { id: 'agent', name: 'Atendente', email: 'a@example.test', role: 'user', active: true, kind: 'user', permissions: ['queue.view', 'queue.claim'] };
+  const access = { access: () => 'preview', previewIdOf: () => 'q_opaque' };
+  const inQueue = visibleSlaAlerts({ alerts: [alert], user: agent, conversations: new Map([[conversation.id, conversation]]), assignments: new Map(), access });
+  assert.equal(inQueue.length, 1);
+  assert.equal(inQueue[0].conversationId, 'q_opaque');
+  const other = new Map([[conversation.id, { assignedTo: 'outro', status: 'in_progress' }]]);
+  assert.deepEqual(visibleSlaAlerts({ alerts: [alert], user: agent, conversations: new Map([[conversation.id, conversation]]), assignments: other, access }), []);
+});

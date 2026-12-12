@@ -408,11 +408,25 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/deals': { access: 'scoped', rule: 'canCreateDeal; responsável = quem cria, ou outra conta ativa com deals.manage' },
   'PUT /api/deals/:id': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); fora do alcance = 404; troca de responsável exige deals.manage' },
   'POST /api/deals/:id/stage': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); fora do alcance = 404' },
+  'POST /api/deals/:id/sale': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); produto e preço obrigatórios; fora do alcance = 404' },
+  'GET /api/admin/distribution': { access: 'admin', capability: 'accounts.manage' },
+  'PUT /api/admin/distribution/:id': { access: 'admin', capability: 'accounts.manage' },
+  'GET /api/queue/policy': { access: 'session' },
   'GET /api/activities': { access: 'scoped', rule: 'só de clientes visíveis (contato/conversa ou negócio visível do mesmo telefone); ?client fora do alcance = 404' },
   'POST /api/clients/:key/activities': { access: 'scoped', rule: 'cliente visível; negócio opcional visível e do mesmo cliente; responsável = conta ativa' },
   'POST /api/clients/:key/cadence': { access: 'scoped', rule: 'cliente visível; uma cadência em andamento por cliente e negócio (409)' },
   'PUT /api/activities/:id': { access: 'scoped', rule: 'cliente visível + expectedVersion (409); dados: autor ou admin; concluir/reabrir: responsável, autor ou admin' },
-  'DELETE /api/activities/:id': { access: 'scoped', rule: 'só nota; autor ou admin; expectedVersion (409); fora do alcance = 404' }
+  'DELETE /api/activities/:id': { access: 'scoped', rule: 'só nota; autor ou admin; expectedVersion (409); fora do alcance = 404' },
+  'POST /api/conversations/:id/read': { access: 'scoped', rule: 'canViewConversation, senão 404; zera o contador de não lidas' },
+  'GET /api/conversations/:id/photo': { access: 'scoped', rule: 'conversationAccess full, senão devolve url nula' },
+  'GET /api/admin/customer-wait': { access: 'admin', capability: 'settings.manage' },
+  'PUT /api/admin/customer-wait': { access: 'admin', capability: 'settings.manage' },
+  'GET /api/admin/knowledge': { access: 'admin', capability: 'settings.manage' },
+  'PUT /api/admin/knowledge': { access: 'admin', capability: 'settings.manage' },
+  'GET /api/admin/welcome': { access: 'admin', capability: 'settings.manage' },
+  'PUT /api/admin/welcome': { access: 'admin', capability: 'settings.manage' },
+  'GET /api/reports/heatmap': { access: 'scoped', rule: 'canViewReports, senão 403' },
+  'GET /api/sla/clocks': { access: 'scoped', rule: 'os próprios temporizadores; todos para admin ou alerts.view_all' }
 });
 
 /** all: todo socket autenticado. admin: só o administrador. conversation: quem tem acesso full. */
@@ -428,7 +442,8 @@ export const SOCKET_EVENT_CONTRACT: Readonly<Record<string, EventScope>> = Objec
   'whatsapp:message': { audience: 'conversation', note: 'mensagem' },
   'whatsapp:message-updated': { audience: 'conversation', note: 'atualização de mensagem' },
   'whatsapp:contact-updated': { audience: 'conversation', note: 'dados do contato' },
-  'whatsapp:message-status': { audience: 'conversation', note: 'status de entrega' }
+  'whatsapp:message-status': { audience: 'conversation', note: 'status de entrega' },
+  'whatsapp:conversation-removed': { audience: 'all', note: 'só o id da conversa do próprio número, retirada do CRM (não é atendimento)' }
 });
 
 /** Deve um socket deste ator receber um evento de conversa? */
