@@ -66,11 +66,21 @@ export class PipelineStagesStore {
       throw new LocalStoreReadError(file, 'corrompido');
     }
     const all = data.stages as PipelineStage[];
-    const active = all.filter(stage => stage?.active === true);
+    const ids = new Set<string>();
+    const validAll = all.every(stage => {
+      if (!stage || typeof stage.id !== 'string' || !/^[a-z][a-z0-9_]{1,39}$/.test(stage.id)
+        || typeof stage.label !== 'string' || !stage.label.trim() || stage.label.length > 40
+        || !['open','won','lost'].includes(stage.outcome) || typeof stage.active !== 'boolean'
+        || ids.has(stage.id)) return false;
+      ids.add(stage.id);
+      if (stage.id === 'ganho' && stage.outcome !== 'won') return false;
+      if (stage.id === 'perdido' && stage.outcome !== 'lost') return false;
+      if (!['ganho','perdido'].includes(stage.id) && stage.outcome !== 'open') return false;
+      return true;
+    });
+    const active = all.filter(stage => stage.active === true);
     const checked = validatePipelineStages(active);
-    if (!checked.ok || all.some(stage => !stage || typeof stage.id !== 'string' || typeof stage.label !== 'string' || !['open','won','lost'].includes(stage.outcome) || typeof stage.active !== 'boolean')) {
-      throw new LocalStoreReadError(file, 'corrompido');
-    }
+    if (!validAll || !checked.ok) throw new LocalStoreReadError(file, 'corrompido');
     this.stages = clone(all);
   }
   list(): PipelineStage[] { return clone(this.stages.filter(stage => stage.active)); }
