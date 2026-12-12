@@ -3,7 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { changedFields, courseOptions, EMPTY_DEAL_FORM, EMPTY_FILTERS, fieldsOf, filterDeals, formOf, fromLocalInput, groupByStage, nextStepText, ownerLabel, toLocalInput } from '../src/ui/deals-view.ts';
-import { DEAL_STAGES } from '../src/domain/deals.ts';
+import { DEAL_STAGES, normalizeLegacyStage } from '../src/domain/deals.ts';
 
 const deal = (over = {}) => ({
   id: 'd_' + Math.random().toString(36).slice(2, 12), name: 'Ana Souza', phone: '5585999990001', email: 'ana@exemplo.test', course: 'Gastronomia',
@@ -79,5 +79,19 @@ describe('pipeline: formulário', () => {
     const app = fs.readFileSync('src/App.tsx', 'utf8');
     assert.match(app, /activeModule === 'businesses' \? <DealsPipeline user=\{user\}\/>/);
     assert.match(app, /activeModule === 'kanban' \? <section className="kanban-page">/);
+  });
+});
+
+
+describe('pipeline: compatibilidade com negócios antigos', () => {
+  test('converte etapas antigas para equivalentes comerciais genéricos', () => {
+    assert.equal(normalizeLegacyStage('lead_recebido'), 'novo_lead');
+    assert.equal(normalizeLegacyStage('contato_realizado'), 'contato_inicial');
+    assert.equal(normalizeLegacyStage('interesse_qualificado'), 'qualificacao');
+    assert.equal(normalizeLegacyStage('inscricao_iniciada'), 'proposta');
+    assert.equal(normalizeLegacyStage('inscricao_concluida'), 'negociacao');
+    assert.equal(normalizeLegacyStage('selecao_aprovacao'), 'decisao');
+    assert.equal(normalizeLegacyStage('matricula_confirmada'), 'ganho');
+    assert.equal(normalizeLegacyStage('perdido'), 'perdido');
   });
 });
