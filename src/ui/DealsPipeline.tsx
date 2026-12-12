@@ -243,7 +243,7 @@ export function DealsPipeline({ user }: Props) {
           {field('campaign', 'Campanha', { maxLength: 120 })}
           {field('objective', 'Objetivo', { maxLength: 300 })}
           {field('availability', 'Disponibilidade', { maxLength: 200 })}
-          {field('admissionType', 'Forma de ingresso', { maxLength: 120 })}
+          {field('admissionType', 'Modalidade/condição', { maxLength: 120 })}
           {field('nextStep', 'Próximo passo combinado', { maxLength: 300 })}
           {field('nextStepAt', 'Data do próximo passo', { type: 'datetime-local' })}
         </div>
