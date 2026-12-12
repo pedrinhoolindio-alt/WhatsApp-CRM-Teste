@@ -151,6 +151,7 @@ describe('rota de análise por IA do relatório', () => {
     const post = body => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { post, close: () => new Promise(r => server.close(r)) };
   }
+  const validPayload = { period: '30d', metrics: [{ id: 'leads', current: 12, previous: 8, numerator: null, denominator: null }] };
   const okService = { suggest: async () => ({}), analyzeReport: async input => ({ text: 'RESUMO: ok ' + input.report.length, provider: 'ollama', model: 'm', createdAt: NOW.toISOString() }) };
 
   test('sem reports.view: 403 e o provedor não é chamado', async () => {
@@ -161,24 +162,34 @@ describe('rota de análise por IA do relatório', () => {
   test('relatório vazio ou grande demais: 400', async () => {
     const s = await serve({ service: okService });
     try {
-      assert.equal((await s.post({ report: '', fallback: '' })).status, 400);
-      assert.equal((await s.post({ report: 'x'.repeat(12001), fallback: '' })).status, 400);
+      assert.equal((await s.post({ period: '30d', metrics: [] })).status, 400);
+      assert.equal((await s.post({ period: '30d', metrics: [{ id: 'leads', current: 'nome e telefone', previous: 0 }] })).status, 400);
+    } finally { await s.close(); }
+  });
+  test('rejeita texto livre, campos extras e identificadores em vez de métricas agregadas', async () => {
+    let called = false;
+    const s = await serve({ service: { ...okService, analyzeReport: async () => { called = true; return {}; } } });
+    try {
+      assert.equal((await s.post({ report: 'nome: telefone: mensagem privada' })).status, 400);
+      assert.equal((await s.post({ period: '30d', metrics: [{ id: 'leads', current: 1, previous: 0, label: 'Pedro' }] })).status, 400);
+      assert.equal((await s.post({ period: '30d', metrics: [{ id: 'leads', current: 'Pedro', previous: 0 }] })).status, 400);
+      assert.equal(called, false);
     } finally { await s.close(); }
   });
   test('com permissão: devolve a análise', async () => {
     const s = await serve({ service: okService });
-    try { const r = await s.post({ report: 'abc', fallback: 'regras' }); assert.equal(r.status, 200); assert.match((await r.json()).analysis.text, /RESUMO/); } finally { await s.close(); }
+    try { const r = await s.post(validPayload); assert.equal(r.status, 200); assert.match((await r.json()).analysis.text, /RESUMO/); } finally { await s.close(); }
   });
   test('IA desligada: 503 com código, para a tela usar a análise por regras', async () => {
     const s = await serve({ service: { suggest: async () => ({}), analyzeReport: async () => { throw new AiDisabledError(); } } });
-    try { const r = await s.post({ report: 'abc', fallback: 'regras' }); assert.equal(r.status, 503); assert.equal((await r.json()).code, 'ai_disabled'); } finally { await s.close(); }
+    try { const r = await s.post(validPayload); assert.equal(r.status, 503); assert.equal((await r.json()).code, 'ai_disabled'); } finally { await s.close(); }
   });
   test('serviço: modo demonstração devolve o texto por regras sem chamar provedor', async () => {
     let called = false;
     const provider = name => ({ name, model: 'm', isAvailable: async () => { called = true; return true; }, generate: async () => 'x' });
     const svc = createCopilotService({ config: { enabled: true, demoMode: true, mode: 'auto', gemini: { enabled: false } }, providers: { ollama: provider('ollama'), gemini: provider('gemini') } });
-    const a = await svc.analyzeReport({ report: 'r', fallback: 'TEXTO POR REGRAS' });
-    assert.equal(a.provider, 'demo'); assert.equal(a.text, 'TEXTO POR REGRAS'); assert.equal(called, false);
+    const a = await svc.analyzeReport({ report: 'period=30d\\nleads: current=1', fallback: 'ANÁLISE DEMONSTRATIVA' });
+    assert.equal(a.provider, 'demo'); assert.equal(a.text, 'ANÁLISE DEMONSTRATIVA'); assert.equal(called, false);
   });
   test('serviço: IA ligada manda o relatório ao provedor com a instrução de analista', async () => {
     let seen;
