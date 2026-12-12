@@ -30,7 +30,8 @@ test('TME e TPR alertam somente para o ciclo de fila atual', () => {
   const c = conversation([], 'queue');
   const a = assignment('queue', [{ type: 'queue_entered', at: at(8), actorId: null, assignedTo: null }]);
   const alerts = calculateConversationSla(c, a, settings(), new Date(at(8, 16)));
-  assert.deepEqual(alerts.map(x => [x.indicator, x.level]), [['tme', 'breach'], ['tpr', 'breach']]);
+  assert.deepEqual(alerts.map(x => [x.indicator, x.level]), [['tme', 'breach']]);
+  assert.equal(alerts.some(x => x.indicator === 'tpr'), false, 'não há TPR antes do atendente iniciar');
 });
 
 test('TPR encerra apenas com resposta confirmada pelo CRM no ciclo atual', () => {
@@ -42,6 +43,7 @@ test('TPR encerra apenas com resposta confirmada pelo CRM no ciclo atual', () =>
   const a = assignment('in_progress', events, { lastCustomerMessageAt: at(8) });
   const beforeReply = calculateConversationSla(c, a, settings(), new Date(at(8, 6)));
   assert.ok(beforeReply.some(x => x.indicator === 'tpr'));
+  assert.equal(beforeReply.find(x => x.indicator === 'tpr')?.elapsedSeconds, 300, 'TPR começa no claim às 08:01');
   assert.ok(beforeReply.some(x => x.indicator === 'noReply'));
   // Uma mensagem fromMe isolada não é prova de envio pelo CRM.
   c.messages.push({ id: 'm2', fromMe: true, text: 'Resposta pelo celular', time: '08:07', at: at(8, 7) });
@@ -108,10 +110,16 @@ test('marcos de mensagem ignoram eventos fora de ordem e reiniciam a primeira re
   ]);
   const latest = recordCustomerMessage(recordCustomerMessage(initial, at(8, 9)), at(8, 4));
   assert.equal(latest.lastCustomerMessageAt, at(8, 9));
-  const answered = recordReply(latest, at(8, 10));
+  const automaticNotice = recordReply(latest, at(8, 2));
+  assert.equal(automaticNotice.firstReplyAt, undefined, 'aviso antes do claim não encerra a primeira resposta');
+  const claimed = { ...latest, serviceEvents: [...latest.serviceEvents, { type: 'claimed', at: at(8, 5), actorId: 'agent', assignedTo: 'agent' }] };
+  const answered = recordReply(claimed, at(8, 10));
   assert.equal(answered.firstReplyAt, at(8, 10));
   assert.equal(answered.lastReplyAt, at(8, 10));
-  const nextCycle = { ...answered, serviceEvents: [...answered.serviceEvents, { type: 'queue_entered', at: at(9), actorId: 'agent', assignedTo: null }] };
+  const nextCycle = { ...answered, serviceEvents: [...answered.serviceEvents,
+    { type: 'queue_entered', at: at(9), actorId: 'agent', assignedTo: null },
+    { type: 'claimed', at: at(9, 2), actorId: 'agent-b', assignedTo: 'agent-b' }
+  ] };
   const secondReply = recordReply(nextCycle, at(9, 3));
   assert.equal(secondReply.firstReplyAt, at(9, 3));
   assert.equal(secondReply.lastReplyAt, at(9, 3));
