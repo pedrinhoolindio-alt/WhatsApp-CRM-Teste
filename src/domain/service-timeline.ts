@@ -89,9 +89,19 @@ export function recordCustomerMessage(record: AssignmentRecord, at: string): Ass
 /** Registra resposta confirmada pelo WhatsApp pelo CRM, nunca mensagens enviadas pelo celular. */
 export function recordReply(record: AssignmentRecord, at: string): AssignmentRecord {
   if (!Number.isFinite(Date.parse(at))) throw new TypeError('Horário da resposta inválido.');
-  const cycleStart = [...(record.serviceEvents ?? [])].reverse().find(event => event.type === 'queue_entered')?.at;
-  const answeredThisCycle = record.firstReplyAt !== undefined && (!cycleStart || Date.parse(record.firstReplyAt) >= Date.parse(cycleStart));
-  return { ...record, lastReplyAt: later(record.lastReplyAt, at), ...(answeredThisCycle ? {} : { firstReplyAt: at }) };
+  const events = [...(record.serviceEvents ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const lastQueue = [...events].reverse().find(event => event.type === 'queue_entered');
+  const claim = [...events].reverse().find(event => event.type === 'claimed'
+    && (!lastQueue || Date.parse(event.at) > Date.parse(lastQueue.at)));
+  const hasHumanReplyThisCycle = claim !== undefined
+    && record.firstReplyAt !== undefined
+    && Date.parse(record.firstReplyAt) >= Date.parse(claim.at);
+  const isHumanReplyAfterClaim = claim !== undefined && Date.parse(at) >= Date.parse(claim.at);
+  return {
+    ...record,
+    lastReplyAt: later(record.lastReplyAt, at),
+    ...(hasHumanReplyThisCycle || !isHumanReplyAfterClaim ? {} : { firstReplyAt: at })
+  };
 }
 
 export function appendServiceEvent(
