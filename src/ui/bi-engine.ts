@@ -125,7 +125,7 @@ function dealDims(deal: BiDeal, at: string | null): BiRow['dims'] {
 function firstReplyCycle(c: BiConversation): { start: string; end: string; ownerId: string | null } | null {
   const events = [...(c.serviceEvents ?? [])].filter(e => ms(e.at) !== null).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const lastQueue = [...events].reverse().find(e => e.type === 'queue_entered');
-  const claim = [...events].reverse().find(e => e.type === 'claimed' && (!lastQueue || Date.parse(e.at) > Date.parse(lastQueue.at)));
+  const claim = [...events].reverse().find(e => e.type === 'claimed' && (!lastQueue || Date.parse(e.at) >= Date.parse(lastQueue.at)));
   const end = c.firstReplyAt;
   if (!claim || !end || ms(end) === null || Date.parse(end) < Date.parse(claim.at)) return null;
   return { start: claim.at, end, ownerId: claim.assignedTo ?? null };
