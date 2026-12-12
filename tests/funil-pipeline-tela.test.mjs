@@ -97,6 +97,18 @@ describe('pipeline: compatibilidade com negócios antigos', () => {
 });
 
 
+describe('dashboard comercial', () => {
+  test('exibe oportunidades, ganhos, perdas, conversão e tarefas atrasadas', () => {
+    const source = fs.readFileSync(new URL('../src/ui/CommercialDashboard.tsx', import.meta.url), 'utf8');
+    assert.match(source, /Negócios ganhos/);
+    assert.match(source, /Negócios perdidos/);
+    assert.match(source, /metrics\.lost/);
+    assert.match(source, /Conversão acumulada/);
+    assert.match(source, /Tarefas atrasadas/);
+    assert.match(source, /XCircle/);
+  });
+});
+
 describe('pipeline: etapas configuráveis', () => {
   test('aceita identificadores de etapas personalizadas e recusa formatos inválidos', () => {
     assert.equal(isDealStage('demo_agendada'), true);
