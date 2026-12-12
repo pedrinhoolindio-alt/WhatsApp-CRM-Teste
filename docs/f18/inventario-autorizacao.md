@@ -68,8 +68,18 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/kanban-migration/preview | admin (compara o Kanban antigo do navegador; não grava) | src/crm/routes/kanban-migration.ts |
 | POST | /api/kanban-migration/confirm | admin (registra a migração; idempotente); auditada (PR 6c) | src/crm/routes/kanban-migration.ts |
 | GET | /api/admin/audit | admin (consulta paginada da auditoria; recusa vira `audit.view` denied) | src/ops/audit-routes.ts |
+| GET | /api/admin/customer-wait | admin (lembrete e sugestão de encerramento por falta de resposta do cliente) | server.ts |
+| PUT | /api/admin/customer-wait | admin; validação no servidor (400 sem gravar) | server.ts |
+| GET | /api/admin/knowledge | admin (base de tipos, produtos e notas) | server.ts |
+| PUT | /api/admin/knowledge | admin; normalização no servidor | server.ts |
 | GET | /api/admin/settings | admin (horário de atendimento e limites dos alertas) | src/crm/routes/settings.ts |
 | PUT | /api/admin/settings | admin; validação no servidor (400 sem gravar); auditada `settings.update` (PR 7a) | src/crm/routes/settings.ts |
+| GET | /api/conversations/:id/photo | sessão; foto só com acesso completo à conversa, senão `url: null` | server.ts |
+| GET | /api/admin/welcome | admin (mensagem automática fora do expediente) | server.ts |
+| PUT | /api/admin/welcome | admin; texto limitado no servidor; auditada | server.ts |
+| GET | /api/reports/heatmap | sessão; `reports.view`, senão 403 | server.ts |
+| GET | /api/sla/clocks | sessão; todos com `alerts.view_all` ou admin, demais só conversas com acesso completo | server.ts |
+| POST | /api/conversations/:id/read | sessão; `canViewConversation`, senão 404 | src/crm/routes/contacts.ts |
 | GET | /api/deals | sessão; só os negócios visíveis (`canViewDeal`: os próprios, todos com `deals.view_all`) | src/crm/routes/deals.ts |
 | POST | /api/deals | sessão; `canCreateDeal`; responsável = quem cria, outra conta só com `deals.manage`; auditada `deals.create` | src/crm/routes/deals.ts |
 | PUT | /api/deals/:id | sessão; `canEditDeal` + `expectedVersion` (409); fora do alcance = 404; auditada `deals.update` | src/crm/routes/deals.ts |
