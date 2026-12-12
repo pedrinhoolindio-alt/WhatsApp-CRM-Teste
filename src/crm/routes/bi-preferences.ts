@@ -59,7 +59,7 @@ function normalize(raw: unknown): Preferences | null {
   }
   return { execIds: [...input.execIds], savedReports: input.savedReports.map(report => ({ ...report, kpis: [...report.kpis], filters: { ...report.filters } })) };
 }
-function defaults(): Preferences { return { execIds: ['leads', 'matriculas', 'conversao', 'primeira_resposta', 'atendimentos', 'tarefas_atrasadas'], savedReports: [] }; }
+function defaults(): Preferences { return { execIds: ['leads', 'matriculas', 'conversao', 'primeira_resposta', 'primeira_resposta_util', 'atendimentos', 'tarefas_atrasadas'], savedReports: [] }; }
 
 export function biPreferencesRoutes(options: { dir: string }) {
   const router = express.Router();
