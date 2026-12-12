@@ -91,7 +91,7 @@ export function CommercialDashboard({ members = [] }: { members?: Array<{ id: st
         </section>
         <section className="commercial-card">
           <div className="commercial-card-title"><div><h3>Interesse por produto/serviço</h3><p>Produtos/serviços mais procurados</p></div><BookOpen size={18}/></div>
-          {metrics.courseRows.length ? metrics.courseRows.map(item => <div className="commercial-rank" key={item.label}><span>{item.label}</span><b>{countLabel(item.count)}</b></div>) : <p className="commercial-empty">Sem cursos informados.</p>}
+          {metrics.courseRows.length ? metrics.courseRows.map(item => <div className="commercial-rank" key={item.label}><span>{item.label}</span><b>{countLabel(item.count)}</b></div>) : <p className="commercial-empty">Sem produtos/serviços informados.</p>}
         </section>
         <section className="commercial-card">
           <div className="commercial-card-title"><div><h3>Origem dos leads</h3><p>Distribuição por canal de entrada</p></div><Users size={18}/></div>
