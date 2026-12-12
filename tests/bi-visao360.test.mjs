@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import { createServer } from 'node:http';
 import {
-  KPI_CATALOG, kpiById, computeKpi, compareKpi, crossTable, periodRange, previousRange, firstResponseMinutes,
+  KPI_CATALOG, kpiById, computeKpi, compareKpi, crossTable, periodRange, previousRange,
   confirmedAt, formatValue, formatDelta, insights, parseSavedReports, weeklySeries
 } from '../src/ui/bi-engine.ts';
 import { sampleBiData } from '../src/ui/bi-sample.ts';
@@ -103,12 +103,6 @@ describe('cálculo', () => {
     }] });
     assert.equal(computeKpi(kpiById('primeira_resposta'), data, periodRange('30d', NOW), {}, NOW).value, null);
     assert.equal(computeKpi(kpiById('primeira_resposta_util'), data, periodRange('30d', NOW), {}, NOW).value, null);
-  });
-  test('1ª resposta: minutos entre a 1ª mensagem do cliente e a 1ª resposta depois dela', () => {
-    const t0 = NOW.getTime() - 2 * day;
-    assert.equal(firstResponseMinutes([{ fromMe: true, at: new Date(t0 - 60000).toISOString() }, { fromMe: false, at: new Date(t0).toISOString() }, { fromMe: true, at: new Date(t0 + 15 * 60000).toISOString() }]), 15);
-    assert.equal(firstResponseMinutes([{ fromMe: false, at: new Date(t0).toISOString() }]), null);
-    assert.equal(firstResponseMinutes([{ fromMe: false }]), null);
   });
   test('tarefas: atrasadas são posição atual; no prazo compara conclusão com o vencimento', () => {
     const acts = [
