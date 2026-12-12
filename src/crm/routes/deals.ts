@@ -25,6 +25,66 @@ import { auditDenied, beginAudit } from '../audited.js';
 import { LocalStoreReadError, readJsonStore, writeJsonAtomically } from '../stores.js';
 
 export const DEALS_FILE_VERSION = 1;
+export const PIPELINE_STAGES_FILE_VERSION = 1;
+export type PipelineStage = { id: string; label: string; outcome: 'open' | 'won' | 'lost'; active: boolean };
+export const DEFAULT_PIPELINE_STAGES: PipelineStage[] = DEAL_STAGES.map(stage => ({
+  ...stage,
+  outcome: stage.id === 'ganho' ? 'won' : stage.id === 'perdido' ? 'lost' : 'open',
+  active: true
+}));
+
+function validatePipelineStages(input: unknown): { ok: true; value: PipelineStage[] } | { ok: false; error: string } {
+  if (!Array.isArray(input) || input.length < 2 || input.length > 20) return { ok: false, error: 'O funil precisa ter entre 2 e 20 etapas ativas.' };
+  const ids = new Set<string>();
+  const labels = new Set<string>();
+  const value: PipelineStage[] = [];
+  for (const item of input) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return { ok: false, error: 'Etapa inválida.' };
+    const stage = item as Record<string, unknown>;
+    if (typeof stage.id !== 'string' || !/^[a-z][a-z0-9_]{1,39}$/.test(stage.id) || ids.has(stage.id)) return { ok: false, error: 'Identificador de etapa inválido ou repetido.' };
+    if (typeof stage.label !== 'string' || !stage.label.trim() || stage.label.trim().length > 40) return { ok: false, error: 'O nome de cada etapa deve ter de 1 a 40 caracteres.' };
+    const label = stage.label.trim();
+    const normalized = label.toLocaleLowerCase('pt-BR');
+    if (labels.has(normalized)) return { ok: false, error: 'Não pode haver etapas com nomes repetidos.' };
+    const outcome = stage.id === 'ganho' ? 'won' : stage.id === 'perdido' ? 'lost' : 'open';
+    if (stage.outcome !== undefined && stage.outcome !== outcome) return { ok: false, error: 'O tipo das etapas Ganho e Perdido não pode ser alterado.' };
+    ids.add(stage.id); labels.add(normalized);
+    value.push({ id: stage.id, label, outcome, active: true });
+  }
+  if (!ids.has('ganho') || !ids.has('perdido')) return { ok: false, error: 'As etapas Ganho e Perdido são obrigatórias e não podem ser arquivadas.' };
+  return { ok: true, value };
+}
+
+/** Configuração do funil. Etapas arquivadas ficam guardadas para preservar referências históricas. */
+export class PipelineStagesStore {
+  private stages: PipelineStage[];
+  constructor(readonly file: string) {
+    const raw = readJsonStore(file);
+    if (raw === null) { this.stages = clone(DEFAULT_PIPELINE_STAGES); return; }
+    const data = raw as Record<string, unknown>;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || data.version !== PIPELINE_STAGES_FILE_VERSION || !Array.isArray(data.stages)) {
+      throw new LocalStoreReadError(file, 'corrompido');
+    }
+    const all = data.stages as PipelineStage[];
+    const active = all.filter(stage => stage?.active === true);
+    const checked = validatePipelineStages(active);
+    if (!checked.ok || all.some(stage => !stage || typeof stage.id !== 'string' || typeof stage.label !== 'string' || !['open','won','lost'].includes(stage.outcome) || typeof stage.active !== 'boolean')) {
+      throw new LocalStoreReadError(file, 'corrompido');
+    }
+    this.stages = clone(all);
+  }
+  list(): PipelineStage[] { return clone(this.stages.filter(stage => stage.active)); }
+  all(): PipelineStage[] { return clone(this.stages); }
+  save(active: PipelineStage[]) {
+    const checked = validatePipelineStages(active);
+    if (!checked.ok) throw new Error(checked.error);
+    const next = checked.value.map(stage => ({ ...stage, active: true }));
+    const activeIds = new Set(next.map(stage => stage.id));
+    for (const old of this.stages) if (!activeIds.has(old.id)) next.push({ ...old, active: false });
+    writeJsonAtomically(this.file, { version: PIPELINE_STAGES_FILE_VERSION, stages: next });
+    this.stages = next;
+  }
+}
 /** Teto defensivo do arquivo (lista inteira em memória). Acima disso, cadastro novo = 507. */
 export const MAX_DEALS = 20_000;
 
@@ -85,8 +145,9 @@ function versionOf(value: unknown): number | null {
   return Number.isSafeInteger(value) && (value as number) >= 1 ? (value as number) : null;
 }
 
-export function dealRoutes({ store, audit, ownerExists, now = () => new Date() }: {
+export function dealRoutes({ store, pipelineStages, audit, ownerExists, now = () => new Date() }: {
   store: DealsStore;
+  pipelineStages: PipelineStagesStore;
   audit?: AuditLog;
   /** Conta ativa ou o administrador geral (lido na hora, como na transferência de conversas). */
   ownerExists: (id: string) => boolean;
@@ -123,7 +184,7 @@ export function dealRoutes({ store, audit, ownerExists, now = () => new Date() }
     res.setHeader('Cache-Control', 'no-store');
     const actor = actorOf(currentUser(req));
     const deals = store.list().filter(deal => canViewDeal(actor, deal));
-    return res.json({ deals, stages: DEAL_STAGES, origins: DEAL_ORIGINS });
+    return res.json({ deals, stages: pipelineStages.list(), origins: DEAL_ORIGINS, canManageStages: currentUser(req).role === 'admin' });
   });
 
   router.post('/api/deals', (req, res) => {
@@ -133,7 +194,7 @@ export function dealRoutes({ store, audit, ownerExists, now = () => new Date() }
     const checked = validateNewDeal(req.body);
     if (!checked.ok) return res.status(400).json({ error: checked.error });
     const stage: DealStage = req.body?.stage === undefined ? 'novo_lead' : req.body.stage;
-    if (!isDealStage(stage)) return res.status(400).json({ error: 'Etapa desconhecida.' });
+    if (!isDealStage(stage) || !pipelineStages.list().some(item => item.id === stage)) return res.status(400).json({ error: 'Etapa desconhecida ou arquivada.' });
     // Responsável: quem cria, salvo quem distribui (deals.manage), que escolhe outra conta ou ninguém.
     const requested = req.body?.ownerId === undefined ? user.id : req.body.ownerId;
     if (requested !== null && typeof requested !== 'string') return res.status(400).json({ error: 'Responsável inválido.' });
@@ -187,7 +248,7 @@ export function dealRoutes({ store, audit, ownerExists, now = () => new Date() }
     if (!deal) return;
     if (!canEditDeal(actorOf(user), deal)) return res.status(403).json({ error: 'Sua conta só vê este negócio; mover de etapa pede outra permissão.' });
     const stage = req.body?.stage;
-    if (!isDealStage(stage)) return res.status(400).json({ error: 'Etapa desconhecida.' });
+    if (!isDealStage(stage) || !pipelineStages.list().some(item => item.id === stage)) return res.status(400).json({ error: 'Etapa desconhecida ou arquivada.' });
     const expected = versionOf(req.body?.expectedVersion);
     if (expected === null) return res.status(400).json({ error: 'Informe expectedVersion.' });
     if (expected !== deal.version) return res.status(409).json({ error: 'O negócio mudou desde que você abriu. Confira e tente de novo.', code: 'stale_version', deal });
@@ -199,6 +260,38 @@ export function dealRoutes({ store, audit, ownerExists, now = () => new Date() }
     if (!step) return;
     if (!save(res, next, step, { stageBefore: deal.stage, stageAfter: stage })) return;
     return res.json({ ok: true, unchanged: false, deal: next });
+  });
+
+
+  router.put('/api/admin/pipeline-stages', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const user = currentUser(req);
+    if (user?.role !== 'admin') {
+      if (user) auditDenied(audit, user, 'pipeline_stages.update', { type: 'settings', id: 'pipeline-stages' });
+      return res.status(403).json({ error: 'Só o administrador geral pode configurar as etapas do funil.' });
+    }
+    const checked = validatePipelineStages(req.body?.stages);
+    if (!checked.ok) return res.status(400).json({ error: checked.error });
+    const nextIds = new Set(checked.value.map(stage => stage.id));
+    const occupied = store.list().filter(deal => !nextIds.has(deal.stage));
+    if (occupied.length) {
+      const ids = [...new Set(occupied.map(deal => deal.stage))];
+      return res.status(409).json({ error: 'Não é possível arquivar uma etapa que ainda contém negócios. Mova os negócios antes de arquivá-la.', occupiedStages: ids });
+    }
+    const before = pipelineStages.list();
+    if (JSON.stringify(before.map(({id,label,outcome})=>({id,label,outcome}))) === JSON.stringify(checked.value.map(({id,label,outcome})=>({id,label,outcome})))) {
+      return res.json({ ok: true, unchanged: true, stages: before });
+    }
+    const step = beginAudit(audit, res, user, { action: 'pipeline_stages.update', target: { type: 'settings', id: 'pipeline-stages' } });
+    if (!step) return;
+    try { pipelineStages.save(checked.value); }
+    catch {
+      console.error('[CRM][pipeline] Falha ao gravar data/pipeline-stages.json; nada foi alterado.');
+      step.error('save_failed');
+      return res.status(500).json({ error: 'Não foi possível salvar as etapas. Nada foi alterado.' });
+    }
+    step.ok({ stageIdsBefore: before.map(stage => stage.id), stageIdsAfter: checked.value.map(stage => stage.id) });
+    return res.json({ ok: true, unchanged: false, stages: pipelineStages.list() });
   });
 
   return router;
