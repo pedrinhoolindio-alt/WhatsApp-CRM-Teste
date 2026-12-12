@@ -1,16 +1,17 @@
 // Pipeline comercial genérico: etapas padrão independentes do segmento da empresa, com filtros,
 // quadro ou lista, cadastro, edição e troca de etapa (arrastar ou escolher). O servidor confere
 // permissão e versão em cada mudança; a tela só mostra o que ele devolve.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivitiesPanel, type Activity } from './ActivitiesPanel';
 import { Filter, LayoutGrid, List, Plus, RefreshCw, Search, X } from 'lucide-react';
 import {
   changedFields, courseOptions, EMPTY_DEAL_FORM, EMPTY_FILTERS, fieldsOf, filterDeals, formOf, groupByStage,
-  labelOf, nextStepText, nextDealTask, activityDueText, ownerLabel, type DealFilters, type DealForm, type UiDeal, type UiDealOrigin, type UiDealStage
+  labelOf, nextStepText, nextDealTask, activityDueText, activityAssigneeLabel, ownerLabel, type DealFilters, type DealForm, type UiDeal, type UiDealOrigin, type UiDealStage
 } from './deals-view';
 
 type Props = {
   user: { id: string };
+  members?: Array<{ id: string; name: string }>;
   initialDealPrefill?: { name: string; phone: string } | null;
   onInitialDealPrefillConsumed?: () => void;
 };
@@ -23,10 +24,11 @@ async function api(input: string, init: RequestInit = {}) {
   return { response, data };
 }
 
-export function DealsPipeline({ user, initialDealPrefill = null, onInitialDealPrefillConsumed }: Props) {
+export function DealsPipeline({ user, members = [], initialDealPrefill = null, onInitialDealPrefillConsumed }: Props) {
   const [deals, setDeals] = useState<UiDeal[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [activityLoadError, setActivityLoadError] = useState('');
+  const activityRequestId = useRef(0);
   const [stages, setStages] = useState<UiDealStage[]>([]);
   const [origins, setOrigins] = useState<UiDealOrigin[]>([]);
   const [loading, setLoading] = useState(true);
@@ -61,26 +63,46 @@ export function DealsPipeline({ user, initialDealPrefill = null, onInitialDealPr
 
   // A agenda continua sendo a fonte operacional: o pipeline apenas lê as tarefas
   // vinculadas aos negócios e nunca grava uma cópia em nextStep/nextStepAt.
-  useEffect(() => {
-    let active = true;
-    void api('/api/activities').then(({ response, data }) => {
-      if (!active) return;
+  // Cada leitura recebe uma sequência; respostas antigas não podem sobrescrever uma
+  // atualização mais recente feita localmente ou após recuperar o foco da tela.
+  const loadActivities = useCallback(async () => {
+    const requestId = ++activityRequestId.current;
+    try {
+      const { response, data } = await api('/api/activities', { cache: 'no-store' });
+      if (requestId !== activityRequestId.current) return;
       if (!response.ok) {
         setActivityLoadError(data.error || 'Não foi possível carregar a agenda vinculada aos negócios.');
         return;
       }
       setActivities(Array.isArray(data.activities) ? data.activities : []);
       setActivityLoadError('');
-    }).catch(() => {
-      if (active) setActivityLoadError('Falha de conexão ao carregar a agenda vinculada aos negócios.');
-    });
-    return () => { active = false; };
+    } catch {
+      if (requestId === activityRequestId.current) {
+        setActivityLoadError('Falha de conexão ao carregar a agenda vinculada aos negócios.');
+      }
+    }
   }, []);
+
+  useEffect(() => {
+    const refreshOnFocus = () => { void loadActivities(); };
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') refreshOnFocus();
+    };
+    refreshOnFocus();
+    window.addEventListener('focus', refreshOnFocus);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      activityRequestId.current += 1;
+      window.removeEventListener('focus', refreshOnFocus);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [loadActivities]);
 
   const handleActivityItemsChange = useCallback((items: Activity[]) => {
     if (editing?.mode !== 'edit') return;
     const clientKey = (editing.deal.phone || '').replace(/\D/g, '');
     if (!clientKey) return;
+    activityRequestId.current += 1;
     setActivities(previous => [...previous.filter(item => item.clientKey !== clientKey), ...items]);
     setActivityLoadError('');
   }, [editing]);
@@ -227,7 +249,7 @@ export function DealsPipeline({ user, initialDealPrefill = null, onInitialDealPr
                       <span className="deal-card-top"><span className="avatar deal-avatar">{deal.name.slice(0, 1).toUpperCase()}</span><span><b>{deal.name}</b><small>{deal.course || 'Produto/serviço não informado'}</small></span></span>
                       <span className="deal-card-tags"><i>{labelOf(origins, deal.origin)}</i><i className="owner">{ownerLabel(deal.ownerId, user.id)}</i></span>
                       {next && <span className={'deal-card-next' + (next.late ? ' late' : '')}>Combinado: {next.text}{next.late ? ' · Atrasado' : ''}</span>}
-                      {task && <span className={'deal-card-next' + (task.overdue ? ' late' : '')}>Agenda: {task.title} · {activityDueText(task.dueAt)}{task.overdue ? ' · Atrasada' : ''}</span>}
+                      {task && <span className={'deal-card-next' + (task.overdue ? ' late' : '')}>Agenda: {task.title} · {activityDueText(task.dueAt)} · Responsável: {activityAssigneeLabel(task, members, user.id)}{task.overdue ? ' · Atrasada' : ''}</span>}
                     </button>
                     <label className="deal-card-stage">Etapa
                       <select value={deal.stage} disabled={busy} onChange={e => void moveTo(deal, e.target.value)} aria-label={'Etapa de ' + deal.name}>
