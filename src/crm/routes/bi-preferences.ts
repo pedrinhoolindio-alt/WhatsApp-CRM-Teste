@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { currentUser } from '../../auth.js';
-import { kpiById, PERIODS, type BiSavedReport } from '../../ui/bi-engine.js';
+import { KPI_CATALOG, kpiById, PERIODS, type BiSavedReport } from '../../ui/bi-engine.js';
 
-const KPI_IDS = new Set(['leads', 'matriculas', 'conversao', 'qualificacao', 'abertos', 'atendimentos', 'primeira_resposta', 'aguardando', 'tarefas_concluidas', 'tarefas_prazo', 'tarefas_atrasadas']);
+const KPI_IDS = new Set(KPI_CATALOG.map(kpi => kpi.id));
 const DIMENSIONS = new Set(['owner', 'origin', 'stage', 'month', 'course']);
 const PERIOD_IDS = new Set(PERIODS.map(item => item.id));
 const FILTERS = new Set(['owner', 'origin', 'course']);
@@ -46,11 +46,12 @@ function normalize(raw: unknown): Preferences | null {
   if (Object.keys(input).some(key => key !== 'execIds' && key !== 'savedReports')) return null;
   if (!validIdList(input.execIds) || !Array.isArray(input.savedReports) || input.savedReports.length > 50) return null;
   if (!input.savedReports.every(validReport)) return null;
-  const ids = new Set<string>();
+  const reportIds = new Set<string>();
+  const reportNames = new Set<string>();
   for (const report of input.savedReports) {
     const key = report.name.trim().toLocaleLowerCase('pt-BR');
-    if (ids.has(report.id) || [...ids].includes('name:' + key)) return null;
-    ids.add(report.id); ids.add('name:' + key);
+    if (reportIds.has(report.id) || reportNames.has(key)) return null;
+    reportIds.add(report.id); reportNames.add(key);
   }
   return { execIds: [...input.execIds], savedReports: input.savedReports.map(report => ({ ...report, kpis: [...report.kpis], filters: { ...report.filters } })) };
 }
