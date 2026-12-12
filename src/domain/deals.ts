@@ -4,9 +4,8 @@
 // o negócio diz "em que ponto da matrícula este interessado está". Um negócio pode existir sem
 // conversa (lead de formulário, telefone, presencial) e pode apontar para uma conversa.
 //
-// As 7 etapas vêm do Guia de Vendas da Faculdade Senac 2027.1 (handoff, seção 3). Os campos de
-// qualificação são o mínimo da mesma seção: objetivo, curso, disponibilidade, forma de ingresso
-// e próximo passo. Nenhum valor em reais, desconto ou SLA é codificado aqui (handoff, seções 3 e 4).
+// O modelo mantém campos de qualificação opcionais para diferentes segmentos. Nenhuma etapa
+// pressupõe matrícula, curso, preço, desconto ou SLA específico de uma empresa.
 //
 // Funções puras, sem estado e sem E/S.
 
