@@ -197,6 +197,10 @@ describe('versão do status no servidor (servidor real)', () => {
     await incoming(PHONE_A, 'IN-A2', 'de novo');
     await incoming(PHONE_B, 'IN-B2', 'de novo');
     await until(async () => (await conv(owner, PN(PHONE_B))) !== undefined && (await conv(owner, PN(PHONE_A))) !== undefined);
-    assert.deepEqual([(await conv(owner, PN(PHONE_A))).statusVersion, (await conv(owner, PN(PHONE_B))).statusVersion], [3, 4]);
+    // A estava encerrada (versão 3 gravada). Ao escrever de novo, abre novo atendimento na fila,
+    // o que sobe a versão gravada para 4. B segue com a versão 4 que já tinha.
+    const reopened = await conv(owner, PN(PHONE_A));
+    assert.equal(reopened.status, 'queue');
+    assert.deepEqual([reopened.statusVersion, (await conv(owner, PN(PHONE_B))).statusVersion], [4, 4]);
   });
 });
