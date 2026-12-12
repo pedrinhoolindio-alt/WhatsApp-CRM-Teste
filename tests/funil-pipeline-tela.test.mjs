@@ -3,27 +3,29 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { changedFields, courseOptions, EMPTY_DEAL_FORM, EMPTY_FILTERS, fieldsOf, filterDeals, formOf, fromLocalInput, groupByStage, nextStepText, ownerLabel, toLocalInput } from '../src/ui/deals-view.ts';
-import { DEAL_STAGES } from '../src/domain/deals.ts';
+import { DEAL_STAGES, normalizeLegacyStage } from '../src/domain/deals.ts';
 
 const deal = (over = {}) => ({
   id: 'd_' + Math.random().toString(36).slice(2, 12), name: 'Ana Souza', phone: '5585999990001', email: 'ana@exemplo.test', course: 'Gastronomia',
   origin: 'whatsapp', campaign: null, objective: null, availability: null, admissionType: null, nextStep: null, nextStepAt: null,
-  conversationId: null, stage: 'lead_recebido', ownerId: 'lia', version: 1, createdAt: '2026-12-10T10:00:00.000Z', updatedAt: '2026-12-10T10:00:00.000Z',
-  stageHistory: [{ stage: 'lead_recebido', at: '2026-12-10T10:00:00.000Z', by: 'lia' }], ...over
+  conversationId: null, stage: 'novo_lead', ownerId: 'lia', version: 1, createdAt: '2026-12-10T10:00:00.000Z', updatedAt: '2026-12-10T10:00:00.000Z',
+  stageHistory: [{ stage: 'novo_lead', at: '2026-12-10T10:00:00.000Z', by: 'lia' }], ...over
 });
 
 describe('pipeline: agrupar e filtrar', () => {
-  test('7 colunas na ordem do funil, mais recente primeiro', () => {
+  test('8 etapas comerciais genéricas na ordem do funil, mais recente primeiro', () => {
     const a = deal({ updatedAt: '2026-12-10T10:00:00.000Z' });
     const b = deal({ name: 'Bruno', updatedAt: '2026-12-10T12:00:00.000Z' });
-    const c = deal({ name: 'Caio', stage: 'matricula_confirmada' });
+    const c = deal({ name: 'Caio', stage: 'ganho' });
     const columns = groupByStage([a, b, c], DEAL_STAGES);
     assert.deepEqual(columns.map(col => col.stage.label), DEAL_STAGES.map(s => s.label));
+    assert.equal(columns.length, 8);
     assert.deepEqual(columns[0].deals.map(d => d.name), ['Bruno', 'Ana Souza']);
     assert.deepEqual(columns[6].deals.map(d => d.name), ['Caio']);
+    assert.deepEqual(columns[7].deals.map(d => d.name), []);
   });
 
-  test('busca sem acento e por telefone; filtros de responsável, origem e curso', () => {
+  test('busca sem acento e por telefone; filtros de responsável, origem e produto/serviço', () => {
     const list = [deal(), deal({ name: 'João', course: 'Moda', origin: 'site', ownerId: null, phone: '5585988887777' }), deal({ name: 'Bia', ownerId: 'outra', course: 'gastronomia' })];
     assert.deepEqual(filterDeals(list, { ...EMPTY_FILTERS, text: 'joao' }, 'lia').map(d => d.name), ['João']);
     assert.deepEqual(filterDeals(list, { ...EMPTY_FILTERS, text: '8888' }, 'lia').map(d => d.name), ['João']);
@@ -77,5 +79,19 @@ describe('pipeline: formulário', () => {
     const app = fs.readFileSync('src/App.tsx', 'utf8');
     assert.match(app, /activeModule === 'businesses' \? <DealsPipeline user=\{user\}\/>/);
     assert.match(app, /activeModule === 'kanban' \? <section className="kanban-page">/);
+  });
+});
+
+
+describe('pipeline: compatibilidade com negócios antigos', () => {
+  test('converte etapas antigas para equivalentes comerciais genéricos', () => {
+    assert.equal(normalizeLegacyStage('lead_recebido'), 'novo_lead');
+    assert.equal(normalizeLegacyStage('contato_realizado'), 'contato_inicial');
+    assert.equal(normalizeLegacyStage('interesse_qualificado'), 'qualificacao');
+    assert.equal(normalizeLegacyStage('inscricao_iniciada'), 'proposta');
+    assert.equal(normalizeLegacyStage('inscricao_concluida'), 'negociacao');
+    assert.equal(normalizeLegacyStage('selecao_aprovacao'), 'decisao');
+    assert.equal(normalizeLegacyStage('matricula_confirmada'), 'ganho');
+    assert.equal(normalizeLegacyStage('perdido'), 'perdido');
   });
 });

@@ -1,25 +1,25 @@
-// Negócios (leads) do funil comercial do Senac: PR 2 do plano do novo layout (10/12/2026).
+// Negócios e oportunidades do funil comercial genérico. As etapas padrão podem evoluir sem depender do segmento da empresa.
 //
 // O negócio é separado do status do atendimento: a conversa diz "quem está atendendo agora";
 // o negócio diz "em que ponto da matrícula este interessado está". Um negócio pode existir sem
 // conversa (lead de formulário, telefone, presencial) e pode apontar para uma conversa.
 //
-// As 7 etapas vêm do Guia de Vendas da Faculdade Senac 2027.1 (handoff, seção 3). Os campos de
-// qualificação são o mínimo da mesma seção: objetivo, curso, disponibilidade, forma de ingresso
-// e próximo passo. Nenhum valor em reais, desconto ou SLA é codificado aqui (handoff, seções 3 e 4).
+// O modelo mantém campos de qualificação opcionais para diferentes segmentos. Nenhuma etapa
+// pressupõe matrícula, curso, preço, desconto ou SLA específico de uma empresa.
 //
 // Funções puras, sem estado e sem E/S.
 
 export const DEAL_STAGES = [
-  { id: 'lead_recebido', label: 'Lead recebido' },
-  { id: 'contato_realizado', label: 'Contato realizado' },
-  { id: 'interesse_qualificado', label: 'Interesse qualificado' },
-  { id: 'inscricao_iniciada', label: 'Inscrição iniciada' },
-  { id: 'inscricao_concluida', label: 'Inscrição concluída' },
-  { id: 'selecao_aprovacao', label: 'Seleção/aprovação' },
-  { id: 'matricula_confirmada', label: 'Matrícula confirmada' }
+  { id: 'novo_lead', label: 'Novo lead' },
+  { id: 'contato_inicial', label: 'Contato inicial' },
+  { id: 'qualificacao', label: 'Qualificação' },
+  { id: 'proposta', label: 'Proposta enviada' },
+  { id: 'negociacao', label: 'Em negociação' },
+  { id: 'decisao', label: 'Aguardando decisão' },
+  { id: 'ganho', label: 'Ganho' },
+  { id: 'perdido', label: 'Perdido' }
 ] as const;
-export type DealStage = (typeof DEAL_STAGES)[number]['id'];
+export type DealStage = (typeof DEAL_STAGES)[number]['id'] | 'lead_recebido' | 'contato_realizado' | 'interesse_qualificado' | 'inscricao_iniciada' | 'inscricao_concluida' | 'selecao_aprovacao' | 'matricula_confirmada';
 
 /** Canais de origem previstos no handoff (seção 3). */
 export const DEAL_ORIGINS = [
@@ -35,7 +35,21 @@ export const DEAL_ORIGINS = [
 ] as const;
 export type DealOrigin = (typeof DEAL_ORIGINS)[number]['id'];
 
-const STAGE_IDS: ReadonlySet<string> = new Set(DEAL_STAGES.map(stage => stage.id));
+const LEGACY_STAGE_MAP: Readonly<Record<string, (typeof DEAL_STAGES)[number]['id']>> = Object.freeze({
+  lead_recebido: 'novo_lead',
+  contato_realizado: 'contato_inicial',
+  interesse_qualificado: 'qualificacao',
+  inscricao_iniciada: 'proposta',
+  inscricao_concluida: 'negociacao',
+  selecao_aprovacao: 'decisao',
+  matricula_confirmada: 'ganho'
+});
+const STAGE_IDS: ReadonlySet<string> = new Set([...DEAL_STAGES.map(stage => stage.id), ...Object.keys(LEGACY_STAGE_MAP)]);
+
+/** Converte etapas antigas para o funil genérico sem descartar o histórico de movimentações. */
+export function normalizeLegacyStage(stage: string): (typeof DEAL_STAGES)[number]['id'] {
+  return LEGACY_STAGE_MAP[stage] ?? stage as (typeof DEAL_STAGES)[number]['id'];
+}
 const ORIGIN_IDS: ReadonlySet<string> = new Set(DEAL_ORIGINS.map(origin => origin.id));
 
 export function isDealStage(value: unknown): value is DealStage {
@@ -88,7 +102,7 @@ const LIMITS: Readonly<Record<Exclude<keyof DealFields, 'origin' | 'nextStepAt'>
 });
 
 const LABELS: Readonly<Record<keyof DealFields, string>> = Object.freeze({
-  name: 'Nome', phone: 'Telefone', email: 'E-mail', course: 'Curso de interesse', origin: 'Origem',
+  name: 'Nome', phone: 'Telefone', email: 'E-mail', course: 'Produto/serviço de interesse', origin: 'Origem',
   campaign: 'Campanha', objective: 'Objetivo', availability: 'Disponibilidade', admissionType: 'Forma de ingresso',
   nextStep: 'Próximo passo', nextStepAt: 'Data do próximo passo', conversationId: 'Conversa'
 });

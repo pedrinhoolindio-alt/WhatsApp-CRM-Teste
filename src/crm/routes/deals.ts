@@ -1,4 +1,4 @@
-// Negócios (leads) do funil comercial do Senac: PR 2 do plano do novo layout (10/12/2026).
+// Negócios e oportunidades do funil comercial genérico.
 //
 // - Dados em data/deals.json, com as regras de arquivo dos outros stores: falha fechada
 //   (arquivo ilegível ou fora do schema impede a partida), schema versionado, gravação
@@ -16,7 +16,7 @@ import express from 'express';
 import { currentUser, type CrmUser } from '../../auth.js';
 import { canCreateDeal, canEditDeal, canSetDealOwner, canViewDeal } from '../../domain/access-contract.js';
 import {
-  changedDealFields, DEAL_ORIGINS, DEAL_STAGES, isDealStage, isStoredDeal, validateDealPatch, validateNewDeal,
+  changedDealFields, DEAL_ORIGINS, DEAL_STAGES, isDealStage, isStoredDeal, normalizeLegacyStage, validateDealPatch, validateNewDeal,
   type Deal, type DealStage
 } from '../../domain/deals.js';
 import type { AuditLog } from '../../ops/audit-log.js';
@@ -45,7 +45,11 @@ export function readDealsFile(file: string): Deal[] {
     if (!isStoredDeal(deal) || ids.has(deal.id)) throw new LocalStoreReadError(file, 'corrompido');
     ids.add(deal.id);
   }
-  return data.deals as Deal[];
+  return (data.deals as Deal[]).map(deal => {
+    const stage = normalizeLegacyStage(deal.stage);
+    const stageHistory = deal.stageHistory.map(item => ({ ...item, stage: normalizeLegacyStage(item.stage) }));
+    return { ...deal, stage, stageHistory } as Deal;
+  });
 }
 
 /** Negócios em memória, lidos na partida (falha fechada) e gravados só por aqui. */
@@ -128,7 +132,7 @@ export function dealRoutes({ store, audit, ownerExists, now = () => new Date() }
     if (!canCreateDeal(actor)) return res.status(403).json({ error: 'Sua conta não cadastra negócios.' });
     const checked = validateNewDeal(req.body);
     if (!checked.ok) return res.status(400).json({ error: checked.error });
-    const stage: DealStage = req.body?.stage === undefined ? 'lead_recebido' : req.body.stage;
+    const stage: DealStage = req.body?.stage === undefined ? 'novo_lead' : req.body.stage;
     if (!isDealStage(stage)) return res.status(400).json({ error: 'Etapa desconhecida.' });
     // Responsável: quem cria, salvo quem distribui (deals.manage), que escolhe outra conta ou ninguém.
     const requested = req.body?.ownerId === undefined ? user.id : req.body.ownerId;
