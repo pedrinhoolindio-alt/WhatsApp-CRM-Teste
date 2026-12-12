@@ -495,7 +495,7 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
           <button type="button" className="bi-link" onClick={() => openReport(r)}>{r.name}</button>
           <small>{r.kpis.length} KPIs · por {DIMENSIONS.find(d => d.id === r.dim)?.label.toLowerCase()}</small>
           <button type="button" className="bi-icon-btn" aria-label={`Excluir relatório ${r.name}`} onClick={() => setSaved(list => list.filter(x => x.id !== r.id))}><Trash2 size={15}/></button>
-        </li>)}</ul><p className="bi-footnote">Salvos só neste navegador, para sua conta. Ao abrir, os números são recalculados com os dados de agora.</p></div>}
+        </li>)}</ul><p className="bi-footnote">Salvos na sua conta. Ao abrir, os números são recalculados com os dados de agora.</p></div>}
       </aside>
       <section className="bi-card bi-result" aria-label="Resultado do relatório">
         <div className="bi-card-title"><h3>{reportName.trim() || 'Relatório personalizado'}</h3><small>{periodLabel} · {filterText} · por {dimLabel.toLowerCase()}</small></div>
