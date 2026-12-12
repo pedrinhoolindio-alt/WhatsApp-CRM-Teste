@@ -54,22 +54,41 @@ export function clientTimeline(deals: readonly UiDeal[], stages: readonly UiDeal
 /** Junta notas, atualizações/conclusões de atividades e mudanças do funil numa única linha do tempo. */
 export function activityTimeline(items: readonly Activity[], dealName: (id: string | null) => string, person: (id: string | null) => string): TimelineItem[] {
   const out: TimelineItem[] = [];
+  const fieldLabel: Record<string, string> = {
+    title: 'título', body: 'descrição', dueAt: 'prazo', assigneeId: 'responsável', done: 'status'
+  };
   for (const item of items) {
     const base = { dealId: item.dealId, dealName: dealName(item.dealId) };
-    if (item.kind === 'note') {
-      out.push({ ...base, at: item.createdAt, kind: 'note', text: `Nota: ${item.title}`, detail: item.body, who: person(item.createdBy) });
-      if (item.updatedAt > item.createdAt) {
-        out.push({ ...base, at: item.updatedAt, kind: 'updated', text: `Nota atualizada: ${item.title}`, detail: 'Exibindo a última atualização registrada.' });
-      }
-      continue;
+    out.push({
+      ...base, at: item.createdAt, kind: item.kind === 'note' ? 'note' : 'task',
+      text: item.kind === 'note' ? `Nota: ${item.title}` : `Tarefa criada: ${item.title}`,
+      ...(item.kind === 'note' && item.body ? { detail: item.body } : {}),
+      who: item.kind === 'note' ? person(item.createdBy) : `${person(item.createdBy)} → ${person(item.assigneeId)}`
+    });
+    const history = item.history ?? [];
+    for (const change of history) {
+      const fields = change.fields.map(field => fieldLabel[field] ?? field).join(', ');
+      const text = change.action === 'completed' ? `Tarefa concluída: ${item.title}`
+        : change.action === 'reopened' ? `Tarefa reaberta: ${item.title}`
+        : `${item.kind === 'note' ? 'Nota' : 'Tarefa'} atualizada: ${item.title}`;
+      out.push({
+        ...base, at: change.at,
+        kind: change.action === 'completed' ? 'done' : 'updated',
+        text, detail: change.action === 'updated' ? `Campos alterados: ${fields}.` : undefined,
+        who: person(change.actorId)
+      });
     }
-    out.push({ ...base, at: item.createdAt, kind: 'task', text: `Tarefa criada: ${item.title}`, who: `${person(item.createdBy)} → ${person(item.assigneeId)}` });
-    const updatedAfterCreation = item.updatedAt > item.createdAt;
-    const updatedSeparatelyFromCompletion = !item.doneAt || Date.parse(item.updatedAt) - Date.parse(item.doneAt) > 1000;
-    if (updatedAfterCreation && updatedSeparatelyFromCompletion) {
-      out.push({ ...base, at: item.updatedAt, kind: 'updated', text: `Tarefa atualizada: ${item.title}`, detail: 'Exibindo a última atualização registrada.' });
+    // Compatibilidade: atividades antigas não possuem histórico detalhado.
+    if (history.length === 0 && item.updatedAt > item.createdAt && (!item.doneAt || item.updatedAt !== item.doneAt)) {
+      out.push({
+        ...base, at: item.updatedAt, kind: 'updated',
+        text: `${item.kind === 'note' ? 'Nota' : 'Tarefa'} atualizada: ${item.title}`,
+        detail: 'Atualização anterior à ativação do histórico detalhado; autor e campos não disponíveis.'
+      });
     }
-    if (item.doneAt) out.push({ ...base, at: item.doneAt, kind: 'done', text: `Tarefa concluída: ${item.title}`, who: person(item.doneBy) });
+    if (item.kind === 'task' && item.doneAt && !history.some(change => change.action === 'completed' && change.at === item.doneAt)) {
+      out.push({ ...base, at: item.doneAt, kind: 'done', text: `Tarefa concluída: ${item.title}`, who: person(item.doneBy) });
+    }
   }
   return out;
 }
