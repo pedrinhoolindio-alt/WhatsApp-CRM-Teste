@@ -1171,6 +1171,30 @@ function recordHeat(conversationId: string, text: string) {
 }
 app.use(copilotRoutes({ conversations, access: conversationAccess, service: copilotService, onAnalysis: recordHeat, canViewReports: user => canViewReports(actorOf(user)) }));
 // Mapa de calor: atendimentos encerrados agrupados pela etapa em que pararam e pelo motivo.
+app.post('/api/reports/export', (req, res) => {
+  const user = currentUser(req);
+  if (!user) return res.status(401).json({ error: 'Não autenticado.' });
+  if (!canViewReports(actorOf(user))) {
+    auditDenied(auditLog, user, 'reports.export', { type: 'report', id: 'visao360' });
+    return res.status(403).json({ error: 'Sua conta não pode exportar relatórios.' });
+  }
+  const format = req.body?.format;
+  const period = req.body?.period;
+  const kpiCount = req.body?.kpiCount;
+  if (format !== 'pdf' || !['7d', '30d', '90d', 'mes', 'ano', 'tudo'].includes(period) ||
+      !Number.isInteger(kpiCount) || kpiCount < 1 || kpiCount > 20 ||
+      Object.keys(req.body || {}).some(key => !['format', 'period', 'kpiCount'].includes(key))) {
+    return res.status(400).json({ error: 'Solicitação de exportação inválida.' });
+  }
+  const step = beginAudit(auditLog, res, user, {
+    action: 'reports.export',
+    target: { type: 'report', id: 'visao360' },
+    details: { format, period, kpiCount }
+  });
+  if (!step) return;
+  step.ok();
+  return res.json({ ok: true });
+});
 app.get('/api/reports/heatmap', (req, res) => {
   if (!canViewReports(actorOf(currentUser(req)))) return res.status(403).json({ error: 'Sua conta não vê relatórios.' });
   const cells: Record<string, Record<string, number>> = {};

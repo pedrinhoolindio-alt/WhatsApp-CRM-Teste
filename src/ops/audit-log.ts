@@ -17,7 +17,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export type AuditActor = { id: string; kind: 'admin' | 'user' };
-export type AuditTarget = { type: 'account' | 'conversation' | 'whatsapp' | 'session' | 'media' | 'contact' | 'settings' | 'deal' | 'activity'; id: string };
+export type AuditTarget = { type: 'account' | 'conversation' | 'whatsapp' | 'session' | 'media' | 'contact' | 'settings' | 'deal' | 'activity' | 'report'; id: string };
 export type AuditResult = 'pending' | 'ok' | 'denied' | 'error' | 'unknown';
 
 /** Ações conhecidas. Ação fora da lista é erro de programação. */
@@ -59,12 +59,14 @@ export const AUDIT_ACTIONS = [
   'activities.create',
   'activities.update',
   'activities.delete',
-  'activities.cadence'
+  'activities.cadence',
+  // BI da Visão 360: solicitação de exportação/geração de PDF.
+  'reports.export'
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 /** Campos de detalhe permitidos. Qualquer outro é descartado antes de gravar. */
-const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched', 'characters', 'changed', 'stageBefore', 'stageAfter', 'ownerBefore', 'ownerAfter', 'done']);
+const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched', 'characters', 'changed', 'stageBefore', 'stageAfter', 'ownerBefore', 'ownerAfter', 'done', 'format', 'period', 'kpiCount']);
 
 export type AuditEvent = {
   id: string;
