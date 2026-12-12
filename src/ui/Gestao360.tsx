@@ -29,7 +29,7 @@ type Props = {
 
 const EXEC_KEY = 'pulse.bi.exec.v1';
 const REPORTS_KEY = 'pulse.bi.reports.v1';
-const DEFAULT_EXEC = ['leads', 'matriculas', 'conversao', 'primeira_resposta', 'atendimentos', 'tarefas_atrasadas'];
+const DEFAULT_EXEC = ['leads', 'matriculas', 'conversao', 'primeira_resposta', 'primeira_resposta_util', 'atendimentos', 'tarefas_atrasadas'];
 const DEFAULT_BI = ['leads', 'matriculas', 'conversao'];
 const PERIOD_SHORT: Record<BiPeriod, string> = { '7d': '7 dias', '30d': '30 dias', '90d': '90 dias', mes: 'Este mês', ano: 'Este ano', tudo: 'Tudo' };
 
@@ -54,6 +54,7 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   const [period, setPeriod] = useState<BiPeriod>('30d');
   const [filters, setFilters] = useState<BiFilters>({});
   const [remote, setRemote] = useState<Pick<BiData, 'deals' | 'activities' | 'stages' | 'origins'>>({ deals: [], activities: [], stages: [], origins: [] });
+  const [slaContext, setSlaContext] = useState<{ settings: NonNullable<BiData['slaSettings']>; assignments: Array<{ conversationId: string; assignedTo: string | null; serviceEvents: NonNullable<ConversationLike['serviceEvents']>; firstReplyAt: string | null }> } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [loadedAt, setLoadedAt] = useState<Date>(new Date());
@@ -77,7 +78,8 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   async function load() {
     setLoading(true); setError('');
     try {
-      const [dealData, activityData] = await Promise.all([readJson('/api/deals'), readJson('/api/activities')]);
+      const [dealData, activityData, slaData] = await Promise.all([readJson('/api/deals'), readJson('/api/activities'), readJson('/api/bi/sla-context')]);
+      setSlaContext(slaData?.settings && Array.isArray(slaData.assignments) ? slaData : null);
       setRemote({
         deals: Array.isArray(dealData.deals) ? dealData.deals : [],
         stages: Array.isArray(dealData.stages) ? dealData.stages : [],
@@ -108,8 +110,13 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
 
   const now = useMemo(() => new Date(), [loadedAt, useSample, period]);
   const data: BiData = useMemo(() => useSample ? sampleBiData(now) : {
-    ...remote, members, conversations
-  }, [useSample, remote, members, conversations, now]);
+    ...remote, members,
+    conversations: conversations.map(c => {
+      const assignment = slaContext?.assignments.find(item => item.conversationId === c.id);
+      return assignment ? { ...c, assignedTo: assignment.assignedTo, serviceEvents: assignment.serviceEvents, firstReplyAt: assignment.firstReplyAt } : c;
+    }),
+    slaSettings: slaContext?.settings
+  }, [useSample, remote, members, conversations, slaContext, now]);
   const range = useMemo(() => periodRange(period, now), [period, now]);
   const periodLabel = PERIODS.find(p => p.id === period)?.label ?? period;
   const execKpis = execIds.map(id => kpiById(id)!).filter(Boolean);
