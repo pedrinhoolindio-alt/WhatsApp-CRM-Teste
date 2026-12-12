@@ -78,7 +78,8 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   async function load() {
     setLoading(true); setError('');
     try {
-      const [dealData, activityData, slaData] = await Promise.all([readJson('/api/deals'), readJson('/api/activities'), readJson('/api/bi/sla-context')]);
+      // O contexto SLA só alimenta os KPIs de 1ª resposta: se falhar, o restante do BI continua disponível.
+      const [dealData, activityData, slaData] = await Promise.all([readJson('/api/deals'), readJson('/api/activities'), readJson('/api/bi/sla-context').catch(() => null)]);
       setSlaContext(slaData?.settings && Array.isArray(slaData.assignments) ? slaData : null);
       setRemote({
         deals: Array.isArray(dealData.deals) ? dealData.deals : [],
@@ -109,14 +110,15 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   }, [printing]);
 
   const now = useMemo(() => new Date(), [loadedAt, useSample, period]);
+  const slaById = useMemo(() => new Map((slaContext?.assignments ?? []).map(item => [item.conversationId, item] as const)), [slaContext]);
   const data: BiData = useMemo(() => useSample ? sampleBiData(now) : {
     ...remote, members,
     conversations: conversations.map(c => {
-      const assignment = slaContext?.assignments.find(item => item.conversationId === c.id);
+      const assignment = slaById.get(c.id);
       return assignment ? { ...c, assignedTo: assignment.assignedTo, serviceEvents: assignment.serviceEvents, firstReplyAt: assignment.firstReplyAt } : c;
     }),
     slaSettings: slaContext?.settings
-  }, [useSample, remote, members, conversations, slaContext, now]);
+  }, [useSample, remote, members, conversations, slaById, slaContext, now]);
   const range = useMemo(() => periodRange(period, now), [period, now]);
   const periodLabel = PERIODS.find(p => p.id === period)?.label ?? period;
   const execKpis = execIds.map(id => kpiById(id)!).filter(Boolean);
