@@ -151,7 +151,8 @@ describe('rota de análise por IA do relatório', () => {
     const post = body => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { post, close: () => new Promise(r => server.close(r)) };
   }
-  const validPayload = { period: '30d', metrics: [{ id: 'leads', current: 12, previous: 8, numerator: null, denominator: null }] };\n  const okService = { suggest: async () => ({}), analyzeReport: async input => ({ text: 'RESUMO: ok ' + input.report.length, provider: 'ollama', model: 'm', createdAt: NOW.toISOString() }) };
+  const validPayload = { period: '30d', metrics: [{ id: 'leads', current: 12, previous: 8, numerator: null, denominator: null }] };
+  const okService = { suggest: async () => ({}), analyzeReport: async input => ({ text: 'RESUMO: ok ' + input.report.length, provider: 'ollama', model: 'm', createdAt: NOW.toISOString() }) };
 
   test('sem reports.view: 403 e o provedor não é chamado', async () => {
     let called = false;
