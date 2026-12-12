@@ -414,7 +414,7 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'GET /api/reports/heatmap': { access: 'scoped', rule: 'reports.view, senão 403' },
   'GET /api/sla/clocks': { access: 'scoped', rule: 'admin ou alerts.view_all vê todos; demais só conversas com acesso full' },
   'POST /api/conversations/:id/read': { access: 'scoped', rule: 'canViewConversation, senão 404' },
-  'GET /api/bi/sla-context': { access: 'scoped', rule: 'expediente e marcos SLA só das conversas com acesso full; sem conteúdo, telefone ou ids de atores' },
+  'GET /api/bi/sla-context': { access: 'scoped', rule: 'expediente e marcos SLA só das conversas com acesso full; sem conteúdo/telefone; expõe apenas o id do atendente no evento claimed para atribuição histórica do KPI' },
   'GET /api/deals': { access: 'scoped', rule: 'canViewDeal: os próprios; todos com deals.view_all' },
   'POST /api/deals': { access: 'scoped', rule: 'canCreateDeal; responsável = quem cria, ou outra conta ativa com deals.manage' },
   'PUT /api/deals/:id': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); fora do alcance = 404; troca de responsável exige deals.manage' },
