@@ -160,9 +160,11 @@ export function isStoredActivity(value: unknown): value is Activity {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
     const change = entry as Record<string, unknown>;
     return iso(change.at) && typeof change.actorId === 'string' && change.actorId.length > 0 && change.actorId.length <= 128
-      && Array.isArray(change.fields) && change.fields.length <= 4
+      && Array.isArray(change.fields) && change.fields.length >= 1 && change.fields.length <= 4
       && change.fields.every(field => typeof field === 'string' && ['title', 'body', 'dueAt', 'assigneeId', 'done'].includes(field))
-      && ['updated', 'completed', 'reopened'].includes(String(change.action));
+      && (change.action === 'updated'
+        ? !change.fields.includes('done')
+        : item.kind === 'task' && change.fields.includes('done') && (change.action === 'completed' || change.action === 'reopened'));
   }));
   return historyValid && typeof item.id === 'string' && /^a_[A-Za-z0-9_-]{8,40}$/.test(item.id)
     && isClientKey(item.clientKey)
