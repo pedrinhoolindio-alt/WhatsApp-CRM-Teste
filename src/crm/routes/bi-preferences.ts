@@ -94,7 +94,7 @@ export function biPreferencesRoutes(options: { dir: string }) {
   router.get('/api/bi/preferences', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const file = fileFor(currentUser(req).id);
-    try { return res.json({ preferences: read(file) }); }
+    try { return res.json({ preferences: read(file), stored: fs.existsSync(file) }); }
     catch {
       console.error('[CRM][BI] Preferências salvas inválidas ou indisponíveis.');
       return res.status(503).json({ error: 'Não foi possível carregar as preferências do BI.' });
