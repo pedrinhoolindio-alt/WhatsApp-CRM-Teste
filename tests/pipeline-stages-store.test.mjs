@@ -73,7 +73,7 @@ test('auditoria: registra a configuração das etapas e preserva os IDs alterado
       details: { stageIdsBefore: ['novo_lead', 'ganho', 'perdido'], stageIdsAfter: ['entrada', 'ganho', 'perdido'] }
     });
     const file = audit.fileFor(new Date('2026-12-12T17:00:00.000Z'));
-    const events = fs.readFileSync(file, 'utf8').trim().split('\\n').map(line => JSON.parse(line));
+    const events = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
     assert.deepEqual(events.map(event => [event.action, event.phase, event.result]), [
       ['pipeline_stages.update', 'intent', 'pending'],
       ['pipeline_stages.update', 'outcome', 'ok']
