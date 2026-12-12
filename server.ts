@@ -57,6 +57,7 @@ import { DealsStore, dealRoutes } from './src/crm/routes/deals.js';
 import { validateNewDeal } from './src/domain/deals.js';
 import { randomBytes } from 'node:crypto';
 import { ActivitiesStore, activityRoutes } from './src/crm/routes/activities.js';
+import { biPreferencesRoutes } from './src/crm/routes/bi-preferences.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canViewReports, has } from './src/domain/access-contract.js';
 import { canAssign, canViewAllContacts } from './src/domain/access-contract.js';
@@ -1140,6 +1141,8 @@ function clientVisible(user: CrmUser, clientKey: string): boolean {
   return [...conversations.values()].some(conversation => canViewConversation(user, conversation) && (conversation.id === clientKey || sameClient(clientKey, conversation.phone)));
 }
 app.use(activityRoutes({ store: activitiesStore, deals: dealsStore, audit: auditLog, clientVisible, accountActive: id => assignableUser(id) !== null }));
+// Preferências do Meu BI: arquivo privado e isolado por usuário autenticado.
+app.use(biPreferencesRoutes({ dir: path.join(DATA_DIR, 'bi-preferences') }));
 app.use(conversationRoutes({ onAssigned: (id, userId) => ensureDealForConversation(id, userId), conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access: conversationAccess, assignableUser, audit: auditLog }));
 
 const aiConfig = readAiConfig(process.env);
