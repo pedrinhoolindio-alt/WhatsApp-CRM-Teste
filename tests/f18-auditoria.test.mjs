@@ -244,6 +244,19 @@ describe('F1.8 PR 5 — auditoria em operação (servidor real)', () => {
     assert.deepEqual(outcome.actor, { id: 'owner', kind: 'admin' });
   });
 
+  test('exportação PDF do BI registra intenção e resultado sem dados do relatório', async () => {
+    const res = await call(people.owner, 'POST', '/api/reports/export', { format: 'pdf', period: '30d', kpiCount: 3 });
+    assert.equal(res.status, 200);
+    const { intent, outcome } = lastPair(srv.dataDir, 'reports.export');
+    assert.ok(intent);
+    assert.equal(outcome.result, 'ok');
+    assert.deepEqual(intent.target, { type: 'report', id: 'visao360' });
+    assert.deepEqual(outcome.details, { format: 'pdf', period: '30d', kpiCount: 3 });
+    assert.equal((await call(people.ana, 'POST', '/api/reports/export', { format: 'pdf', period: '30d', kpiCount: 3 })).status, 403);
+    const denied = auditLines(srv.dataDir).filter(e => e.action === 'access.denied').at(-1);
+    assert.equal(denied.details.route, 'reports.export');
+  });
+
   test('toda intenção gravada tem resultado', () => {
     const events = auditLines(srv.dataDir);
     const outcomes = new Set(events.filter(e => e.phase === 'outcome').map(e => e.requestId));
