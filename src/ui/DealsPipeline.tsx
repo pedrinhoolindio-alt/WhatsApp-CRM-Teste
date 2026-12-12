@@ -273,7 +273,7 @@ export function DealsPipeline({ user, members = [], initialDealPrefill = null, o
                 <td><span className="deal-stage-pill">{labelOf(stages, deal.stage)}</span></td>
                 <td>{labelOf(origins, deal.origin)}</td>
                 <td>{ownerLabel(deal.ownerId, user.id)}</td>
-                <td className={next?.late || task?.overdue ? 'late' : ''}>{next && <div>Combinado: {next.text}{next.late ? ' · Atrasado' : ''}</div>}{task && <div>Agenda: {task.title} · {activityDueText(task.dueAt)}{task.overdue ? ' · Atrasada' : ''}</div>}{!next && !task ? '—' : null}</td>
+                <td className={next?.late || task?.overdue ? 'late' : ''}>{next && <div>Combinado: {next.text}{next.late ? ' · Atrasado' : ''}</div>}{task && <div>Agenda: {task.title} · {activityDueText(task.dueAt)} · Responsável: {activityAssigneeLabel(task, members, user.id)}{task.overdue ? ' · Atrasada' : ''}</div>}{!next && !task ? '—' : null}</td>
               </tr>); })}</tbody>
           </table>
           {visible.length === 0 && <div className="deals-empty">{deals.length ? 'Nenhum negócio com esses filtros.' : 'Nenhum negócio cadastrado ainda.'}</div>}
