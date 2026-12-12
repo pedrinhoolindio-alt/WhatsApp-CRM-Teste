@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, BookOpen, CheckCircle2, Clock3, RefreshCw, TrendingUp, Users } from 'lucide-react';
+import { AlertTriangle, BookOpen, CheckCircle2, Clock3, RefreshCw, TrendingUp, Users, XCircle } from 'lucide-react';
 
 type Deal = {
   id: string; name: string; course: string | null; origin: string; stage: string;
@@ -80,6 +80,7 @@ export function CommercialDashboard({ members = [] }: { members?: Array<{ id: st
       <div className="commercial-kpis">
         <article><span><Users size={17}/> Oportunidades no funil</span><strong>{countLabel(deals.length)}</strong><small>{countLabel(metrics.open)} em andamento</small></article>
         <article><span><CheckCircle2 size={17}/> Negócios ganhos</span><strong>{countLabel(metrics.confirmed)}</strong><small>{metrics.conversion.toLocaleString('pt-BR',{maximumFractionDigits:1})}% dos negócios encerrados</small></article>
+        <article><span><XCircle size={17}/> Negócios perdidos</span><strong>{countLabel(metrics.lost)}</strong><small>{(metrics.confirmed + metrics.lost ? (metrics.lost / (metrics.confirmed + metrics.lost) * 100) : 0).toLocaleString('pt-BR',{maximumFractionDigits:1})}% dos negócios encerrados</small></article>
         <article><span><TrendingUp size={17}/> Conversão acumulada</span><strong>{metrics.conversion.toLocaleString('pt-BR',{maximumFractionDigits:1})}%</strong><small>Ganhos ÷ negócios encerrados</small></article>
         <article className={metrics.overdue ? 'is-alert' : ''}><span><AlertTriangle size={17}/> Tarefas atrasadas</span><strong>{countLabel(metrics.overdue)}</strong><small>{countLabel(metrics.pending)} tarefas pendentes</small></article>
       </div>
