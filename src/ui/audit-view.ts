@@ -38,7 +38,9 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = Object.free
   'activities.create': 'Atividade registrada',
   'activities.update': 'Atividade alterada',
   'activities.delete': 'Nota excluída',
-  'activities.cadence': 'Cadência de follow-up criada'
+  'activities.cadence': 'Cadência de follow-up criada',
+  'reports.ai_analysis': 'Análise de relatório por IA',
+  'reports.export_pdf': 'Relatório baixado em PDF'
 });
 
 export const AUDIT_RESULT_LABELS: Readonly<Record<string, string>> = Object.freeze({
