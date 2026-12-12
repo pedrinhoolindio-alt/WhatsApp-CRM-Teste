@@ -67,6 +67,7 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const preferencesSaveQueue = useRef<Promise<void>>(Promise.resolve());
   const drillHeading = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
 
@@ -92,11 +93,17 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   useEffect(() => { void load(); }, []);
   useEffect(() => {
     if (!preferencesReady) return;
-    const controller = new AbortController();
-    fetch('/api/bi/preferences', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ execIds, savedReports: saved }), signal: controller.signal })
-      .then(async response => { if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.error || 'Não foi possível salvar as preferências do BI.'); } })
-      .catch(cause => { if (cause?.name !== 'AbortError') setNotice(cause instanceof Error ? cause.message : 'Falha ao salvar preferências do BI.'); });
-    return () => controller.abort();
+    const snapshot = JSON.stringify({ execIds, savedReports: saved });
+    preferencesSaveQueue.current = preferencesSaveQueue.current
+      .catch(() => undefined)
+      .then(async () => {
+        const response = await fetch('/api/bi/preferences', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: snapshot });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.error || 'Não foi possível salvar as preferências do BI.');
+        }
+      })
+      .catch(cause => setNotice(cause instanceof Error ? cause.message : 'Falha ao salvar preferências do BI.'));
   }, [preferencesReady, execIds, saved]);
   useEffect(() => { if (drill) drillHeading.current?.focus(); }, [drill]);
   useEffect(() => { setAnalysis(null); }, [useSample, period, filters, biIds, dim, execIds]);
