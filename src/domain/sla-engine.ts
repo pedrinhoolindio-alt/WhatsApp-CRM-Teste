@@ -118,12 +118,15 @@ export function calculateConversationSla(
     if (lastQueue) add('tme', elapsed(Date.parse(lastQueue.at), nowMs, settings));
   }
 
-  // TPR: começa na última entrada na fila e termina na primeira resposta confirmada pelo CRM
-  // naquele ciclo. Não inferimos resposta por `fromMe`: ela também pode ter vindo do celular.
-  const lastQueue = [...events].reverse().find(e => e.type === 'queue_entered');
+  // TPR: só começa quando o atendente pega/inicia a conversa (claimed).
+  // Entrada na fila mede TME; mensagem automática anterior ao claim não conta como resposta humana.
+  // Transferência (assigned) não reinicia o relógio; retorno à fila exige um novo claim.
+  const lastQueueAt = [...events].reverse().find(e => e.type === 'queue_entered');
+  const lastClaim = [...events].reverse().find(e => e.type === 'claimed'
+    && (!lastQueueAt || Date.parse(e.at) > Date.parse(lastQueueAt.at)));
   const firstReplyAt = validAt(assignment?.firstReplyAt);
-  if (lastQueue && status !== 'closed' && (firstReplyAt === null || firstReplyAt < Date.parse(lastQueue.at) || firstReplyAt > nowMs)) {
-    add('tpr', elapsed(Date.parse(lastQueue.at), nowMs, settings));
+  if (lastClaim && status !== 'closed' && (firstReplyAt === null || firstReplyAt < Date.parse(lastClaim.at) || firstReplyAt > nowMs)) {
+    add('tpr', elapsed(Date.parse(lastClaim.at), nowMs, settings));
   }
 
   // TMA: soma dos intervalos de atendimento. Waiting continua dentro do intervalo.
@@ -190,12 +193,14 @@ export type SlaClock = {
   customerWaitSeconds: number | null;
 };
 
-/** Primeira resposta humana de um ciclo: do último ingresso na fila até a 1ª resposta do CRM. */
+/** Primeira resposta humana de um ciclo: do claim do atendente até a 1ª resposta do CRM. */
 export function firstReplyOf(assignment: AssignmentRecord | undefined, settings: SlaSettings, nowMs: number) {
   const events = orderedEvents(assignment);
   const lastQueue = [...events].reverse().find(e => e.type === 'queue_entered');
-  if (!lastQueue) return { seconds: null as number | null, running: null as number | null };
-  const start = Date.parse(lastQueue.at);
+  const claim = [...events].reverse().find(e => e.type === 'claimed'
+    && (!lastQueue || Date.parse(e.at) > Date.parse(lastQueue.at)));
+  if (!claim) return { seconds: null as number | null, running: null as number | null };
+  const start = Date.parse(claim.at);
   const firstReplyAt = validAt(assignment?.firstReplyAt);
   if (firstReplyAt !== null && firstReplyAt >= start && firstReplyAt <= nowMs) return { seconds: elapsed(start, firstReplyAt, settings), running: null };
   return { seconds: null, running: elapsed(start, nowMs, settings) };
