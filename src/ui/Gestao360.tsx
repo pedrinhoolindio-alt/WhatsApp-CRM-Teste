@@ -159,64 +159,49 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   }
 
   // ------------------------------------------------------------ análise (IA ou regras) e PDF
-  function reportText(): string {
-    const lines: string[] = [];
-    lines.push(`RELATÓRIO BI — Visão 360`, `Período: ${periodLabel}${range ? ` (${new Date(range.start).toLocaleDateString('pt-BR')} a ${now.toLocaleDateString('pt-BR')})` : ''}`, `Filtros: ${filterText}`, `Fonte: ${sourceText}`, '');
-    lines.push('INDICADORES (valor atual | período anterior | variação):');
-    const kpis = [...new Map([...execKpis, ...biKpis].map(k => [k.id, k])).values()];
-    for (const kpi of kpis) {
-      const d = compareKpi(kpi, data, range, filters, now);
+  /** Payload estruturado para a análise: só ids de KPI, números e chaves de dimensão. */
+  function reportPayload() {
+    const kpis = [...new Map([...execKpis, ...biKpis].map(k => [k.id, k])).values()].flatMap(kpi => {
       const cur = computeKpi(kpi, data, range, filters, now);
-      if (cur.notApplicable) { lines.push(`- ${kpi.label}: não se aplica (${cur.notApplicable})`); continue; }
-      const base = kpi.aggregate === 'ratio' ? ` [base: ${cur.numerator}/${cur.denominator}]` : kpi.aggregate === 'avg' ? ` [base: ${cur.denominator} conversas]` : '';
-      lines.push(`- ${kpi.label}: ${formatValue(kpi, d.current)}${kpi.snapshot ? ' (posição atual)' : ` | anterior ${formatValue(kpi, d.previous)} | ${formatDelta(kpi, d) || 'sem comparação'}`}${base}. Fórmula: ${kpi.formula}`);
-    }
-    if (table.keys.length && table.columns.some(c => c.cells)) {
-      lines.push('', `CRUZAMENTO POR ${DIMENSIONS.find(x => x.id === dim)?.label.toUpperCase()}:`);
-      for (const key of table.keys.slice(0, 20)) {
-        lines.push(`- ${key.label}: ` + table.columns.filter(c => c.cells).map(c => `${c.kpi.short} ${formatValue(c.kpi, c.cells![key.key]?.value ?? (c.kpi.aggregate === 'count' ? 0 : null))}`).join('; '));
-      }
-    }
-    if (autoInsights.length) lines.push('', 'OBSERVAÇÕES CALCULADAS:', ...autoInsights.map(i => `- ${i.text}`));
-    return lines.join('\n').slice(0, 12000);
+      if (cur.notApplicable) return [];
+      const d = compareKpi(kpi, data, range, filters, now);
+      return [{ id: kpi.id, value: cur.value, previous: d.previous, ...(cur.numerator !== undefined ? { numerator: cur.numerator } : {}), ...(cur.denominator !== undefined ? { denominator: cur.denominator } : {}) }];
+    });
+    const allowedDims = ['owner', 'origin', 'stage', 'month', 'course'];
+    const cols = table.columns.filter(c => c.cells);
+    const breakdown = allowedDims.includes(dim) && cols.length && table.keys.length
+      ? { dim, rows: table.keys.slice(0, 30).map(k => ({ key: k.key, values: Object.fromEntries(cols.map(c => [c.kpi.id, c.cells![k.key]?.value ?? (c.kpi.aggregate === 'count' ? 0 : null)])) })) }
+      : undefined;
+    return {
+      period, sample: useSample,
+      filters: (['owner', 'origin', 'course'] as const).filter(f => filters[f]),
+      kpis,
+      ...(breakdown ? { breakdown } : {})
+    };
   }
-  function rulesAnalysis(): string {
-    const good = autoInsights.filter(i => i.tone === 'good').map(i => `- ${i.text}`);
-    const bad = autoInsights.filter(i => i.tone === 'bad').map(i => `- ${i.text}`);
-    const info = autoInsights.filter(i => i.tone === 'info').map(i => `- ${i.text}`);
-    const leads = computeKpi(kpiById('leads')!, data, range, filters, now);
-    const conv = computeKpi(kpiById('conversao')!, data, range, filters, now);
-    const resumo = leads.notApplicable ? 'Os filtros escolhidos não se aplicam aos negócios.' : `No período (${periodLabel.toLowerCase()}), entraram ${formatValue(leads.kpi, leads.value)} leads, com conversão em matrícula de ${formatValue(conv.kpi, conv.value)}.`;
-    return [
-      `RESUMO: ${resumo}`,
-      `DESTAQUES:\n${[...good, ...info].join('\n') || '- Nenhuma variação relevante (10% ou mais, com base mínima de 5 registros) em relação ao período anterior.'}`,
-      `PONTOS DE ATENÇÃO:\n${bad.join('\n') || '- Nenhum ponto crítico identificado pelas regras.'}`,
-      'RECOMENDAÇÕES:\n- Abra o detalhe dos indicadores que pioraram para ver os registros que explicam o resultado.\n- Compare atendentes e origens em “Meu BI” antes de mudar a distribuição de leads.\n- Mantenha as tarefas de follow-up em dia: atrasos costumam travar o funil.'
-    ].join('\n\n');
-  }
-  async function analyze(): Promise<Analysis> {
+  async function analyze(purpose: 'screen' | 'pdf' = 'screen'): Promise<Analysis | null> {
     setAnalyzing(true);
-    const fallback = rulesAnalysis();
     try {
-      const response = await fetch('/api/ai/report-analysis', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ report: reportText(), fallback }) });
+      const response = await fetch('/api/ai/report-analysis', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ purpose, report: reportPayload() }) });
       if (response.status === 401) window.dispatchEvent(new Event('crm:session-expired'));
       const body = await response.json().catch(() => ({}));
-      if (!response.ok || !body.analysis?.text) throw new Error(body.error || 'IA indisponível');
+      if (!response.ok || !body.analysis?.text) throw new Error(body.error || 'Não foi possível gerar a análise.');
       const a = body.analysis;
-      const result: Analysis = a.provider === 'demo'
-        ? { text: a.text, origin: 'demo', providerLabel: 'Modo demonstração da IA (texto por regras)', at: a.createdAt }
-        : { text: a.text, origin: 'ia', providerLabel: `IA: ${a.provider === 'gemini' ? 'Gemini' : 'Ollama (no computador)'} · ${a.model}`, at: a.createdAt };
+      const providerLabel = a.provider === 'regras' ? `Análise por regras (${a.model === 'ia-desligada' ? 'IA desligada neste ambiente' : 'IA indisponível agora'})`
+        : a.provider === 'demo' ? 'Modo demonstração da IA (texto por regras)'
+        : `IA: ${a.provider === 'gemini' ? 'Gemini' : 'Ollama (no computador)'} · ${a.model}`;
+      const result: Analysis = { text: a.text, origin: a.provider === 'regras' ? 'regras' : a.provider === 'demo' ? 'demo' : 'ia', providerLabel, at: a.createdAt };
       setAnalysis(result);
       return result;
     } catch (cause) {
-      const result: Analysis = { text: fallback, origin: 'regras', providerLabel: `Análise por regras (IA indisponível: ${cause instanceof Error ? cause.message : 'erro'})`, at: new Date().toISOString() };
-      setAnalysis(result);
-      return result;
+      setNotice(cause instanceof Error ? cause.message : 'Não foi possível gerar a análise.');
+      return null;
     } finally { setAnalyzing(false); }
   }
   async function downloadPdf() {
-    if (!analysis) await analyze();
-    setPrinting(true);
+    // Todo PDF passa pelo servidor (fica na auditoria) e leva a análise do momento.
+    const result = await analyze('pdf');
+    if (result) setPrinting(true);
   }
 
   // ------------------------------------------------------------ peças visuais

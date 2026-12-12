@@ -140,38 +140,88 @@ describe('comparação e cruzamento', () => {
 });
 
 describe('rota de análise por IA do relatório', () => {
-  async function serve({ canView = true, service } = {}) {
+  const ctx = { memberName: id => ({ a1: 'Atendente Um' })[id], courseExists: name => name === 'Curso X' };
+  async function serve({ canView = true, service, audit } = {}) {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => { req.crmUser = { id: 'u1', role: 'user', active: true }; next(); });
-    app.use(copilotRoutes({ conversations: new Map(), access: { access: () => 'none' }, service, getUser: req => req.crmUser, canViewReports: () => canView }));
+    app.use(copilotRoutes({ conversations: new Map(), access: { access: () => 'none' }, service, getUser: req => req.crmUser, canViewReports: () => canView, reportContext: ctx, audit }));
     const server = createServer(app);
     await new Promise(r => server.listen(0, '127.0.0.1', r));
     const url = `http://127.0.0.1:${server.address().port}/api/ai/report-analysis`;
     const post = body => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { post, close: () => new Promise(r => server.close(r)) };
   }
-  const okService = { suggest: async () => ({}), analyzeReport: async input => ({ text: 'RESUMO: ok ' + input.report.length, provider: 'ollama', model: 'm', createdAt: NOW.toISOString() }) };
+  const seen = [];
+  const okService = { suggest: async () => ({}), analyzeReport: async input => { seen.push(input); return { text: 'RESUMO: ok', provider: 'ollama', model: 'm', createdAt: NOW.toISOString() }; } };
+  const valid = (over = {}) => ({ period: '30d', sample: false, filters: [], kpis: [{ id: 'leads', value: 10, previous: 8 }, { id: 'conversao', value: 20, previous: 25, numerator: 2, denominator: 10 }], ...over });
 
   test('sem reports.view: 403 e o provedor não é chamado', async () => {
     let called = false;
     const s = await serve({ canView: false, service: { ...okService, analyzeReport: async () => { called = true; } } });
-    try { assert.equal((await s.post({ report: 'x', fallback: 'y' })).status, 403); assert.equal(called, false); } finally { await s.close(); }
+    try { assert.equal((await s.post({ purpose: 'screen', report: valid() })).status, 403); assert.equal(called, false); } finally { await s.close(); }
   });
-  test('relatório vazio ou grande demais: 400', async () => {
+  test('texto livre, campos extras e identificadores são recusados (nada chega ao provedor)', async () => {
+    seen.length = 0;
     const s = await serve({ service: okService });
     try {
-      assert.equal((await s.post({ report: '', fallback: '' })).status, 400);
-      assert.equal((await s.post({ report: 'x'.repeat(12001), fallback: '' })).status, 400);
+      const bad = [
+        { purpose: 'screen', report: 'Cliente Ana Souza, telefone 85999990001' },
+        { purpose: 'screen', report: valid(), fallback: 'texto' },
+        { purpose: 'screen', report: { ...valid(), notes: 'ana@exemplo.com' } },
+        { purpose: 'screen', report: valid({ kpis: [{ id: 'leads', value: 'Ana Souza', previous: 1 }] }) },
+        { purpose: 'screen', report: valid({ kpis: [{ id: 'leads', value: 1, previous: 1, label: 'Ana' }] }) },
+        { purpose: 'screen', report: valid({ kpis: [{ id: 'inventado', value: 1, previous: 1 }] }) },
+        { purpose: 'screen', report: valid({ breakdown: { dim: 'owner', rows: [{ key: 'Ana Souza 85999990001', values: { leads: 1 } }] } }) },
+        { purpose: 'screen', report: valid({ breakdown: { dim: 'course', rows: [{ key: 'ana@exemplo.com', values: { leads: 1 } }] } }) },
+        { purpose: 'screen', report: valid({ breakdown: { dim: 'channel', rows: [] } }) },
+        { purpose: 'screen', report: valid({ breakdown: { dim: 'owner', rows: [{ key: 'a1', values: { leads: 1 }, nome: 'x' }] } }) },
+        { purpose: 'screen', report: valid({ breakdown: { dim: 'owner', rows: [{ key: 'a1', values: { tarefas_atrasadas: 1 } }] } }) },
+        { purpose: 'outro', report: valid() }
+      ];
+      for (const body of bad) assert.equal((await s.post(body)).status, 400, JSON.stringify(body).slice(0, 120));
+      assert.equal(seen.length, 0);
     } finally { await s.close(); }
   });
-  test('com permissão: devolve a análise', async () => {
+  test('agregados válidos: o servidor monta o texto com rótulos próprios', async () => {
+    seen.length = 0;
     const s = await serve({ service: okService });
-    try { const r = await s.post({ report: 'abc', fallback: 'regras' }); assert.equal(r.status, 200); assert.match((await r.json()).analysis.text, /RESUMO/); } finally { await s.close(); }
+    try {
+      const r = await s.post({ purpose: 'screen', report: valid({ breakdown: { dim: 'owner', rows: [{ key: 'a1', values: { leads: 6, conversao: 33.3 } }, { key: '(sem responsável)', values: { leads: 4, conversao: null } }] } }) });
+      assert.equal(r.status, 200);
+      assert.match((await r.json()).analysis.text, /RESUMO/);
+      assert.equal(seen.length, 1);
+      assert.match(seen[0].report, /Leads recebidos: 10/);
+      assert.match(seen[0].report, /Atendente Um: Leads 6; Conversão 33,3%/);
+      assert.match(seen[0].report, /Sem responsável/);
+      assert.doesNotMatch(seen[0].report, /a1/);
+    } finally { await s.close(); }
   });
-  test('IA desligada: 503 com código, para a tela usar a análise por regras', async () => {
+  test('IA desligada: 200 com análise por regras montada no servidor', async () => {
     const s = await serve({ service: { suggest: async () => ({}), analyzeReport: async () => { throw new AiDisabledError(); } } });
-    try { const r = await s.post({ report: 'abc', fallback: 'regras' }); assert.equal(r.status, 503); assert.equal((await r.json()).code, 'ai_disabled'); } finally { await s.close(); }
+    try {
+      const r = await s.post({ purpose: 'screen', report: valid() });
+      assert.equal(r.status, 200);
+      const a = (await r.json()).analysis;
+      assert.equal(a.provider, 'regras'); assert.equal(a.model, 'ia-desligada');
+      assert.match(a.text, /RESUMO: No período, entraram 10 leads/);
+    } finally { await s.close(); }
+  });
+  test('PDF e análise ficam na auditoria, sem números nem nomes; sem auditoria, 503 e nada é gerado', async () => {
+    const lines = [];
+    const audit = { intent: input => { lines.push({ phase: 'intent', ...input }); return 'r1'; }, outcome: (_id, input) => lines.push({ phase: 'outcome', ...input }), denied() {} };
+    const s = await serve({ service: okService, audit });
+    try {
+      assert.equal((await s.post({ purpose: 'pdf', report: valid() })).status, 200);
+      assert.equal(lines[0].action, 'reports.export_pdf');
+      assert.deepEqual(lines[0].details.kpis, ['leads', 'conversao']);
+      assert.equal(lines[1].result, 'ok');
+      assert.doesNotMatch(JSON.stringify(lines), /"value"|10,|Atendente/);
+    } finally { await s.close(); }
+    seen.length = 0;
+    const { AuditUnavailableError } = await import('../src/ops/audit-log.ts');
+    const broken = await serve({ service: okService, audit: { intent: () => { throw new AuditUnavailableError(); }, outcome() {}, denied() {} } });
+    try { assert.equal((await broken.post({ purpose: 'pdf', report: valid() })).status, 503); assert.equal(seen.length, 0); } finally { await broken.close(); }
   });
   test('serviço: modo demonstração devolve o texto por regras sem chamar provedor', async () => {
     let called = false;

@@ -183,9 +183,9 @@ export const KPI_CATALOG: BiKpi[] = [
     rows: data => realConversations(data).map(c => { const at = firstInboundAt(c.messages); return { id: c.id, label: c.name, at, dims: convDims(c, at), detail: at ? `Primeira mensagem em ${dateBr(at)}` : 'Sem mensagem do cliente com data', ref: { kind: 'conversation' as const, id: c.id } }; }).filter(r => r.at)
   },
   {
-    id: 'primeira_resposta', version: 1, label: 'Tempo médio da 1ª resposta', short: '1ª resposta',
-    description: 'Quanto a equipe demora para responder a primeira mensagem do cliente.',
-    formula: 'Média, em minutos, entre a 1ª mensagem do cliente e a 1ª mensagem da equipe depois dela, nas conversas iniciadas no período que já tiveram resposta. Não desconta horário fora do expediente.',
+    id: 'primeira_resposta', version: 1, label: 'Tempo médio da 1ª resposta (corrido)', short: '1ª resposta',
+    description: 'Quanto a equipe demora para responder a primeira mensagem do cliente, em tempo corrido (relógio).',
+    formula: 'Média, em minutos, entre a 1ª mensagem do cliente e a 1ª mensagem da equipe depois dela, nas conversas iniciadas no período que já tiveram resposta. Tempo corrido: NÃO desconta noites, fins de semana nem horário fora do expediente.',
     source: 'conversations', unit: 'minutes', better: 'down', aggregate: 'avg', snapshot: false,
     dims: ['owner', 'channel', 'month'],
     rows: data => realConversations(data).flatMap(c => { const at = firstInboundAt(c.messages); const min = firstResponseMinutes(c.messages); if (!at || min === null) return []; return [{ id: c.id, label: c.name, at, dims: convDims(c, at), num: min, detail: `Respondida em ${formatMinutes(min)}`, ref: { kind: 'conversation' as const, id: c.id } }]; })
