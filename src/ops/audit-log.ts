@@ -55,6 +55,8 @@ export const AUDIT_ACTIONS = [
   'deals.create',
   'deals.update',
   'deals.stage',
+  // Administração das etapas configuráveis do funil comercial (PR 155).
+  'pipeline_stages.update',
   // Notas e atividades do Cliente (PR 5 do novo layout, issue #128).
   'activities.create',
   'activities.update',
@@ -64,7 +66,7 @@ export const AUDIT_ACTIONS = [
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 /** Campos de detalhe permitidos. Qualquer outro é descartado antes de gravar. */
-const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched', 'characters', 'changed', 'stageBefore', 'stageAfter', 'ownerBefore', 'ownerAfter', 'done']);
+const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched', 'characters', 'changed', 'stageBefore', 'stageAfter', 'ownerBefore', 'ownerAfter', 'done', 'stageIdsBefore', 'stageIdsAfter']);
 
 export type AuditEvent = {
   id: string;
