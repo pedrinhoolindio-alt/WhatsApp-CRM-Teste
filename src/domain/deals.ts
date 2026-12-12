@@ -19,7 +19,7 @@ export const DEAL_STAGES = [
   { id: 'ganho', label: 'Ganho' },
   { id: 'perdido', label: 'Perdido' }
 ] as const;
-export type DealStage = (typeof DEAL_STAGES)[number]['id'] | 'lead_recebido' | 'contato_realizado' | 'interesse_qualificado' | 'inscricao_iniciada' | 'inscricao_concluida' | 'selecao_aprovacao' | 'matricula_confirmada';
+export type DealStage = string;
 
 /** Canais de origem previstos no handoff (seção 3). */
 export const DEAL_ORIGINS = [
@@ -53,7 +53,7 @@ export function normalizeLegacyStage(stage: string): (typeof DEAL_STAGES)[number
 const ORIGIN_IDS: ReadonlySet<string> = new Set(DEAL_ORIGINS.map(origin => origin.id));
 
 export function isDealStage(value: unknown): value is DealStage {
-  return typeof value === 'string' && STAGE_IDS.has(value);
+  return typeof value === 'string' && /^[a-z][a-z0-9_]{1,39}$/.test(value);
 }
 export function isDealOrigin(value: unknown): value is DealOrigin {
   return typeof value === 'string' && ORIGIN_IDS.has(value);
