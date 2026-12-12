@@ -33,7 +33,7 @@ export const DEFAULT_PIPELINE_STAGES: PipelineStage[] = DEAL_STAGES.map(stage =>
   active: true
 }));
 
-function validatePipelineStages(input: unknown): { ok: true; value: PipelineStage[] } | { ok: false; error: string } {
+export function validatePipelineStages(input: unknown): { ok: true; value: PipelineStage[] } | { ok: false; error: string } {
   if (!Array.isArray(input) || input.length < 2 || input.length > 20) return { ok: false, error: 'O funil precisa ter entre 2 e 20 etapas ativas.' };
   const ids = new Set<string>();
   const labels = new Set<string>();
