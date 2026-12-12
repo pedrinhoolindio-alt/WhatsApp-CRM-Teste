@@ -15,9 +15,10 @@ type Props = {
   onChat?: () => void;
   chatDisabled?: boolean;
   onOpenPipeline: () => void;
+  onCreateDeal: (prefill: { name: string; phone: string }) => void;
 };
 
-export function ClientDetail({ client, user, members = [], onBack, onChat, chatDisabled, onOpenPipeline }: Props) {
+export function ClientDetail({ client, user, members = [], onBack, onChat, chatDisabled, onOpenPipeline, onCreateDeal }: Props) {
   const [deals, setDeals] = useState<UiDeal[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [stages, setStages] = useState<UiDealStage[]>([]);
@@ -83,8 +84,8 @@ export function ClientDetail({ client, user, members = [], onBack, onChat, chatD
 
     <div className="client-grid">
       <div className="client-card">
-        <div className="client-card-head"><h3><BriefcaseBusiness size={16}/> Negócios</h3><button type="button" onClick={onOpenPipeline}>Abrir funil</button></div>
-        {loading ? <p className="client-empty">Carregando…</p> : mine.length === 0 ? <p className="client-empty">Nenhum negócio com este telefone que você possa ver. Cadastre pelo funil de negócios.</p> :
+        <div className="client-card-head"><h3><BriefcaseBusiness size={16}/> Negócios</h3><div className="client-card-actions"><button type="button" onClick={() => onCreateDeal({ name, phone: client.phone || '' })}>Novo negócio</button><button type="button" onClick={onOpenPipeline}>Abrir funil</button></div></div>
+        {loading ? <p className="client-empty">Carregando…</p> : mine.length === 0 ? <p className="client-empty">Nenhum negócio associado a este cliente. Use “Novo negócio” para cadastrar uma oportunidade vinculada pelo telefone.</p> :
           <ul className="client-deals">{mine.map(deal => {
             const step = nextStepText(deal);
             return <li key={deal.id}>
