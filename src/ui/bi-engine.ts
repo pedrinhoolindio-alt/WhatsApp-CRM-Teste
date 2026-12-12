@@ -25,7 +25,7 @@ import { businessSecondsBetween } from '../domain/sla-engine';
 import type { SlaSettings } from '../domain/sla-settings';
 
 export type BiMessage = { fromMe: boolean; at?: string };
-export type BiServiceEvent = { type: string; at: string };
+export type BiServiceEvent = { type: string; at: string; assignedTo?: string | null };
 export type BiConversation = {
   id: string; name: string; assignedTo?: string | null; status?: string; channel?: string;
   messages: BiMessage[]; preview?: boolean;
@@ -122,13 +122,13 @@ function dealDims(deal: BiDeal, at: string | null): BiRow['dims'] {
 }
 
 /** Início do relógio humano: quando o atendente assumiu o ciclo atual. */
-function firstReplyCycle(c: BiConversation): { start: string; end: string } | null {
+function firstReplyCycle(c: BiConversation): { start: string; end: string; ownerId: string | null } | null {
   const events = [...(c.serviceEvents ?? [])].filter(e => ms(e.at) !== null).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const lastQueue = [...events].reverse().find(e => e.type === 'queue_entered');
   const claim = [...events].reverse().find(e => e.type === 'claimed' && (!lastQueue || Date.parse(e.at) > Date.parse(lastQueue.at)));
   const end = c.firstReplyAt;
   if (!claim || !end || ms(end) === null || Date.parse(end) < Date.parse(claim.at)) return null;
-  return { start: claim.at, end };
+  return { start: claim.at, end, ownerId: claim.assignedTo ?? null };
 }
 function firstReplyMinutes(c: BiConversation): number | null {
   const cycle = firstReplyCycle(c);
@@ -204,7 +204,7 @@ export const KPI_CATALOG: BiKpi[] = [
     formula: 'Média, em minutos corridos, entre o evento claimed do ciclo atual e firstReplyAt confirmado pelo CRM. A mensagem automática anterior ao claim não encerra o indicador.',
     source: 'conversations', unit: 'minutes', better: 'down', aggregate: 'avg', snapshot: false,
     dims: ['owner', 'channel', 'month'],
-    rows: data => realConversations(data).flatMap(c => { const cycle = firstReplyCycle(c); const min = firstReplyMinutes(c); if (!cycle || min === null) return []; return [{ id: c.id, label: c.name, at: cycle.start, dims: convDims(c, cycle.start), num: min, detail: `1ª resposta humana em ${formatMinutes(min)} (tempo corrido)`, ref: { kind: 'conversation' as const, id: c.id } }]; })
+    rows: data => realConversations(data).flatMap(c => { const cycle = firstReplyCycle(c); const min = firstReplyMinutes(c); if (!cycle || min === null) return []; return [{ id: c.id, label: c.name, at: cycle.start, dims: { ...convDims(c, cycle.start), owner: ownerKey(cycle.ownerId) }, num: min, detail: `1ª resposta humana em ${formatMinutes(min)} (tempo corrido)`, ref: { kind: 'conversation' as const, id: c.id } }]; })
   },
   {
     id: 'primeira_resposta_util', version: 1, label: 'Tempo médio da 1ª resposta (útil)', short: '1ª resposta útil',
@@ -212,7 +212,7 @@ export const KPI_CATALOG: BiKpi[] = [
     formula: 'Média, em minutos úteis, entre o evento claimed do ciclo atual e firstReplyAt confirmado pelo CRM, calculada pelo motor oficial de expediente (America/Fortaleza). Sem expediente configurado, conta 24x7. Registros sem marcos confiáveis não entram.',
     source: 'conversations', unit: 'minutes', better: 'down', aggregate: 'avg', snapshot: false,
     dims: ['owner', 'channel', 'month'],
-    rows: data => realConversations(data).flatMap(c => { const cycle = firstReplyCycle(c); const min = firstReplyBusinessMinutes(c, data.slaSettings); if (!cycle || min === null) return []; return [{ id: c.id, label: c.name, at: cycle.start, dims: convDims(c, cycle.start), num: min, detail: `1ª resposta humana em ${formatMinutes(min)} (tempo útil)`, ref: { kind: 'conversation' as const, id: c.id } }]; })
+    rows: data => realConversations(data).flatMap(c => { const cycle = firstReplyCycle(c); const min = firstReplyBusinessMinutes(c, data.slaSettings); if (!cycle || min === null) return []; return [{ id: c.id, label: c.name, at: cycle.start, dims: { ...convDims(c, cycle.start), owner: ownerKey(cycle.ownerId) }, num: min, detail: `1ª resposta humana em ${formatMinutes(min)} (tempo útil)`, ref: { kind: 'conversation' as const, id: c.id } }]; })
   },
   {
     id: 'aguardando', version: 1, label: 'Aguardando o cliente', short: 'Aguardando',
