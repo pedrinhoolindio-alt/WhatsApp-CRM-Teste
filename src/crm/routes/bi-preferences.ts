@@ -3,11 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { currentUser } from '../../auth.js';
-import { KPI_CATALOG, kpiById, PERIODS, type BiSavedReport } from '../../ui/bi-engine.js';
+import { KPI_CATALOG, kpiById, PERIODS, type BiPeriod, type BiSavedReport } from '../../ui/bi-engine.js';
 
 const KPI_IDS = new Set(KPI_CATALOG.map(kpi => kpi.id));
 const DIMENSIONS = new Set(['owner', 'origin', 'stage', 'month', 'course']);
-const PERIOD_IDS = new Set(PERIODS.map(item => item.id));
+const PERIOD_IDS = new Set<BiPeriod>(PERIODS.map(item => item.id));
+function isBiPeriod(value: unknown): value is BiPeriod {
+  return typeof value === 'string' && PERIOD_IDS.has(value as BiPeriod);
+}
 const FILTERS = new Set(['owner', 'origin', 'course']);
 const MAX_BYTES = 256 * 1024;
 
@@ -33,7 +36,7 @@ function validReport(value: unknown): value is BiSavedReport {
     && typeof r.name === 'string' && r.name.trim().length > 0 && r.name.length <= 80
     && validIdList(r.kpis) && r.kpis.length > 0
     && typeof r.dim === 'string' && DIMENSIONS.has(r.dim)
-    && typeof r.period === 'string' && PERIOD_IDS.has(r.period)
+    && isBiPeriod(r.period)
     && validFilters(r.filters)
     && (r.view === 'table' || r.view === 'bars')
     && typeof r.createdAt === 'string' && !Number.isNaN(Date.parse(r.createdAt))
