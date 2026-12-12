@@ -1,7 +1,7 @@
 // Negócios e oportunidades do funil comercial genérico. As etapas padrão podem evoluir sem depender do segmento da empresa.
 //
 // O negócio é separado do status do atendimento: a conversa diz "quem está atendendo agora";
-// o negócio diz "em que ponto da matrícula este interessado está". Um negócio pode existir sem
+// o negócio indica em que ponto da negociação comercial o interessado está. Um negócio pode existir sem
 // conversa (lead de formulário, telefone, presencial) e pode apontar para uma conversa.
 //
 // O modelo mantém campos de qualificação opcionais para diferentes segmentos. Nenhuma etapa
@@ -24,7 +24,7 @@ export type DealStage = string;
 /** Canais de origem previstos no handoff (seção 3). */
 export const DEAL_ORIGINS = [
   { id: 'instagram', label: 'Instagram' },
-  { id: 'site', label: 'Site / página de matrícula' },
+  { id: 'site', label: 'Site / página comercial' },
   { id: 'whatsapp', label: 'WhatsApp' },
   { id: 'telefone', label: 'Telefone' },
   { id: 'presencial', label: 'Atendimento presencial' },
@@ -101,7 +101,7 @@ const LIMITS: Readonly<Record<Exclude<keyof DealFields, 'origin' | 'nextStepAt'>
 
 const LABELS: Readonly<Record<keyof DealFields, string>> = Object.freeze({
   name: 'Nome', phone: 'Telefone', email: 'E-mail', course: 'Produto/serviço de interesse', origin: 'Origem',
-  campaign: 'Campanha', objective: 'Objetivo', availability: 'Disponibilidade', admissionType: 'Forma de ingresso',
+  campaign: 'Campanha', objective: 'Objetivo', availability: 'Disponibilidade', admissionType: 'Modalidade/condição',
   nextStep: 'Próximo passo', nextStepAt: 'Data do próximo passo', conversationId: 'Conversa'
 });
 
