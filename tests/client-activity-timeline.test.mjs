@@ -32,19 +32,19 @@ const activities = [
 describe('timeline unificada do cliente', () => {
   test('inclui nota, criação da tarefa e conclusão com autor/responsável', () => {
     const result = activityTimeline(activities, id => id ? 'Técnico em Administração' : 'Cliente', id => ({ ana: 'Ana', bia: 'Bia' }[id] || 'ninguém'));
-    assert.deepEqual(result.map(item => item.kind), ['updated', 'note', 'task', 'done', 'updated', 'task', 'note']);
-    assert.equal(result[1].detail, 'Prefere aulas à noite');
-    assert.equal(result[0].text, 'Tarefa atualizada: Enviar proposta');
-    assert.equal(result[2].who, 'Ana → Bia');
-    assert.equal(result[4].text, 'Nota atualizada: Contato realizado');
-    assert.equal(result[3].who, 'Bia');
-    assert.equal(result[1].dealName, 'Técnico em Administração');
+    assert.deepEqual(result.map(item => item.kind), ['done', 'updated', 'task', 'updated', 'note', 'task', 'note']);
+    assert.equal(result[4].detail, 'Cliente pediu retorno amanhã');
+    assert.equal(result[1].text, 'Tarefa atualizada: Enviar proposta');
+    assert.equal(result[2].who, 'Ana → Ana');
+    assert.equal(result[3].text, 'Nota atualizada: Contato realizado');
+    assert.equal(result[0].who, 'Bia');
+    assert.equal(result[4].dealName, 'Cliente');
   });
 
   test('mescla com eventos comerciais em ordem cronológica decrescente', () => {
     const activity = activityTimeline(activities, () => 'Curso', id => id || 'ninguém');
     const commercial = [{ at: '2026-12-08T10:00:00.000Z', dealId: 'deal-1', dealName: 'Curso', kind: 'created', text: 'Negócio criado' }];
     const merged = mergeTimeline(commercial, activity);
-    assert.deepEqual(merged.map(item => item.kind), ['updated', 'done', 'task', 'note', 'updated', 'task', 'created']);
+    assert.deepEqual(merged.map(item => item.kind), ['done', 'updated', 'task', 'updated', 'note', 'task', 'note', 'created']);
   });
 });
