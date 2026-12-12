@@ -44,8 +44,6 @@ const LEGACY_STAGE_MAP: Readonly<Record<string, (typeof DEAL_STAGES)[number]['id
   selecao_aprovacao: 'decisao',
   matricula_confirmada: 'ganho'
 });
-const STAGE_IDS: ReadonlySet<string> = new Set([...DEAL_STAGES.map(stage => stage.id), ...Object.keys(LEGACY_STAGE_MAP)]);
-
 /** Converte etapas antigas para o funil genérico sem descartar o histórico de movimentações. */
 export function normalizeLegacyStage(stage: string): (typeof DEAL_STAGES)[number]['id'] {
   return LEGACY_STAGE_MAP[stage] ?? stage as (typeof DEAL_STAGES)[number]['id'];
