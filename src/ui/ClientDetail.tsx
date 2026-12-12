@@ -84,7 +84,7 @@ export function ClientDetail({ client, user, members = [], onBack, onChat, chatD
 
     <div className="client-grid">
       <div className="client-card">
-        <div className="client-card-head"><h3><BriefcaseBusiness size={16}/> Negócios</h3><div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><button type="button" onClick={() => onCreateDeal({ name, phone: client.phone || '' })}>Novo negócio</button><button type="button" onClick={onOpenPipeline}>Abrir funil</button></div></div>
+        <div className="client-card-head"><h3><BriefcaseBusiness size={16}/> Negócios</h3><div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><button type="button" onClick={() => onCreateDeal({ name, phone: client.phone || '' })} disabled={!client.phone} title={!client.phone ? 'Cadastre um telefone para vincular o negócio ao cliente' : 'Criar oportunidade para este cliente'}>Novo negócio</button><button type="button" onClick={onOpenPipeline}>Abrir funil</button></div></div>
         {loading ? <p className="client-empty">Carregando…</p> : mine.length === 0 ? <p className="client-empty">Nenhum negócio associado a este cliente. Use “Novo negócio” para cadastrar uma oportunidade vinculada pelo telefone.</p> :
           <ul className="client-deals">{mine.map(deal => {
             const step = nextStepText(deal);
