@@ -173,12 +173,12 @@ describe('funil: rotas no servidor real', () => {
   });
 
   test('ver sem editar: quem só vê todos recebe 403 ao editar negócio de outra pessoa', async () => {
-    assert.equal((await call(bia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'contato_realizado', expectedVersion: 1 })).status, 403);
+    assert.equal((await call(bia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'contato_inicial', expectedVersion: 1 })).status, 403);
     assert.equal((await call(bia.cookie, 'PUT', `/api/deals/${liaDeal.id}`, { expectedVersion: 1, fields: { course: 'Moda' } })).status, 403);
   });
 
   test('etapa: muda com a versão certa, guarda o histórico; versão velha = 409 sem gravar', async () => {
-    const moved = await call(lia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'contato_realizado', expectedVersion: 1 });
+    const moved = await call(lia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'contato_inicial', expectedVersion: 1 });
     assert.equal(moved.status, 200);
     const deal = (await json(moved)).deal;
     assert.equal(deal.stage, 'contato_inicial');
@@ -187,7 +187,7 @@ describe('funil: rotas no servidor real', () => {
     const stale = await call(lia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'qualificacao', expectedVersion: 1 });
     assert.equal(stale.status, 409);
     assert.equal((await json(stale)).deal.version, 2);
-    assert.equal((await call(lia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'contato_realizado' })).status, 400, 'sem expectedVersion');
+    assert.equal((await call(lia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'contato_inicial' })).status, 400, 'sem expectedVersion');
     const line = auditLines().find(l => l.action === 'deals.stage' && l.phase === 'outcome');
     assert.deepEqual([line.details.stageBefore, line.details.stageAfter], ['novo_lead', 'contato_inicial']);
     liaDeal = deal;
