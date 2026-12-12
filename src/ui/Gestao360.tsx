@@ -159,26 +159,20 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   }
 
   // ------------------------------------------------------------ análise (IA ou regras) e PDF
-  function reportText(): string {
-    const lines: string[] = [];
-    lines.push(`RELATÓRIO BI — Visão 360`, `Período: ${periodLabel}${range ? ` (${new Date(range.start).toLocaleDateString('pt-BR')} a ${now.toLocaleDateString('pt-BR')})` : ''}`, `Filtros: ${filterText}`, `Fonte: ${sourceText}`, '');
-    lines.push('INDICADORES (valor atual | período anterior | variação):');
+  function reportPayload() {
     const kpis = [...new Map([...execKpis, ...biKpis].map(k => [k.id, k])).values()];
-    for (const kpi of kpis) {
-      const d = compareKpi(kpi, data, range, filters, now);
-      const cur = computeKpi(kpi, data, range, filters, now);
-      if (cur.notApplicable) { lines.push(`- ${kpi.label}: não se aplica (${cur.notApplicable})`); continue; }
-      const base = kpi.aggregate === 'ratio' ? ` [base: ${cur.numerator}/${cur.denominator}]` : kpi.aggregate === 'avg' ? ` [base: ${cur.denominator} conversas]` : '';
-      lines.push(`- ${kpi.label}: ${formatValue(kpi, d.current)}${kpi.snapshot ? ' (posição atual)' : ` | anterior ${formatValue(kpi, d.previous)} | ${formatDelta(kpi, d) || 'sem comparação'}`}${base}. Fórmula: ${kpi.formula}`);
-    }
-    if (table.keys.length && table.columns.some(c => c.cells)) {
-      lines.push('', `CRUZAMENTO POR ${DIMENSIONS.find(x => x.id === dim)?.label.toUpperCase()}:`);
-      for (const key of table.keys.slice(0, 20)) {
-        lines.push(`- ${key.label}: ` + table.columns.filter(c => c.cells).map(c => `${c.kpi.short} ${formatValue(c.kpi, c.cells![key.key]?.value ?? (c.kpi.aggregate === 'count' ? 0 : null))}`).join('; '));
-      }
-    }
-    if (autoInsights.length) lines.push('', 'OBSERVAÇÕES CALCULADAS:', ...autoInsights.map(i => `- ${i.text}`));
-    return lines.join('\n').slice(0, 12000);
+    const metrics = kpis.map(kpi => {
+      const comparison = compareKpi(kpi, data, range, filters, now);
+      const current = computeKpi(kpi, data, range, filters, now);
+      return {
+        id: kpi.id,
+        current: current.notApplicable ? null : comparison.current,
+        previous: current.notApplicable ? null : comparison.previous,
+        numerator: current.notApplicable ? null : current.numerator ?? null,
+        denominator: current.notApplicable ? null : current.denominator ?? null
+      };
+    });
+    return { period, metrics };
   }
   function rulesAnalysis(): string {
     const good = autoInsights.filter(i => i.tone === 'good').map(i => `- ${i.text}`);
@@ -198,7 +192,7 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
     setAnalyzing(true);
     const fallback = rulesAnalysis();
     try {
-      const response = await fetch('/api/ai/report-analysis', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ report: reportText(), fallback }) });
+      const response = await fetch('/api/ai/report-analysis', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(reportPayload()) });
       if (response.status === 401) window.dispatchEvent(new Event('crm:session-expired'));
       const body = await response.json().catch(() => ({}));
       if (!response.ok || !body.analysis?.text) throw new Error(body.error || 'IA indisponível');
