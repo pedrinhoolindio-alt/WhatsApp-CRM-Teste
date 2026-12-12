@@ -915,6 +915,7 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .welcome-settings small{color:var(--muted);font-size:12px}
 .welcome-toggle{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600}
 .welcome-settings textarea{font:inherit;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2,#f6f7f9);color:inherit;resize:vertical}
+.away-settings .away-hint{color:var(--ink-2,inherit);font-weight:600}
 .welcome-actions{display:flex;align-items:center;gap:10px}
 .welcome-actions button{padding:7px 16px;border-radius:8px;border:0;background:var(--primary);color:#fff;font-weight:600;cursor:pointer}
 
