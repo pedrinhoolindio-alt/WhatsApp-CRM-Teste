@@ -43,6 +43,8 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/whatsapp/disconnect | sessão + admin | server.ts |
 | GET | /api/users | sessão + `conversations.assign` (403 sem a caixa); id e nome do administrador geral e das contas ativas (PR 4) | server.ts |
 | POST | /api/users | sessão; sempre 410 | createUser |
+| GET | /api/bi/preferences | sessão; só as preferências do Meu BI da própria conta (arquivo derivado do id da sessão) | src/crm/routes/bi-preferences.ts |
+| PUT | /api/bi/preferences | sessão; grava só na própria conta; validação estrita (400) e limite de 256 KB (413) | src/crm/routes/bi-preferences.ts |
 | GET | /api/conversations | sessão; filtra por `canViewConversation` | routes/conversations.ts |
 | POST | /api/conversations/:id/claim | sessão | routes/conversations.ts |
 | POST | /api/conversations/:id/assign | sessão; agent 403; destino precisa ser agent ativo ou `''` | routes/conversations.ts |

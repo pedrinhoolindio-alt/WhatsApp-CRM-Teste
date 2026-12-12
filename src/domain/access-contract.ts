@@ -372,6 +372,8 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'GET /api/auth/me': { access: 'session' },
   'GET /api/users': { access: 'scoped', rule: 'canAssign: só id e nome das contas ativas e do administrador geral (destinos de transferência)' },
   'POST /api/users': { access: 'disabled' },
+  'GET /api/bi/preferences': { access: 'scoped', rule: 'só as preferências do Meu BI da própria sessão (arquivo derivado do id da sessão)' },
+  'PUT /api/bi/preferences': { access: 'scoped', rule: 'só grava as preferências da própria sessão; validação estrita (400) e limite de tamanho (413)' },
   'GET /api/health': { access: 'public' },
   'GET /api/health/ready': { access: 'public' },
   'GET /api/health/details': { access: 'admin', capability: 'diagnostics.view' },
