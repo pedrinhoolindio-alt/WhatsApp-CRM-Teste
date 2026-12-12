@@ -43,6 +43,7 @@ import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } 
 import { formatTime, isOwnChat, toPublicMediaAttachment } from './src/whatsapp/messages.js';
 import { takeEarlyStatus } from './src/whatsapp/early-status.js';
 import { fillGreetingGender } from './src/crm/name-gender.js';
+import { decideAwayMessage, isWithinBusinessHours, normalizeAwaySent, normalizeAwaySettings, AWAY_MAX_TEXT, AWAY_SENT_RETENTION_MS, DEFAULT_AWAY_SETTINGS, type AwaySettings } from './src/crm/away-message.js';
 import { EMPTY_KNOWLEDGE, knowledgeForPrompt, normalizeKnowledge, type KnowledgeBase } from './src/crm/knowledge.js';
 import { publicWhatsAppError, WHATSAPP_PUBLIC_ERRORS } from './src/whatsapp/public-error.js';
 import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, socketSessionUser, login as loginUser, logout as logoutUser, whoAmI, createUser, ownerUser, currentUser, verifyOwnerReauth, changePassword, configureUserAccounts, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
@@ -357,6 +358,10 @@ const CONVERSATIONS_FILE = path.join(DATA_DIR, 'conversations.json');
 // Mensagem automática de boas-vindas (Configurações). Texto e liga/desliga em data/welcome.json.
 const WELCOME_FILE = path.join(DATA_DIR, 'welcome.json');
 const KNOWLEDGE_FILE = path.join(DATA_DIR, 'knowledge.json');
+// Mensagem automática fora do expediente (Configurações). Texto e liga/desliga em data/away.json;
+// quando cada conversa recebeu o último aviso fica em data/away-sent.json (sem conteúdo de mensagem).
+const AWAY_FILE = path.join(DATA_DIR, 'away.json');
+const AWAY_SENT_FILE = path.join(DATA_DIR, 'away-sent.json');
 // Aguardando cliente: depois de X minutos sem o cliente responder, lembrete de follow-up; depois
 // de Y minutos, o CRM sugere encerrar como "Sem resposta do cliente" (nunca encerra sozinho).
 const CUSTOMER_WAIT_FILE = path.join(DATA_DIR, 'customer-wait.json');
@@ -374,6 +379,12 @@ type WelcomeSettings = { enabled: boolean; text: string };
 let welcomeSettings: WelcomeSettings = { enabled: false, text: 'Olá! Seja bem-vindo(a) ao atendimento. Em instantes um de nossos atendentes vai falar com você.' };
 try { if (fs.existsSync(WELCOME_FILE)) { const w = JSON.parse(fs.readFileSync(WELCOME_FILE, 'utf8')); if (typeof w?.text === 'string') welcomeSettings = { enabled: w.enabled === true, text: w.text.slice(0, 1000) }; } }
 catch { console.error('[CRM] Não foi possível ler welcome.json; boas-vindas desligadas.'); }
+let awaySettings: AwaySettings = { ...DEFAULT_AWAY_SETTINGS };
+try { if (fs.existsSync(AWAY_FILE)) awaySettings = normalizeAwaySettings(JSON.parse(fs.readFileSync(AWAY_FILE, 'utf8'))); }
+catch { console.error('[CRM] Não foi possível ler away.json; mensagem fora do expediente desligada.'); }
+let awaySent = new Map<string, string>();
+try { if (fs.existsSync(AWAY_SENT_FILE)) awaySent = normalizeAwaySent(JSON.parse(fs.readFileSync(AWAY_SENT_FILE, 'utf8')), Date.now()); }
+catch { console.error('[CRM] Não foi possível ler away-sent.json; começando sem registro de avisos.'); }
 try {
   if (fs.existsSync(CONVERSATIONS_FILE)) {
     const saved = JSON.parse(fs.readFileSync(CONVERSATIONS_FILE, 'utf8')) as StoredConversation[];
@@ -559,9 +570,12 @@ const { processIncomingMessage } = createIncomingHandlers({
   onCustomerText: (conversationId, text) => { liveCopilot?.push(conversationId, text); },
   recordCustomerMessage: (conversationId, at) => {
     const record = assignments.get(conversationId) ?? createQueuedAssignment(at);
+    // Lido antes de gravar a mensagem nova: a última resposta de um atendente decide se alguém está atendendo.
+    const lastHumanReplyAt = record.lastReplyAt;
     assignments.set(conversationId, withCustomerMessage(record, at));
     try { saveAssignments(); }
     catch { console.error('[CRM][sla] Falha ao gravar o horário da mensagem do cliente.'); }
+    void sendAwayMessage(conversationId, at, lastHumanReplyAt);
   }
 });
 
@@ -1028,6 +1042,8 @@ function fillWelcome(text: string, contactName?: string) {
 }
 async function sendWelcome(conversationId: string, at: string, contactName?: string) {
   if (!welcomeSettings.enabled || !welcomeSettings.text.trim() || !sock || !isConnected) return;
+  // Fora do expediente, com o aviso ligado, quem responde é o aviso (a boas-vindas promete atendimento "em instantes").
+  if (awaySettings.enabled && !isWithinBusinessHours(Date.now(), settingsStore.get().settings)) return;
   // Só para conversa que acabou de chegar: histórico antigo sincronizado não recebe boas-vindas.
   if (Date.now() - Date.parse(at) > 10 * 60 * 1000) return;
   try {
@@ -1037,6 +1053,37 @@ async function sendWelcome(conversationId: string, at: string, contactName?: str
     if (sent?.key?.id) storeSentMessage(conversationId, sent.key.id, text);
     console.log('[CRM][boas-vindas] Mensagem automática enviada a um novo atendimento.');
   } catch (error) { console.error('[CRM][boas-vindas] Falha ao enviar a mensagem automática.', error); }
+}
+/** Aviso fora do expediente: no máximo uma vez por período fechado e por conversa, só para
+ * mensagem recebida agora (não histórico) e nunca se um atendente respondeu nos últimos 30 minutos. */
+const awaySending = new Set<string>();
+async function sendAwayMessage(conversationId: string, at: string, lastHumanReplyAt?: string) {
+  if (!awaySettings.enabled || !sock || !isConnected || awaySending.has(conversationId)) return;
+  const nowMs = Date.now();
+  const lastAway = awaySent.get(conversationId);
+  const decision = decideAwayMessage({
+    away: awaySettings, sla: settingsStore.get().settings, nowMs, messageAtMs: Date.parse(at),
+    lastAwayAtMs: lastAway ? Date.parse(lastAway) : null,
+    lastHumanReplyAtMs: lastHumanReplyAt ? Date.parse(lastHumanReplyAt) : null
+  });
+  if (!decision.send) return;
+  awaySending.add(conversationId);
+  try {
+    // Grava o registro antes de enviar: se o disco falhar, não manda (melhor não avisar do que avisar repetido após reinício).
+    const nextSent = new Map(awaySent);
+    nextSent.set(conversationId, new Date(nowMs).toISOString());
+    for (const [id, when] of nextSent) if (nowMs - Date.parse(when) > AWAY_SENT_RETENTION_MS) nextSent.delete(id);
+    try { writeJsonAtomically(AWAY_SENT_FILE, Object.fromEntries(nextSent)); }
+    catch { console.error('[CRM][fora-do-expediente] Não foi possível gravar o registro; aviso não enviado.'); return; }
+    awaySent = nextSent;
+    const conversation = conversations.get(conversationId);
+    const text = fillWelcome(awaySettings.text.trim(), conversation?.name);
+    const sent = await sock.sendMessage(conversationId, { text });
+    if (sent) cacheMessageForRetry(sent);
+    if (sent?.key?.id) storeSentMessage(conversationId, sent.key.id, text);
+    console.log('[CRM][fora-do-expediente] Aviso automático enviado.');
+  } catch (error) { console.error('[CRM][fora-do-expediente] Falha ao enviar o aviso automático.', error); }
+  finally { awaySending.delete(conversationId); }
 }
 // Foto de perfil do WhatsApp do cliente. Cache em memória: 6 h quando há foto, 1 h quando não
 // há (ou a privacidade do cliente esconde). Só para quem vê a conversa completa.
@@ -1096,6 +1143,22 @@ app.put('/api/admin/welcome', (req, res) => {
   catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
   welcomeSettings = { enabled, text };
   return res.json(welcomeSettings);
+});
+app.get('/api/admin/away', (req, res) => {
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
+  const sla = settingsStore.get().settings;
+  return res.json({ ...awaySettings, businessHoursConfigured: sla.businessHours !== null, openNow: isWithinBusinessHours(Date.now(), sla) });
+});
+app.put('/api/admin/away', (req, res) => {
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera a mensagem automática.' });
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, AWAY_MAX_TEXT) : '';
+  const enabled = req.body?.enabled === true;
+  if (enabled && !text) return res.status(400).json({ error: 'Escreva a mensagem antes de ligar.' });
+  try { writeJsonAtomically(AWAY_FILE, { enabled, text }); }
+  catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
+  awaySettings = { enabled, text: text || DEFAULT_AWAY_SETTINGS.text };
+  const sla = settingsStore.get().settings;
+  return res.json({ ...awaySettings, businessHoursConfigured: sla.businessHours !== null, openNow: isWithinBusinessHours(Date.now(), sla) });
 });
 // ADR-002, seção 8 (PR 6c): migração assistida do Kanban que ficava no navegador (só o proprietário).
 app.use(kanbanMigrationRoutes({ file: path.join(DATA_DIR, 'kanban-migrations.json'), conversations: () => [...conversations.values()].filter(c => c.id !== 'demo-1').map(withAssignment), audit: auditLog }));

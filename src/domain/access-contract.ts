@@ -411,6 +411,9 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/deals/:id/sale': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); produto e preço obrigatórios; fora do alcance = 404' },
   'GET /api/admin/distribution': { access: 'admin', capability: 'accounts.manage' },
   'PUT /api/admin/distribution/:id': { access: 'admin', capability: 'accounts.manage' },
+  // Mensagem automática fora do expediente (texto e liga/desliga).
+  'GET /api/admin/away': { access: 'admin', capability: 'settings.manage' },
+  'PUT /api/admin/away': { access: 'admin', capability: 'settings.manage' },
   'GET /api/queue/policy': { access: 'session' },
   'GET /api/activities': { access: 'scoped', rule: 'só de clientes visíveis (contato/conversa ou negócio visível do mesmo telefone); ?client fora do alcance = 404' },
   'POST /api/clients/:key/activities': { access: 'scoped', rule: 'cliente visível; negócio opcional visível e do mesmo cliente; responsável = conta ativa' },
