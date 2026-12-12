@@ -110,18 +110,51 @@ export function copilotRoutes(deps: {
   // texto, montados pela tela a partir dos dados que a própria conta já vê; nenhum nome de
   // cliente, telefone ou mensagem. A rota não grava nada e não envia nada ao WhatsApp.
   const activeReportByUser = new Set<string>();
+  const reportPeriods = new Set(['7d', '30d', '90d', 'mes', 'ano', 'tudo']);
+  const reportKpis = new Set(['leads', 'matriculas', 'conversao', 'qualificacao', 'abertos', 'atendimentos', 'primeira_resposta', 'aguardando', 'tarefas_concluidas', 'tarefas_prazo', 'tarefas_atrasadas']);
+  const safeMetricNumber = (value: unknown): value is number | null =>
+    value === null || (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 1_000_000_000);
+  function normalizeReportPayload(value: unknown): { period: string; metrics: Array<{ id: string; current: number | null; previous: number | null; numerator: number | null; denominator: number | null }> } | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const input = value as Record<string, unknown>;
+    if (Object.keys(input).some(key => !['period', 'metrics'].includes(key))) return null;
+    if (typeof input.period !== 'string' || !reportPeriods.has(input.period)) return null;
+    if (!Array.isArray(input.metrics) || input.metrics.length < 1 || input.metrics.length > 20) return null;
+    const seen = new Set<string>();
+    const metrics = [];
+    for (const item of input.metrics) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+      const metric = item as Record<string, unknown>;
+      if (Object.keys(metric).some(key => !['id', 'current', 'previous', 'numerator', 'denominator'].includes(key))) return null;
+      if (typeof metric.id !== 'string' || !reportKpis.has(metric.id) || seen.has(metric.id)) return null;
+      if (!safeMetricNumber(metric.current) || !safeMetricNumber(metric.previous)) return null;
+      const numerator = metric.numerator === undefined ? null : metric.numerator;
+      const denominator = metric.denominator === undefined ? null : metric.denominator;
+      if (!safeMetricNumber(numerator) || !safeMetricNumber(denominator)) return null;
+      seen.add(metric.id);
+      metrics.push({ id: metric.id, current: metric.current, previous: metric.previous, numerator, denominator });
+    }
+    return { period: input.period, metrics };
+  }
+
   router.post('/api/ai/report-analysis', async (req, res) => {
     const user = getUser(req);
     if (!deps.canViewReports?.(user) || !deps.service.analyzeReport) return res.status(403).json({ error: 'Sua conta não vê relatórios.' });
-    const report = typeof req.body?.report === 'string' ? req.body.report.trim() : '';
-    const fallback = typeof req.body?.fallback === 'string' ? req.body.fallback.trim() : '';
-    if (!report || report.length > 12000 || fallback.length > 6000) return res.status(400).json({ error: 'Relatório inválido para análise.' });
+    const payload = normalizeReportPayload(req.body);
+    if (!payload) return res.status(400).json({ error: 'Envie somente indicadores agregados válidos para análise.' });
+    // O servidor monta o contexto a partir de uma allowlist. Nenhum texto, rótulo de dimensão,
+    // nome, telefone, mensagem ou campo livre recebido do navegador é encaminhado ao provedor.
+    const report = [
+      `period=${payload.period}`,
+      ...payload.metrics.map(metric => `${metric.id}: current=${metric.current}; previous=${metric.previous}; numerator=${metric.numerator}; denominator=${metric.denominator}`)
+    ].join('\n');
+    const fallback = 'Análise demonstrativa baseada somente nos indicadores agregados enviados.';
     if (activeReportByUser.has(user.id)) return res.status(429).json({ error: 'Já existe uma análise em andamento. Aguarde.' });
     activeReportByUser.add(user.id);
     const controller = new AbortController();
     res.on('close', () => { if (!res.writableEnded) controller.abort(); });
     try {
-      const analysis = await deps.service.analyzeReport({ report, fallback: fallback || 'Sem análise disponível.' }, controller.signal);
+      const analysis = await deps.service.analyzeReport({ report, fallback }, controller.signal);
       if (controller.signal.aborted || res.destroyed) return;
       if (!deps.canViewReports(getUser(req))) return res.status(403).json({ error: 'Sua conta não vê relatórios.' });
       return res.json({ analysis });
