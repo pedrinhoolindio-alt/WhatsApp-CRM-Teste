@@ -1,5 +1,5 @@
 // Página do Cliente (PR 4 do novo layout): dados do contato, negócios dele no funil, próximo
-// passo e linha do tempo das etapas. Só leitura: os negócios vêm de /api/deals, que já devolve
+// passo e linha do tempo das etapas. Os negócios vêm de /api/deals, que já devolve
 // apenas o que o atendente pode ver; edição continua no Pipeline.
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeft, BriefcaseBusiness, CalendarClock, History, MessageCircle, Phone, RefreshCw } from 'lucide-react';
@@ -15,9 +15,10 @@ type Props = {
   onChat?: () => void;
   chatDisabled?: boolean;
   onOpenPipeline: () => void;
+  onCreateDeal: (prefill: { name: string; phone: string }) => void;
 };
 
-export function ClientDetail({ client, user, members = [], onBack, onChat, chatDisabled, onOpenPipeline }: Props) {
+export function ClientDetail({ client, user, members = [], onBack, onChat, chatDisabled, onOpenPipeline, onCreateDeal }: Props) {
   const [deals, setDeals] = useState<UiDeal[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [stages, setStages] = useState<UiDealStage[]>([]);
@@ -83,8 +84,8 @@ export function ClientDetail({ client, user, members = [], onBack, onChat, chatD
 
     <div className="client-grid">
       <div className="client-card">
-        <div className="client-card-head"><h3><BriefcaseBusiness size={16}/> Negócios</h3><button type="button" onClick={onOpenPipeline}>Abrir funil</button></div>
-        {loading ? <p className="client-empty">Carregando…</p> : mine.length === 0 ? <p className="client-empty">Nenhum negócio com este telefone que você possa ver. Cadastre pelo funil de negócios.</p> :
+        <div className="client-card-head"><h3><BriefcaseBusiness size={16}/> Negócios</h3><div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><button type="button" onClick={() => onCreateDeal({ name, phone: client.phone || '' })} disabled={!client.phone} title={!client.phone ? 'Cadastre um telefone para vincular o negócio ao cliente' : 'Criar oportunidade para este cliente'}>Novo negócio</button><button type="button" onClick={onOpenPipeline}>Abrir funil</button></div></div>
+        {loading ? <p className="client-empty">Carregando…</p> : mine.length === 0 ? <p className="client-empty">Nenhum negócio associado a este cliente. Use “Novo negócio” para cadastrar uma oportunidade vinculada pelo telefone.</p> :
           <ul className="client-deals">{mine.map(deal => {
             const step = nextStepText(deal);
             return <li key={deal.id}>

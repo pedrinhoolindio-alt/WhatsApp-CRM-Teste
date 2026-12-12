@@ -97,6 +97,20 @@ describe('pipeline: compatibilidade com negócios antigos', () => {
 });
 
 
+describe('integração cliente e negócio', () => {
+  test('ficha do cliente encaminha nome e telefone para novo negócio pré-preenchido', () => {
+    const client = fs.readFileSync('src/ui/ClientDetail.tsx', 'utf8');
+    assert.ok(client.includes("onCreateDeal({ name, phone: client.phone || '' })"));
+    assert.ok(client.includes('Novo negócio'));
+    const app = fs.readFileSync('src/App.tsx', 'utf8');
+    assert.ok(app.includes('initialDealPrefill={dealPrefill}'));
+    assert.ok(app.includes("setDealPrefill(prefill); navigateModule('businesses')"));
+    const pipeline = fs.readFileSync('src/ui/DealsPipeline.tsx', 'utf8');
+    assert.ok(pipeline.includes('name: initialDealPrefill.name, phone: initialDealPrefill.phone'));
+    assert.ok(pipeline.includes("setEditing({ mode: 'new' })"));
+  });
+});
+
 describe('dashboard comercial', () => {
   test('exibe oportunidades, ganhos, perdas, conversão e tarefas atrasadas', () => {
     const source = fs.readFileSync(new URL('../src/ui/CommercialDashboard.tsx', import.meta.url), 'utf8');

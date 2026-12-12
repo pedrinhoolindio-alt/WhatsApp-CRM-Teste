@@ -8,7 +8,11 @@ import {
   labelOf, nextStepText, ownerLabel, type DealFilters, type DealForm, type UiDeal, type UiDealOrigin, type UiDealStage
 } from './deals-view';
 
-type Props = { user: { id: string } };
+type Props = {
+  user: { id: string };
+  initialDealPrefill?: { name: string; phone: string } | null;
+  onInitialDealPrefillConsumed?: () => void;
+};
 type Editing = { mode: 'new' } | { mode: 'edit'; deal: UiDeal };
 
 async function api(input: string, init: RequestInit = {}) {
@@ -18,7 +22,7 @@ async function api(input: string, init: RequestInit = {}) {
   return { response, data };
 }
 
-export function DealsPipeline({ user }: Props) {
+export function DealsPipeline({ user, initialDealPrefill = null, onInitialDealPrefillConsumed }: Props) {
   const [deals, setDeals] = useState<UiDeal[]>([]);
   const [stages, setStages] = useState<UiDealStage[]>([]);
   const [origins, setOrigins] = useState<UiDealOrigin[]>([]);
@@ -51,6 +55,14 @@ export function DealsPipeline({ user }: Props) {
     setError('');
   }
   useEffect(() => { void load(); }, []);
+
+  useEffect(() => {
+    if (!initialDealPrefill) return;
+    setForm({ ...EMPTY_DEAL_FORM, name: initialDealPrefill.name, phone: initialDealPrefill.phone });
+    setFormError('');
+    setEditing({ mode: 'new' });
+    onInitialDealPrefillConsumed?.();
+  }, [initialDealPrefill, onInitialDealPrefillConsumed]);
 
   const visible = useMemo(() => filterDeals(deals, filters, user.id), [deals, filters, user.id]);
   const columns = useMemo(() => groupByStage(visible, stages), [visible, stages]);
