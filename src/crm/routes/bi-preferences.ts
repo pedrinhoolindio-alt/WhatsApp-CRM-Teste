@@ -61,11 +61,19 @@ export function biPreferencesRoutes(options: { dir: string }) {
   const router = express.Router();
   const fileFor = (userId: string) => path.join(options.dir, createHash('sha256').update(userId).digest('hex') + '.json');
   function read(file: string): Preferences {
-    if (!fs.existsSync(file)) return defaults();
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const value = normalize(parsed);
-    if (!value) throw new Error('invalid_preferences');
-    return value;
+    let descriptor: number;
+    try { descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return defaults();
+      throw error;
+    }
+    try {
+      if (!fs.fstatSync(descriptor).isFile()) throw new Error('invalid_preferences_file');
+      const parsed = JSON.parse(fs.readFileSync(descriptor, 'utf8'));
+      const value = normalize(parsed);
+      if (!value) throw new Error('invalid_preferences');
+      return value;
+    } finally { fs.closeSync(descriptor); }
   }
   function write(file: string, value: Preferences) {
     fs.mkdirSync(options.dir, { recursive: true, mode: 0o700 });
