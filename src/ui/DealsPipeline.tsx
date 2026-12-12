@@ -143,7 +143,7 @@ export function DealsPipeline({ user }: Props) {
         </div>
         : <div className="deals-list">
           <table>
-            <thead><tr><th>Interessado</th><th>Curso</th><th>Etapa</th><th>Origem</th><th>Responsável</th><th>Próximo passo</th></tr></thead>
+            <thead><tr><th>Interessado</th><th>Produto/serviço</th><th>Etapa</th><th>Origem</th><th>Responsável</th><th>Próximo passo</th></tr></thead>
             <tbody>{visible.map(deal => { const next = nextStepText(deal); return (
               <tr key={deal.id} onClick={() => openEdit(deal)} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') openEdit(deal); }}>
                 <td><b>{deal.name}</b><small>{deal.phone || deal.email || ''}</small></td>
@@ -165,7 +165,7 @@ export function DealsPipeline({ user }: Props) {
           {field('name', 'Nome do interessado *', { required: true, maxLength: 120, autoFocus: true })}
           {field('phone', 'Telefone', { inputMode: 'tel', maxLength: 20 })}
           {field('email', 'E-mail', { type: 'email', maxLength: 160 })}
-          {field('course', 'Curso de interesse', { maxLength: 120 })}
+          {field('course', 'Produto/serviço de interesse', { maxLength: 120 })}
           <label className="deal-field"><span>Origem *</span><select value={form.origin} onChange={e => setForm({ ...form, origin: e.target.value })}>{origins.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}</select></label>
           {field('campaign', 'Campanha', { maxLength: 120 })}
           {field('objective', 'Objetivo', { maxLength: 300 })}
