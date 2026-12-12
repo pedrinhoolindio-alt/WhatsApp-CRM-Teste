@@ -62,7 +62,7 @@ export function DealsPipeline({ user, initialDealPrefill = null, onInitialDealPr
     setFormError('');
     setEditing({ mode: 'new' });
     onInitialDealPrefillConsumed?.();
-  }, [initialDealPrefill]);
+  }, [initialDealPrefill, onInitialDealPrefillConsumed]);
 
   const visible = useMemo(() => filterDeals(deals, filters, user.id), [deals, filters, user.id]);
   const columns = useMemo(() => groupByStage(visible, stages), [visible, stages]);
