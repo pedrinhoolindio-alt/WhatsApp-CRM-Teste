@@ -199,7 +199,7 @@ export function activityRoutes({ store, deals, audit, clientVisible, accountActi
     const at = now().toISOString();
     const activity: Activity = {
       ...checked.value, id: newActivityId(), clientKey: key, dealId: link.deal?.id ?? null, assigneeId, kind, cadenceStep: null,
-      doneAt: null, doneBy: null, version: 1, createdAt: at, createdBy: user.id, updatedAt: at
+      doneAt: null, doneBy: null, version: 1, createdAt: at, createdBy: user.id, updatedAt: at, history: []
     };
     const step = beginAudit(audit, res, user, { action: 'activities.create', target: { type: 'activity', id: activity.id } });
     if (!step) return;
@@ -229,7 +229,7 @@ export function activityRoutes({ store, deals, audit, clientVisible, accountActi
     const at = now().toISOString();
     const created: Activity[] = cadenceTasks(start).map(task => ({
       ...task, id: newActivityId(), clientKey: key, dealId, assigneeId: assignee.id, kind: 'task', doneAt: null, doneBy: null,
-      version: 1, createdAt: at, createdBy: user.id, updatedAt: at
+      version: 1, createdAt: at, createdBy: user.id, updatedAt: at, history: []
     }));
     const step = beginAudit(audit, res, user, { action: 'activities.cadence', target: { type: 'contact', id: key } });
     if (!step) return;
@@ -280,7 +280,12 @@ export function activityRoutes({ store, deals, audit, clientVisible, accountActi
     const doneChanged = doneAt !== activity.doneAt;
     if (doneChanged && !author && activity.assigneeId !== user.id) return res.status(403).json({ error: 'Só o responsável, quem criou ou o administrador conclui ou reabre esta tarefa.' });
     if (changed.length === 0 && !doneChanged) return res.json({ ok: true, unchanged: true, activity: view(activity) });
-    const next: Activity = { ...activity, ...checked.value, assigneeId, doneAt, doneBy, version: activity.version + 1, updatedAt: now().toISOString() };
+    const at = now().toISOString();
+    const historyFields = [...changed, ...(doneChanged ? ['done'] : [])];
+    const action = doneChanged ? (doneAt ? 'completed' : 'reopened') : 'updated';
+    const previousHistory = activity.history ?? [];
+    const history = [...previousHistory, { at, actorId: user.id, fields: historyFields, action }].slice(-100);
+    const next: Activity = { ...activity, ...checked.value, assigneeId, doneAt, doneBy, version: activity.version + 1, updatedAt: at, history };
     const step = beginAudit(audit, res, user, { action: 'activities.update', target: { type: 'activity', id: activity.id } });
     if (!step) return;
     const details: Record<string, unknown> = { changed };
