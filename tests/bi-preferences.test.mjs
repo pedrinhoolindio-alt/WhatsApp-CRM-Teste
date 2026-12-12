@@ -28,12 +28,16 @@ describe('preferências do Meu BI por usuário', () => {
       updatedAt: '2026-12-12T00:00:00.000Z', contract: 1
     };
     try {
-      assert.deepEqual((await (await call('user-a')).json()).preferences.savedReports, []);
+      const initial = await (await call('user-a')).json();
+      assert.deepEqual(initial.preferences.savedReports, []);
+      assert.equal(initial.stored, false, 'identifica conta sem preferências persistidas');
+      assert.ok(initial.preferences.execIds.includes('primeira_resposta_util'), 'default inclui o KPI de tempo útil');
       const saved = await call('user-a', 'PUT', { execIds: ['leads', 'matriculas'], savedReports: [report] });
       assert.equal(saved.status, 200);
       const reloaded = await (await call('user-a')).json();
       assert.deepEqual(reloaded.preferences.execIds, ['leads', 'matriculas']);
       assert.equal(reloaded.preferences.savedReports[0].name, 'Visão comercial');
+      assert.equal(reloaded.stored, true, 'preferências passam a ser identificadas como persistidas');
       const other = await (await call('user-b')).json();
       assert.deepEqual(other.preferences.savedReports, []);
       assert.notDeepEqual(other.preferences.execIds, reloaded.preferences.execIds);
