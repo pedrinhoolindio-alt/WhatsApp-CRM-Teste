@@ -1,4 +1,4 @@
-// Pipeline de negócios (PR 3 do novo layout): as 7 etapas do Senac em colunas, com filtros,
+// Pipeline comercial genérico: etapas padrão independentes do segmento da empresa, com filtros,
 // quadro ou lista, cadastro, edição e troca de etapa (arrastar ou escolher). O servidor confere
 // permissão e versão em cada mudança; a tela só mostra o que ele devolve.
 import { useEffect, useMemo, useState } from 'react';
@@ -96,10 +96,10 @@ export function DealsPipeline({ user }: Props) {
   return (
     <section className="deals-page">
       <div className="deals-toolbar">
-        <label className="deals-search"><Search size={16}/><input placeholder="Buscar por nome, telefone, e-mail ou curso" value={filters.text} onChange={e => setFilters({ ...filters, text: e.target.value })} aria-label="Buscar negócios"/></label>
+        <label className="deals-search"><Search size={16}/><input placeholder="Buscar por nome, telefone, e-mail ou produto/serviço" value={filters.text} onChange={e => setFilters({ ...filters, text: e.target.value })} aria-label="Buscar negócios"/></label>
         <label className="deals-filter"><span>Responsável</span><select value={filters.owner} onChange={e => setFilters({ ...filters, owner: e.target.value as DealFilters['owner'] })}><option value="all">Todos</option><option value="mine">Meus</option><option value="none">Sem responsável</option></select></label>
         <label className="deals-filter"><span>Origem</span><select value={filters.origin} onChange={e => setFilters({ ...filters, origin: e.target.value })}><option value="">Todas</option>{origins.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}</select></label>
-        <label className="deals-filter"><span>Curso</span><select value={filters.course} onChange={e => setFilters({ ...filters, course: e.target.value })}><option value="">Todos</option>{courses.map(c => <option key={c} value={c}>{c}</option>)}</select></label>
+        <label className="deals-filter"><span>Produto/serviço</span><select value={filters.course} onChange={e => setFilters({ ...filters, course: e.target.value })}><option value="">Todos</option>{courses.map(c => <option key={c} value={c}>{c}</option>)}</select></label>
         {filtered && <button type="button" className="deals-clear" onClick={() => setFilters(EMPTY_FILTERS)}><Filter size={14}/> Limpar</button>}
         <div className="deals-actions">
           <div className="deals-view-toggle" role="group" aria-label="Modo de exibição">
@@ -125,7 +125,7 @@ export function DealsPipeline({ user }: Props) {
                     onDragStart={e => { setDragged(deal.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', deal.id); }}
                     onDragEnd={() => { setDragged(''); setDropTarget(''); }}>
                     <button type="button" className="deal-card-open" onClick={() => openEdit(deal)} aria-label={'Abrir negócio de ' + deal.name}>
-                      <span className="deal-card-top"><span className="avatar deal-avatar">{deal.name.slice(0, 1).toUpperCase()}</span><span><b>{deal.name}</b><small>{deal.course || 'Curso não informado'}</small></span></span>
+                      <span className="deal-card-top"><span className="avatar deal-avatar">{deal.name.slice(0, 1).toUpperCase()}</span><span><b>{deal.name}</b><small>{deal.course || 'Produto/serviço não informado'}</small></span></span>
                       <span className="deal-card-tags"><i>{labelOf(origins, deal.origin)}</i><i className="owner">{ownerLabel(deal.ownerId, user.id)}</i></span>
                       {next && <span className={'deal-card-next' + (next.late ? ' late' : '')}>{next.late ? 'Atrasado: ' : 'Próximo: '}{next.text}</span>}
                     </button>
