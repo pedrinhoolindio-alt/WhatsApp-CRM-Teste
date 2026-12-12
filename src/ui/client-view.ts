@@ -34,7 +34,7 @@ export function dealsOfClient(deals: readonly UiDeal[], client: UiClient): UiDea
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export type TimelineItem = { at: string; dealId: string | null; dealName: string; kind: 'created' | 'stage' | 'note' | 'task' | 'done'; text: string; detail?: string | null; who?: string };
+export type TimelineItem = { at: string; dealId: string | null; dealName: string; kind: 'created' | 'stage' | 'note' | 'task' | 'done' | 'updated'; text: string; detail?: string | null; who?: string };
 
 /** Linha do tempo: criação e cada troca de etapa de todos os negócios, mais recente primeiro. */
 export function clientTimeline(deals: readonly UiDeal[], stages: readonly UiDealStage[]): TimelineItem[] {
@@ -51,16 +51,24 @@ export function clientTimeline(deals: readonly UiDeal[], stages: readonly UiDeal
   return items.sort((a, b) => b.at.localeCompare(a.at));
 }
 
-/** Junta notas, criação/conclusão de tarefas e mudanças do funil numa única linha do tempo. */
+/** Junta notas, atualizações/conclusões de atividades e mudanças do funil numa única linha do tempo. */
 export function activityTimeline(items: readonly Activity[], dealName: (id: string | null) => string, person: (id: string | null) => string): TimelineItem[] {
   const out: TimelineItem[] = [];
   for (const item of items) {
     const base = { dealId: item.dealId, dealName: dealName(item.dealId) };
     if (item.kind === 'note') {
       out.push({ ...base, at: item.createdAt, kind: 'note', text: `Nota: ${item.title}`, detail: item.body, who: person(item.createdBy) });
+      if (item.updatedAt > item.createdAt) {
+        out.push({ ...base, at: item.updatedAt, kind: 'updated', text: `Nota atualizada: ${item.title}`, detail: 'Exibindo a última atualização registrada.' });
+      }
       continue;
     }
     out.push({ ...base, at: item.createdAt, kind: 'task', text: `Tarefa criada: ${item.title}`, who: `${person(item.createdBy)} → ${person(item.assigneeId)}` });
+    const updatedAfterCreation = item.updatedAt > item.createdAt;
+    const updatedSeparatelyFromCompletion = !item.doneAt || Date.parse(item.updatedAt) - Date.parse(item.doneAt) > 1000;
+    if (updatedAfterCreation && updatedSeparatelyFromCompletion) {
+      out.push({ ...base, at: item.updatedAt, kind: 'updated', text: `Tarefa atualizada: ${item.title}`, detail: 'Exibindo a última atualização registrada.' });
+    }
     if (item.doneAt) out.push({ ...base, at: item.doneAt, kind: 'done', text: `Tarefa concluída: ${item.title}`, who: person(item.doneBy) });
   }
   return out;
