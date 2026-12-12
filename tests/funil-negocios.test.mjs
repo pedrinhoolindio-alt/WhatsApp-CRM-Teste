@@ -1,4 +1,4 @@
-// Negócios (leads) do funil comercial do Senac: PR 2 do plano do novo layout.
+// Negócios e oportunidades do funil comercial genérico.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,10 +15,10 @@ const NO_TOTP = { CRM_OWNER_EMAIL: OWNER_ENV.CRM_OWNER_EMAIL, CRM_OWNER_NAME: OW
 const ADMIN = { kind: 'admin', id: 'owner' };
 
 describe('funil: regras puras', () => {
-  test('as 7 etapas do Guia de Vendas, na ordem', () => {
+  test('as etapas padrão do funil comercial genérico, na ordem', () => {
     assert.deepEqual(DEAL_STAGES.map(s => s.label), [
-      'Lead recebido', 'Contato realizado', 'Interesse qualificado', 'Inscrição iniciada',
-      'Inscrição concluída', 'Seleção/aprovação', 'Matrícula confirmada'
+      'Novo lead', 'Contato inicial', 'Qualificação', 'Proposta enviada',
+      'Em negociação', 'Aguardando decisão', 'Ganho', 'Perdido'
     ]);
     assert.ok(DEAL_ORIGINS.some(o => o.id === 'whatsapp'));
     assert.ok(DEAL_ORIGINS.some(o => o.id === 'meta_lead_ads'));
@@ -119,8 +119,26 @@ describe('funil: rotas no servidor real', () => {
     assert.equal(res.headers.get('cache-control'), 'no-store');
     const body = await json(res);
     assert.deepEqual(body.deals, []);
-    assert.equal(body.stages.length, 7);
+    assert.equal(body.stages.length, 8);
     assert.equal(fs.existsSync(file()), false);
+  });
+
+  test('configuração do funil: somente administrador altera; mudança é persistida e auditada', async () => {
+    const current = await json(await call(owner, 'GET', '/api/deals'));
+    const renamed = current.stages.map(stage => stage.id === 'novo_lead' ? { ...stage, label: 'Entrada de oportunidades' } : stage);
+    const denied = await call(lia.cookie, 'PUT', '/api/admin/pipeline-stages', { stages: renamed });
+    assert.equal(denied.status, 403, 'atendente não configura o funil');
+    const saved = await call(owner, 'PUT', '/api/admin/pipeline-stages', { stages: renamed });
+    assert.equal(saved.status, 200);
+    const after = await json(await call(owner, 'GET', '/api/deals'));
+    assert.equal(after.stages[0].label, 'Entrada de oportunidades');
+    const audit = auditLines().filter(line => line.action === 'pipeline_stages.update' && line.phase === 'outcome').pop();
+    assert.equal(audit.result, 'ok');
+    assert.ok(audit.details.stageIdsBefore.includes('novo_lead'));
+    assert.ok(audit.details.stageIdsAfter.includes('novo_lead'));
+    const restored = await call(owner, 'PUT', '/api/admin/pipeline-stages', { stages: current.stages });
+    assert.equal(restored.status, 200, 'restaura a configuração original do teste');
+    assert.equal((await json(await call(owner, 'GET', '/api/deals'))).stages[0].label, 'Novo lead');
   });
 
   let liaDeal;
@@ -129,7 +147,7 @@ describe('funil: rotas no servidor real', () => {
     assert.equal(res.status, 201);
     liaDeal = (await json(res)).deal;
     assert.match(liaDeal.id, /^d_/);
-    assert.equal(liaDeal.stage, 'lead_recebido');
+    assert.equal(liaDeal.stage, 'novo_lead');
     assert.equal(liaDeal.version, 1);
     assert.equal(liaDeal.stageHistory.length, 1);
     assert.ok(liaDeal.ownerId);
@@ -148,30 +166,30 @@ describe('funil: rotas no servidor real', () => {
     const created = await json(await call(owner, 'POST', '/api/deals', { name: 'Caio', origin: 'telefone', ownerId: null }));
     assert.equal(created.deal.ownerId, null);
     assert.deepEqual((await json(await call(lia.cookie, 'GET', '/api/deals'))).deals.map(d => d.id), [liaDeal.id], 'sem responsável só para quem vê todos');
-    const hidden = await call(lia.cookie, 'POST', `/api/deals/${created.deal.id}/stage`, { stage: 'contato_realizado', expectedVersion: 1 });
+    const hidden = await call(lia.cookie, 'POST', `/api/deals/${created.deal.id}/stage`, { stage: 'contato_inicial', expectedVersion: 1 });
     assert.equal(hidden.status, 404);
     assert.ok(auditLines().some(l => l.action === 'access.denied' && l.target.id === created.deal.id));
     assert.equal((await call(lia.cookie, 'PUT', '/api/deals/d_naoexiste123', { expectedVersion: 1, fields: {} })).status, 404);
   });
 
   test('ver sem editar: quem só vê todos recebe 403 ao editar negócio de outra pessoa', async () => {
-    assert.equal((await call(bia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'contato_realizado', expectedVersion: 1 })).status, 403);
+    assert.equal((await call(bia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'contato_inicial', expectedVersion: 1 })).status, 403);
     assert.equal((await call(bia.cookie, 'PUT', `/api/deals/${liaDeal.id}`, { expectedVersion: 1, fields: { course: 'Moda' } })).status, 403);
   });
 
   test('etapa: muda com a versão certa, guarda o histórico; versão velha = 409 sem gravar', async () => {
-    const moved = await call(lia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'contato_realizado', expectedVersion: 1 });
+    const moved = await call(lia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'contato_inicial', expectedVersion: 1 });
     assert.equal(moved.status, 200);
     const deal = (await json(moved)).deal;
-    assert.equal(deal.stage, 'contato_realizado');
+    assert.equal(deal.stage, 'contato_inicial');
     assert.equal(deal.version, 2);
-    assert.deepEqual(deal.stageHistory.map(h => h.stage), ['lead_recebido', 'contato_realizado']);
-    const stale = await call(lia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'interesse_qualificado', expectedVersion: 1 });
+    assert.deepEqual(deal.stageHistory.map(h => h.stage), ['novo_lead', 'contato_inicial']);
+    const stale = await call(lia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'qualificacao', expectedVersion: 1 });
     assert.equal(stale.status, 409);
     assert.equal((await json(stale)).deal.version, 2);
-    assert.equal((await call(lia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'contato_realizado' })).status, 400, 'sem expectedVersion');
+    assert.equal((await call(lia.cookie, 'POST', `/api/deals/${liaDeal.id}/stage`, { stage: 'contato_inicial' })).status, 400, 'sem expectedVersion');
     const line = auditLines().find(l => l.action === 'deals.stage' && l.phase === 'outcome');
-    assert.deepEqual([line.details.stageBefore, line.details.stageAfter], ['lead_recebido', 'contato_realizado']);
+    assert.deepEqual([line.details.stageBefore, line.details.stageAfter], ['novo_lead', 'contato_inicial']);
     liaDeal = deal;
   });
 
@@ -209,7 +227,7 @@ describe('funil: rotas no servidor real', () => {
     await srv.stop();
     const saved = fs.readFileSync(file(), 'utf8');
     const broken = JSON.parse(saved);
-    broken.deals[0].stage = 'fase_inventada';
+    broken.deals[0].stage = 'Fase inválida';
     fs.writeFileSync(file(), JSON.stringify(broken));
     await assert.rejects(() => startServer({ workDir, env: { NODE_ENV: 'test', ...NO_TOTP } }), /corrompido/);
     fs.writeFileSync(file(), saved, { mode: 0o600 });
