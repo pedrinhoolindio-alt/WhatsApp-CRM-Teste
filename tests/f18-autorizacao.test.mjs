@@ -76,6 +76,7 @@ const ROUTES = [
   ['GET', '/api/reports/heatmap', 'sessao'],
   ['GET', '/api/sla/clocks', 'sessao'],
   ['POST', '/api/conversations/:id/read', 'sessao'],
+  ['GET', '/api/bi/sla-context', 'sessao'],
   ['GET', '/api/deals', 'sessao'],
   ['POST', '/api/deals', 'sessao'],
   ['PUT', '/api/deals/:id', 'sessao'],
