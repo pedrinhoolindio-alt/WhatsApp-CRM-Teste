@@ -911,7 +911,7 @@ app.get('/api/users', requireAuth, (req, res) => {
   const owner = ownerUser();
   return res.json({ users: owner ? [{ id: owner.id, name: owner.name }, ...accounts] : accounts });
 });
-// Funil comercial do Senac (PR 2 do novo layout): negócios/leads com as 7 etapas, em data/deals.json.
+// Funil comercial independente de segmento: negócios e etapas configuráveis, persistidos em data/.
 const dealsStore = new DealsStore(path.join(DATA_DIR, 'deals.json'));
 const pipelineStagesStore = new PipelineStagesStore(path.join(DATA_DIR, 'pipeline-stages.json'));
 app.use(dealRoutes({ store: dealsStore, pipelineStages: pipelineStagesStore, audit: auditLog, ownerExists: id => assignableUser(id) !== null }));
