@@ -75,6 +75,8 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/deals/:id/sale | sessão; `canEditDeal` + `expectedVersion` (409); produto e preço (centavos) obrigatórios; leva à etapa final; auditada `deals.sale` sem o preço | src/crm/routes/deals.ts |
 | GET | /api/admin/distribution | admin; modo de distribuição de leads de cada conta (manual/automático e limite) | src/crm/routes/distribution.ts |
 | PUT | /api/admin/distribution/:id | admin; validação no servidor (400 sem gravar); auditada `distribution.update` | src/crm/routes/distribution.ts |
+| GET | /api/admin/away | admin; mensagem automática fora do expediente e se o atendimento está aberto agora | server.ts |
+| PUT | /api/admin/away | admin; texto obrigatório para ligar (400) | server.ts |
 | GET | /api/queue/policy | sessão; diz se o lead novo fica só na Sala de Espera (mais de um atendente) | src/crm/routes/distribution.ts |
 | GET | /api/activities | sessão; só de clientes visíveis (contato/conversa visível ou negócio visível do mesmo telefone); `?client` fora do alcance = 404 | src/crm/routes/activities.ts |
 | POST | /api/clients/:key/activities | sessão; cliente visível; negócio opcional visível e do mesmo cliente; responsável = conta ativa; auditada `activities.create` | src/crm/routes/activities.ts |

@@ -73,6 +73,8 @@ const ROUTES = [
   ['POST', '/api/deals/:id/sale', 'sessao'],
   ['GET', '/api/admin/distribution', 'admin'],
   ['PUT', '/api/admin/distribution/:id', 'admin'],
+  ['GET', '/api/admin/away', 'admin'],
+  ['PUT', '/api/admin/away', 'admin'],
   ['GET', '/api/queue/policy', 'sessao'],
   ['GET', '/api/activities', 'sessao'],
   ['POST', '/api/clients/:key/activities', 'sessao'],
