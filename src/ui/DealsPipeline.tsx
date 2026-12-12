@@ -75,7 +75,8 @@ export function DealsPipeline({ user }: Props) {
     if (label.length > 40) return setStageError('Use até 40 caracteres no nome da etapa.');
     if (stageDraft.length >= 20) return setStageError('O funil permite até 20 etapas ativas.');
     if (stageDraft.some(stage => stage.label.trim().toLocaleLowerCase('pt-BR') === label.toLocaleLowerCase('pt-BR'))) return setStageError('Já existe uma etapa com esse nome.');
-    const base = stageIdFromLabel(label) || 'etapa';
+    const rawBase = stageIdFromLabel(label) || 'etapa';
+    const base = rawBase.length < 2 ? 'etapa_' + rawBase : rawBase;
     let id = base;
     let suffix = 2;
     while (stageDraft.some(stage => stage.id === id) || ['ganho', 'perdido'].includes(id)) id = base.slice(0, 28) + '_' + suffix++;
