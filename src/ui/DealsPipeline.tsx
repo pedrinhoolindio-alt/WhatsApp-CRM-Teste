@@ -261,8 +261,8 @@ export function DealsPipeline({ user, initialDealPrefill = null, onInitialDealPr
           {field('nextStep', 'Próximo passo combinado', { maxLength: 300 })}
           {field('nextStepAt', 'Data do próximo passo', { type: 'datetime-local' })}
         </div>
-        {editing.mode === 'edit' && (editing.deal.phone || '').replace(/\\D/g, '').length >= 8
-          ? <ActivitiesPanel key={editing.deal.id} clientKey={(editing.deal.phone || '').replace(/\\D/g, '')} clientName={editing.deal.name}
+        {editing.mode === 'edit' && (editing.deal.phone || '').replace(/\D/g, '').length >= 8
+          ? <ActivitiesPanel key={editing.deal.id} clientKey={(editing.deal.phone || '').replace(/\D/g, '')} clientName={editing.deal.name}
               clientDeals={[{ id: editing.deal.id, course: editing.deal.course, name: editing.deal.name }]}
               defaultDealId={editing.deal.id} focusDealId={editing.deal.id} currentUserId={user.id}/>
           : editing.mode === 'edit' ? <p className="deal-modal-sub">Para registrar atividades neste negócio, cadastre primeiro um telefone válido para o cliente.</p> : null}
