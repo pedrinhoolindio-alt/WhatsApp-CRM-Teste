@@ -48,4 +48,18 @@ describe('1ª resposta útil: expediente, feriado e fuso', () => {
     const transferred = conv({ serviceEvents: [...conv().serviceEvents, { type: 'assigned', at: '2026-12-10T12:00:00.000Z' }] });
     assert.equal(value('primeira_resposta', data([transferred])), 1080);
   });
+
+  test('atribui o KPI ao atendente que assumiu, mesmo após transferência', () => {
+    const transferred = conv({
+      assignedTo: 'b2',
+      serviceEvents: [
+        { type: 'queue_entered', at: '2026-12-09T18:30:00.000Z' },
+        { type: 'claimed', at: '2026-12-09T19:00:00.000Z', assignedTo: 'a1' },
+        { type: 'assigned', at: '2026-12-10T12:00:00.000Z', assignedTo: 'b2' }
+      ]
+    });
+    const result = computeKpi(kpiById('primeira_resposta'), data([transferred]), range, {}, NOW);
+    assert.equal(result.value, 1080);
+    assert.equal(result.rows[0].dims.owner, 'a1', 'o responsável do claim inicia e recebe a métrica');
+  });
 });
