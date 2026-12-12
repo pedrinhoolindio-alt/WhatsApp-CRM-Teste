@@ -77,7 +77,28 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
       const [dealData, activityData] = await Promise.all([readJson('/api/deals'), readJson('/api/activities')]);
       try {
         const preferenceData = await readJson('/api/bi/preferences');
-        const preferences = preferenceData.preferences || {};
+        let preferences = preferenceData.preferences || {};
+        // Migração única e conservadora do Meu BI antigo: só ocorre quando ainda não há
+        // arquivo do usuário no servidor. O localStorage original não é apagado.
+        if (preferenceData.stored === false) {
+          let legacyExec: unknown = null;
+          let legacyReports: BiSavedReport[] = [];
+          try { legacyExec = JSON.parse(localStorage.getItem('pulse.bi.exec.v1') || 'null'); } catch { /* legado inválido */ }
+          try { legacyReports = parseSavedReports(localStorage.getItem('pulse.bi.reports.v1')); } catch { /* legado inválido */ }
+          const migrated = {
+            execIds: isIdList(legacyExec) ? legacyExec : preferences.execIds,
+            savedReports: legacyReports.length ? legacyReports : (preferences.savedReports || [])
+          };
+          if ((isIdList(legacyExec) && legacyExec.length) || legacyReports.length) {
+            const savedResponse = await fetch('/api/bi/preferences', {
+              method: 'PUT', credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(migrated)
+            });
+            if (!savedResponse.ok) throw new Error('Não foi possível migrar suas preferências antigas do BI.');
+            preferences = (await savedResponse.json()).preferences || migrated;
+            setNotice('Preferências anteriores do Meu BI migradas para sua conta. O dado antigo foi preservado no navegador.');
+          }
+        }
         if (isIdList(preferences.execIds)) setExecIds(preferences.execIds);
         setSaved(parseSavedReports(JSON.stringify(preferences.savedReports || [])));
         setPreferencesReady(true);
