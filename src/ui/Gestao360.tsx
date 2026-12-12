@@ -210,7 +210,19 @@ export function Gestao360({ conversations, members, userName, onOpenConversation
   }
   async function downloadPdf() {
     if (!analysis) await analyze();
-    setPrinting(true);
+    try {
+      const response = await fetch('/api/reports/export', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ format: 'pdf', period, kpiCount: new Set([...execIds, ...biIds]).size })
+      });
+      if (response.status === 401) window.dispatchEvent(new Event('crm:session-expired'));
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || 'Não foi possível registrar a exportação.');
+      setPrinting(true);
+    } catch (cause) {
+      setNotice(cause instanceof Error ? cause.message : 'Não foi possível registrar a exportação.');
+    }
   }
 
   // ------------------------------------------------------------ peças visuais
