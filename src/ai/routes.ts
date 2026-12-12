@@ -121,7 +121,7 @@ export function copilotRoutes(deps: {
     if (typeof input.period !== 'string' || !reportPeriods.has(input.period)) return null;
     if (!Array.isArray(input.metrics) || input.metrics.length < 1 || input.metrics.length > 20) return null;
     const seen = new Set<string>();
-    const metrics = [];
+    const metrics: Array<{ id: string; current: number | null; previous: number | null; numerator: number | null; denominator: number | null }> = [];
     for (const item of input.metrics) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
       const metric = item as Record<string, unknown>;
