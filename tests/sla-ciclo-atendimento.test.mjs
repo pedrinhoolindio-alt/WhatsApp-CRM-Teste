@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateConversationSla, firstReplyOf } from '../src/domain/sla-engine.ts';
 import { DEFAULT_SLA_SETTINGS } from '../src/domain/sla-settings.ts';
-import { recordReply, reopenClosedAssignment, serviceEventForTransition } from '../src/domain/service-timeline.ts';
+import { claimForReply, recordReply, reopenClosedAssignment, serviceEventForTransition } from '../src/domain/service-timeline.ts';
 
 const settings = () => structuredClone(DEFAULT_SLA_SETTINGS); // 24x7, TPR 2/5 min
 const at = (hour, minute = 0) => new Date(Date.UTC(2026, 11, 9, hour + 3, minute)).toISOString();
@@ -66,4 +66,55 @@ test('eventos fora de ordem são ordenados antes de identificar o claim do ciclo
   const replied = recordReply(record, at(8, 9));
   assert.equal(replied.firstReplyAt, at(8, 9));
   assert.equal(firstReplyOf(replied, settings(), Date.parse(at(8, 12))).seconds, 240);
+});
+
+
+test('responder pela fila assume o atendimento e registra a primeira resposta no mesmo instante', () => {
+  const queued = assignment('queue', [ev('queue_entered', at(8), null)], {
+    assignedTo: null, assignedName: null, assignedAt: null
+  });
+  const replyAt = at(8, 4);
+  const claimed = claimForReply(queued, 'admin', 'Administrador', replyAt);
+  assert.equal(claimed.status, 'in_progress');
+  assert.equal(claimed.assignedTo, 'admin');
+  assert.equal(claimed.assignedName, 'Administrador');
+  assert.deepEqual(claimed.serviceEvents.at(-1), {
+    type: 'claimed', at: replyAt, actorId: 'admin', assignedTo: 'admin'
+  });
+  const replied = recordReply(claimed, replyAt);
+  assert.equal(replied.firstReplyAt, replyAt);
+  assert.equal(firstReplyOf(replied, settings(), Date.parse(at(8, 10))).seconds, 0);
+});
+
+test('resposta de outro admin não toma atendimento já assumido nem altera o claimed', () => {
+  const replyAt = at(8, 4);
+  const claimedByAgent = assignment('in_progress', [
+    ev('queue_entered', at(8), null),
+    { type: 'claimed', at: at(8, 1), actorId: 'agent-1', assignedTo: 'agent-1' }
+  ], { assignedTo: 'agent-1', assignedName: 'Atendente 1', assignedAt: at(8, 1) });
+  const unchanged = claimForReply(claimedByAgent, 'admin', 'Administrador', replyAt);
+  assert.equal(unchanged.assignedTo, 'agent-1');
+  assert.deepEqual(unchanged.serviceEvents, claimedByAgent.serviceEvents);
+  const replied = recordReply(unchanged, replyAt);
+  assert.equal(replied.firstReplyAt, replyAt);
+  assert.equal(replied.serviceEvents.filter(event => event.type === 'claimed').length, 1);
+});
+
+test('fila reaberta e respondida diretamente cria claimed e primeira resposta do novo ciclo', () => {
+  const oldCycle = assignment('closed', [
+    ev('queue_entered', at(8), null),
+    { type: 'claimed', at: at(8, 1), actorId: 'agent-1', assignedTo: 'agent-1' },
+    ev('closed', at(8, 30))
+  ], { firstReplyAt: at(8, 2), statusChangedAt: at(8, 30) });
+  const reopened = reopenClosedAssignment(oldCycle, at(10));
+  const replyAt = at(10, 5);
+  const claimed = claimForReply(reopened, 'admin', 'Administrador', replyAt);
+  assert.equal(claimed.assignedTo, 'admin');
+  assert.equal(claimed.serviceEvents.filter(event => event.type === 'claimed').length, 2);
+  assert.deepEqual(claimed.serviceEvents.at(-1), {
+    type: 'claimed', at: replyAt, actorId: 'admin', assignedTo: 'admin'
+  });
+  const replied = recordReply(claimed, replyAt);
+  assert.equal(replied.firstReplyAt, replyAt);
+  assert.equal(firstReplyOf(replied, settings(), Date.parse(at(10, 10))).seconds, 0);
 });
