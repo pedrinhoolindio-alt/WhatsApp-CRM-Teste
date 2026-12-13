@@ -61,7 +61,7 @@ import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canViewReports, has } from './src/domain/access-contract.js';
 import { canAssign, canViewAllContacts } from './src/domain/access-contract.js';
 import { sameClient } from './src/domain/activities.js';
-import { createQueuedAssignment, needsReopen, reopenClosedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
+import { claimForReply, createQueuedAssignment, needsReopen, reopenClosedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
 import { calculateSlaAlerts, calculateConversationClock, firstReplyOf, tmaSecondsOf } from './src/domain/sla-engine.js';
 import { visibleSlaAlerts } from './src/crm/sla-audience.js';
 import { readAiConfig } from './src/ai/config.js';
@@ -1205,9 +1205,20 @@ app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewCon
 
 const whatsappAccess = { socket: () => sock, connected: () => isConnected };
 app.use(contactRoutes({ whatsapp: whatsappAccess, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases, audit: auditLog, assignToStarter }));
-app.use(messageRoutes({ recordReply: (conversationId, at) => {
-  const record = assignments.get(conversationId);
-  if (!record) return;
+app.use(messageRoutes({ recordReply: (conversationId, at, actorId) => {
+  const current = assignments.get(conversationId);
+  if (!current) return;
+  let record = current;
+  const events = [...(record.serviceEvents ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const lastQueue = [...events].reverse().find(event => event.type === 'queue_entered');
+  const claim = [...events].reverse().find(event => event.type === 'claimed'
+    && (!lastQueue || Date.parse(event.at) >= Date.parse(lastQueue.at)));
+  const anotherOwner = record.status === 'in_progress' && Boolean(record.assignedTo) && record.assignedTo !== actorId;
+  if (!anotherOwner && (record.status === 'queue' || !claim)) {
+    const actor = assignableUser(actorId);
+    if (!actor) return;
+    record = claimForReply(record, actorId, actor.name, at);
+  }
   assignments.set(conversationId, withReply(record, at));
   saveAssignments();
 }, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog, onSent: storeSentMessage }));
