@@ -89,9 +89,43 @@ export function recordCustomerMessage(record: AssignmentRecord, at: string): Ass
 /** Registra resposta confirmada pelo WhatsApp pelo CRM, nunca mensagens enviadas pelo celular. */
 export function recordReply(record: AssignmentRecord, at: string): AssignmentRecord {
   if (!Number.isFinite(Date.parse(at))) throw new TypeError('Horário da resposta inválido.');
-  const cycleStart = [...(record.serviceEvents ?? [])].reverse().find(event => event.type === 'queue_entered')?.at;
-  const answeredThisCycle = record.firstReplyAt !== undefined && (!cycleStart || Date.parse(record.firstReplyAt) >= Date.parse(cycleStart));
-  return { ...record, lastReplyAt: later(record.lastReplyAt, at), ...(answeredThisCycle ? {} : { firstReplyAt: at }) };
+  const events = [...(record.serviceEvents ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const lastQueue = [...events].reverse().find(event => event.type === 'queue_entered');
+  const claim = [...events].reverse().find(event => event.type === 'claimed'
+    && (!lastQueue || Date.parse(event.at) >= Date.parse(lastQueue.at)));
+  const hasHumanReplyThisCycle = claim !== undefined
+    && record.firstReplyAt !== undefined
+    && Date.parse(record.firstReplyAt) >= Date.parse(claim.at);
+  const isHumanReplyAfterClaim = claim !== undefined && Date.parse(at) >= Date.parse(claim.at);
+  return {
+    ...record,
+    lastReplyAt: later(record.lastReplyAt, at),
+    ...(hasHumanReplyThisCycle || !isHumanReplyAfterClaim ? {} : { firstReplyAt: at })
+  };
+}
+
+/**
+ * Responder diretamente pela fila equivale a assumir o atendimento. Também corrige
+ * registros em que o ciclo atual está ativo, mas não recebeu o evento claimed.
+ * Um atendimento ativo pertencente a outra pessoa nunca é tomado por esta rotina.
+ */
+export function claimForReply(record: AssignmentRecord, actorId: string, actorName: string, at: string): AssignmentRecord {
+  if (!actorId || !actorName || !Number.isFinite(Date.parse(at))) throw new TypeError('Resposta de atendimento inválida.');
+  if (record.status === 'in_progress' && record.assignedTo && record.assignedTo !== actorId) return record;
+  const events = [...(record.serviceEvents ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const lastQueue = [...events].reverse().find(event => event.type === 'queue_entered');
+  const claim = [...events].reverse().find(event => event.type === 'claimed'
+    && (!lastQueue || Date.parse(event.at) >= Date.parse(lastQueue.at)));
+  if (record.status !== 'queue' && claim) return record;
+  const event = serviceEventForTransition({
+    previousStatus: 'queue', nextStatus: 'in_progress',
+    previousAssignee: null, nextAssignee: actorId, actorId, at
+  });
+  if (!event) return record;
+  return appendServiceEvent({
+    ...record, assignedTo: actorId, assignedName: actorName, assignedAt: at,
+    status: 'in_progress', statusVersion: (record.statusVersion ?? 0) + 1, statusChangedAt: at
+  }, event);
 }
 
 export function appendServiceEvent(
