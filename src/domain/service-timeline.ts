@@ -104,6 +104,30 @@ export function recordReply(record: AssignmentRecord, at: string): AssignmentRec
   };
 }
 
+/**
+ * Responder diretamente pela fila equivale a assumir o atendimento. Também corrige
+ * registros em que o ciclo atual está ativo, mas não recebeu o evento claimed.
+ * Um atendimento ativo pertencente a outra pessoa nunca é tomado por esta rotina.
+ */
+export function claimForReply(record: AssignmentRecord, actorId: string, actorName: string, at: string): AssignmentRecord {
+  if (!actorId || !actorName || !Number.isFinite(Date.parse(at))) throw new TypeError('Resposta de atendimento inválida.');
+  if (record.status === 'in_progress' && record.assignedTo && record.assignedTo !== actorId) return record;
+  const events = [...(record.serviceEvents ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const lastQueue = [...events].reverse().find(event => event.type === 'queue_entered');
+  const claim = [...events].reverse().find(event => event.type === 'claimed'
+    && (!lastQueue || Date.parse(event.at) >= Date.parse(lastQueue.at)));
+  if (record.status !== 'queue' && claim) return record;
+  const event = serviceEventForTransition({
+    previousStatus: 'queue', nextStatus: 'in_progress',
+    previousAssignee: null, nextAssignee: actorId, actorId, at
+  });
+  if (!event) return record;
+  return appendServiceEvent({
+    ...record, assignedTo: actorId, assignedName: actorName, assignedAt: at,
+    status: 'in_progress', statusVersion: (record.statusVersion ?? 0) + 1, statusChangedAt: at
+  }, event);
+}
+
 export function appendServiceEvent(
   record: AssignmentRecord,
   event: ServiceTimelineEvent
