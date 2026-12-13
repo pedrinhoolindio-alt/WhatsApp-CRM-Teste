@@ -1209,6 +1209,7 @@ app.use(messageRoutes({ recordReply: (conversationId, at, actorId) => {
   const current = assignments.get(conversationId);
   if (!current) return;
   let record = current;
+  let claimedNow = false;
   const events = [...(record.serviceEvents ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const lastQueue = [...events].reverse().find(event => event.type === 'queue_entered');
   const claim = [...events].reverse().find(event => event.type === 'claimed'
@@ -1218,9 +1219,11 @@ app.use(messageRoutes({ recordReply: (conversationId, at, actorId) => {
     const actor = assignableUser(actorId);
     if (!actor) return;
     record = claimForReply(record, actorId, actor.name, at);
+    claimedNow = record !== current;
   }
   assignments.set(conversationId, withReply(record, at));
   saveAssignments();
+  if (claimedNow) ensureDealForConversation(conversationId, actorId);
 }, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog, onSent: storeSentMessage }));
 
 io.use(async (socket, next) => {
