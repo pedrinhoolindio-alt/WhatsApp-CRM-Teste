@@ -28,6 +28,10 @@ export function createQueuedAssignment(at: string): AssignmentRecord {
 export function reopenClosedAssignment(record: AssignmentRecord, at: string): AssignmentRecord {
   if (!Number.isFinite(Date.parse(at))) throw new TypeError('Horário da fila inválido.');
   const { closeReason: _reason, closeNote: _note, ...rest } = record as AssignmentRecord & { closeReason?: unknown; closeNote?: unknown };
+  // Mensagem no mesmo segundo do encerramento (horário do WhatsApp sem milissegundos): o novo
+  // ciclo nunca começa antes do encerramento, para a linha do tempo seguir em ordem.
+  const closedAt = Date.parse(record.statusChangedAt ?? '');
+  if (Number.isFinite(closedAt) && Date.parse(at) < closedAt) at = new Date(closedAt).toISOString();
   return {
     ...rest,
     assignedTo: null,
@@ -45,7 +49,12 @@ export function needsReopen(record: AssignmentRecord | undefined, customerAt: st
   if (!record || record.status !== 'closed') return false;
   const closedAt = Date.parse(record.statusChangedAt ?? '');
   const at = Date.parse(customerAt);
-  return Number.isFinite(at) && (!Number.isFinite(closedAt) || at > closedAt);
+  if (!Number.isFinite(at)) return false;
+  if (!Number.isFinite(closedAt)) return true;
+  // O WhatsApp informa o horário da mensagem em segundos inteiros; o encerramento tem
+  // milissegundos. Mensagem no mesmo segundo do encerramento também reabre: na dúvida,
+  // o cliente volta para a Sala de Espera em vez de ficar sem resposta (QA do PR 152).
+  return at >= Math.floor(closedAt / 1000) * 1000;
 }
 
 export function serviceEventForTransition(input: {

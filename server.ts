@@ -323,6 +323,8 @@ function storeSentMessage(conversationId: string, id: string, text: string) {
 
 function emitConversationEvent(event: string, payload: any, chatId: string) {
   const conversation = conversations.get(chatId); if (!conversation) return;
+  // Mensagem nova vai para o disco antes de aparecer na tela de alguém.
+  if (event === 'whatsapp:message') persistConversationsNow();
   for (const client of io.sockets.sockets.values()) {
     const user = client.data.crmUser as CrmUser | undefined;
     if (!user) continue;
@@ -392,14 +394,19 @@ try {
   }
 }
 let lastSavedConversations = '';
-setInterval(() => {
+/** Grava conversations.json se algo mudou desde a última gravação. */
+function persistConversationsNow() {
   try {
     const snapshot = JSON.stringify([...conversations.values()]);
     if (snapshot === lastSavedConversations) return;
     writeJsonAtomically(CONVERSATIONS_FILE, JSON.parse(snapshot));
     lastSavedConversations = snapshot;
   } catch (error) { console.error('[CRM] Falha ao salvar conversas.', error); }
-}, 3000).unref();
+}
+// Rede de segurança para mudanças menores (nome, não lidas, status de entrega, anexo baixado).
+// Mensagem nova (recebida ou enviada) é gravada na hora em emitConversationEvent: uma queda
+// logo depois não pode apagar uma mensagem que a tela já mostrou (QA do PR 152, cenário 13b).
+setInterval(persistConversationsNow, 3000).unref();
 const MEDIA_DIR = process.env.CRM_MEDIA_DIR || path.join(DATA_DIR, 'media');
 const MEDIA_INDEX_FILE = path.join(DATA_DIR, 'media-index.json');
 const configuredMediaLimitMb = Number(process.env.WHATSAPP_MAX_INCOMING_MEDIA_MB || 50);
