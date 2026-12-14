@@ -66,7 +66,16 @@ export type DealFields = {
 
 export type DealStageChange = { stage: DealStage; at: string; by: string };
 
+/**
+ * Venda concluída (pedido do Pedro, 11/12 e 14/12): produto e preço vinculados ao atendimento,
+ * para contar no faturamento. Preço em centavos (inteiro). Exceção pedida por ele à regra
+ * "sem valores em reais" do handoff.
+ */
+export type DealSale = { product: string; priceCents: number; at: string; by: string };
+export const MAX_SALE_PRICE_CENTS = 100_000_000; // R$ 1.000.000,00
+
 export type Deal = DealFields & {
+  sale?: DealSale;
   id: string;
   stage: DealStage;
   ownerId: string | null;
@@ -177,6 +186,30 @@ export function changedDealFields(deal: DealFields, patch: Partial<DealFields>):
   return DEAL_FIELD_KEYS.filter(key => key in patch && patch[key] !== deal[key]);
 }
 
+/** Produto e preço informados ao registrar a venda. */
+export function validateSaleInput(input: unknown): Checked<{ product: string; priceCents: number }> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, error: 'Informe o produto e o preço da venda.' };
+  const data = input as Record<string, unknown>;
+  const product = typeof data.product === 'string' ? data.product.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim() : '';
+  if (!product) return { ok: false, error: 'Informe o produto vendido.' };
+  if (product.length > 120) return { ok: false, error: 'Produto: no máximo 120 caracteres.' };
+  const price = data.priceCents;
+  if (typeof price !== 'number' || !Number.isSafeInteger(price) || price < 1 || price > MAX_SALE_PRICE_CENTS) {
+    return { ok: false, error: 'Informe um preço válido, maior que zero.' };
+  }
+  return { ok: true, value: { product, priceCents: price } };
+}
+
+function isStoredSale(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const sale = value as Record<string, unknown>;
+  const checked = validateSaleInput(sale);
+  return checked.ok && checked.value.product === sale.product
+    && typeof sale.at === 'string' && !Number.isNaN(Date.parse(sale.at))
+    && typeof sale.by === 'string' && sale.by.length > 0;
+}
+
 /** Valida o registro lido do arquivo (falha fechada: qualquer desvio impede a partida). */
 export function isStoredDeal(value: unknown): value is Deal {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -193,5 +226,6 @@ export function isStoredDeal(value: unknown): value is Deal {
     && typeof deal.createdBy === 'string' && deal.createdBy.length > 0
     && Array.isArray(deal.stageHistory) && deal.stageHistory.length > 0
     && deal.stageHistory.every(item => item && typeof item === 'object' && isDealStage(item.stage) && iso(item.at) && typeof item.by === 'string' && item.by.length > 0)
-    && (deal.stageHistory[deal.stageHistory.length - 1] as DealStageChange).stage === deal.stage;
+    && (deal.stageHistory[deal.stageHistory.length - 1] as DealStageChange).stage === deal.stage
+    && isStoredSale(deal.sale);
 }

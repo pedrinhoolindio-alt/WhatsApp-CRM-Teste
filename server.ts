@@ -1055,6 +1055,40 @@ app.get('/api/conversations/:id/photo', async (req, res) => {
   res.set('Cache-Control', 'private, max-age=3600');
   return res.json({ url });
 });
+// A foto vem de pps.whatsapp.net, mas a CSP do CRM só aceita imagem do próprio servidor
+// (img-src 'self'): o navegador bloqueava e o cartão ficava só com as iniciais. O servidor
+// busca a imagem e devolve os bytes; a URL assinada do WhatsApp nunca chega à tela.
+const profilePhotoBytes = new Map<string, { url: string; type: string; body: Buffer }>();
+const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+app.get('/api/conversations/:id/photo/image', async (req, res) => {
+  const user = currentUser(req);
+  if (!user) return res.status(401).json({ error: 'Não autenticado.' });
+  const conversation = conversations.get(req.params.id) ?? conversations.get(conversationAliases.get(req.params.id) ?? '');
+  if (!conversation || conversationAccess.access(user, conversation) !== 'full') return res.status(404).end();
+  let url = profilePhotoCache.get(conversation.id)?.url ?? null;
+  if (!url && sock && isConnected) {
+    try { url = (await Promise.race([sock.profilePictureUrl(conversation.id, 'image'), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 8000))])) || null; }
+    catch { url = null; }
+    profilePhotoCache.set(conversation.id, { url, at: Date.now() });
+  }
+  if (!url || !/^https:\/\//i.test(url)) return res.status(404).end();
+  let stored = profilePhotoBytes.get(conversation.id);
+  if (!stored || stored.url !== url) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(8000), redirect: 'follow' });
+      const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!response.ok || !PHOTO_TYPES.has(type)) return res.status(404).end();
+      const body = Buffer.from(await response.arrayBuffer());
+      if (!body.length || body.length > 2 * 1024 * 1024) return res.status(404).end();
+      stored = { url, type, body };
+      profilePhotoBytes.set(conversation.id, stored);
+    } catch { return res.status(404).end(); }
+  }
+  res.set('Content-Type', stored.type);
+  res.set('Cache-Control', 'private, max-age=3600');
+  res.set('X-Content-Type-Options', 'nosniff');
+  return res.send(stored.body);
+});
 app.get('/api/admin/customer-wait', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
   return res.json(customerWaitSettings);
@@ -1069,6 +1103,11 @@ app.put('/api/admin/customer-wait', (req, res) => {
   catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
   customerWaitSettings = { followUpMinutes, closeMinutes };
   return res.json(customerWaitSettings);
+});
+// Produtos ativos para escolher ao registrar uma venda (qualquer conta logada; só o necessário).
+app.get('/api/products', (req, res) => {
+  if (!currentUser(req)) return res.status(401).json({ error: 'Não autenticado.' });
+  return res.json({ products: knowledgeBase.products.filter(item => item.active).map(item => ({ id: item.id, name: item.name, type: item.type, price: item.price })) });
 });
 app.get('/api/admin/knowledge', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê a base de conhecimento.' });

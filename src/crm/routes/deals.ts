@@ -16,7 +16,7 @@ import express from 'express';
 import { currentUser, type CrmUser } from '../../auth.js';
 import { canCreateDeal, canEditDeal, canSetDealOwner, canViewDeal } from '../../domain/access-contract.js';
 import {
-  changedDealFields, DEAL_ORIGINS, DEAL_STAGES, isDealStage, isStoredDeal, validateDealPatch, validateNewDeal,
+  changedDealFields, DEAL_ORIGINS, DEAL_STAGES, isDealStage, isStoredDeal, validateDealPatch, validateNewDeal, validateSaleInput,
   type Deal, type DealStage
 } from '../../domain/deals.js';
 import type { AuditLog } from '../../ops/audit-log.js';
@@ -195,6 +195,31 @@ export function dealRoutes({ store, audit, ownerExists, now = () => new Date() }
     if (!step) return;
     if (!save(res, next, step, { stageBefore: deal.stage, stageAfter: stage })) return;
     return res.json({ ok: true, unchanged: false, deal: next });
+  });
+
+  // Venda: vincula produto e preço ao negócio do atendimento (entra no faturamento) e leva o
+  // negócio à última etapa (Matrícula confirmada). Registrar de novo corrige a venda anterior.
+  router.post('/api/deals/:id/sale', (req, res) => {
+    const user = currentUser(req);
+    const deal = visibleDeal(req, res, user, 'deals.sale');
+    if (!deal) return;
+    if (!canEditDeal(actorOf(user), deal)) return res.status(403).json({ error: 'Sua conta só vê este negócio; registrar a venda pede outra permissão.' });
+    const checked = validateSaleInput(req.body);
+    if (!checked.ok) return res.status(400).json({ error: checked.error });
+    const expected = versionOf(req.body?.expectedVersion);
+    if (expected === null) return res.status(400).json({ error: 'Informe expectedVersion.' });
+    if (expected !== deal.version) return res.status(409).json({ error: 'O negócio mudou desde que você abriu. Confira e tente de novo.', code: 'stale_version', deal });
+    const at = now().toISOString();
+    const stage: DealStage = DEAL_STAGES[DEAL_STAGES.length - 1].id;
+    const next: Deal = {
+      ...deal, stage, version: deal.version + 1, updatedAt: at,
+      sale: { product: checked.value.product, priceCents: checked.value.priceCents, at, by: user.id },
+      stageHistory: deal.stage === stage ? deal.stageHistory : [...deal.stageHistory, { stage, at, by: user.id }]
+    };
+    const step = beginAudit(audit, res, user, { action: 'deals.sale', target: { type: 'deal', id: deal.id } });
+    if (!step) return;
+    if (!save(res, next, step, { stageBefore: deal.stage, stageAfter: stage, corrected: Boolean(deal.sale) })) return;
+    return res.json({ ok: true, deal: next });
   });
 
   return router;
