@@ -287,11 +287,14 @@ describe('tela: controles conforme as caixas (revisão do #94)', () => {
     assert.equal(checked, 6 * 3 * 4 * 4);
   });
 
-  test('reabrir só é oferecido a quem tem conversations.reopen; prévia não oferece nada', () => {
+  test('reabrir: o responsável reabre o próprio para atender; voltar à fila exige conversations.reopen; prévia não oferece nada', () => {
     const closedOwn = { assignedTo: 'u1', status: 'closed' };
-    assert.deepEqual(statusChoices(user(['queue.view', 'queue.claim']), closedOwn), ['closed']);
-    assert.deepEqual(statusChoices(user(['conversations.reopen']), closedOwn), ['queue', 'closed']);
-    assert.deepEqual(statusChoices(ADMIN, closedOwn), ['queue', 'closed']);
+    const closedOther = { assignedTo: 'outro', status: 'closed' };
+    assert.deepEqual(statusChoices(user(['queue.view', 'queue.claim']), closedOwn), ['in_progress', 'closed']);
+    assert.deepEqual(statusChoices(user(['queue.view', 'queue.claim']), closedOther), ['closed']);
+    assert.deepEqual(statusChoices(user(['conversations.reopen']), closedOwn), ['queue', 'in_progress', 'closed']);
+    assert.deepEqual(statusChoices(user(['conversations.reopen']), closedOther), ['queue', 'in_progress', 'closed']);
+    assert.deepEqual(statusChoices(ADMIN, closedOwn), ['queue', 'in_progress', 'closed']);
     assert.deepEqual(statusChoices(user(['queue.view', 'queue.claim']), { assignedTo: 'u1', status: 'in_progress' }), ['queue', 'in_progress', 'waiting', 'closed']);
     assert.deepEqual(statusChoices(user([...PERMISSIONS]), { status: 'queue', preview: true }), ['queue']);
   });

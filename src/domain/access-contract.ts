@@ -173,6 +173,8 @@ export function conversationAccess(actor: Actor, assignment: AssignmentView | un
 
 /** Enviar mensagem ou anexo. */
 export function canReply(actor: Actor, assignment: AssignmentView | undefined): boolean {
+  // Atendimento finalizado: ninguém envia (nem o administrador) sem reabrir antes.
+  if (assignment?.status === 'closed') return false;
   if (actor.kind === 'admin') return true;
   if (isOwn(actor, assignment)) return true;
   return has(actor, 'conversations.reply_any') && has(actor, 'conversations.view_all');
@@ -254,7 +256,8 @@ export const STATUSES: readonly ConversationStatus[] = Object.freeze(['queue', '
 
 /**
  * Transições válidas. 'claim' e 'return' indicam a ação que a produz: assumir (queue →
- * in_progress) e devolver para a fila (qualquer estado → queue). Reabrir é closed → queue.
+ * in_progress) e devolver para a fila (qualquer estado → queue). Reabrir é closed → queue
+ * (volta para a fila) ou closed → in_progress (quem reabre fica com o atendimento e pode enviar).
  */
 export type TransitionKind = 'claim' | 'status' | 'close' | 'reopen' | 'return';
 
@@ -263,7 +266,7 @@ export function transitionKind(from: ConversationStatus, to: ConversationStatus)
   if (from === 'queue' && to === 'in_progress') return 'claim';
   if ((from === 'in_progress' && to === 'waiting') || (from === 'waiting' && to === 'in_progress')) return 'status';
   if ((from === 'in_progress' || from === 'waiting') && to === 'closed') return 'close';
-  if (from === 'closed' && to === 'queue') return 'reopen';
+  if (from === 'closed' && (to === 'queue' || to === 'in_progress')) return 'reopen';
   if (to === 'queue') return 'return';
   return null;
 }
@@ -283,7 +286,10 @@ export function decideTransition(actor: Actor, assignment: AssignmentView | unde
     case 'claim':
       return canClaim(actor, assignment) ? { ok: true, kind } : { ok: false, reason: 'not_allowed' };
     case 'reopen':
-      return has(actor, 'conversations.reopen') ? { ok: true, kind } : { ok: false, reason: 'not_allowed' };
+      if (has(actor, 'conversations.reopen')) return { ok: true, kind };
+      // O próprio atendente reabre o atendimento que finalizou, para voltar a falar com o cliente.
+      if (to === 'in_progress' && isOwn(actor, assignment)) return { ok: true, kind };
+      return { ok: false, reason: 'not_allowed' };
     case 'status':
     case 'close':
     case 'return':

@@ -219,7 +219,9 @@ export function conversationRoutes({ onAssigned, assignments, saveAssignments, e
     }
     const step = beginAudit(audit, res, user, { action: 'conversations.status', target: auditTarget(conversation), conversationId: conversation.id, details: { kind: decision.kind } });
     if (!step) return;
-    if (decision.kind === 'claim') {
+    if (decision.kind === 'claim' || (decision.kind === 'reopen' && status === 'in_progress')) {
+      // Assumir da fila ou reabrir um atendimento finalizado: fica com quem fez a ação, que
+      // passa a poder enviar mensagem. O motivo do encerramento anterior não vai junto.
       put(conversation.id, { assignedTo: user.id, assignedName: user.name, assignedAt: new Date().toISOString(), status: 'in_progress' }, user.id);
     } else if (decision.kind === 'reopen' || decision.kind === 'return') {
       put(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' }, user.id);
@@ -233,6 +235,8 @@ export function conversationRoutes({ onAssigned, assignments, saveAssignments, e
     if (!saved(res)) return step.error('save_failed');
     const after = assignments.get(conversation.id);
     step.ok({ kind: decision.kind, statusBefore: describe(current).status, statusAfter: status, assignedBefore: describe(current).assignedTo, assignedAfter: after?.assignedTo ?? null });
+    // Todo atendimento é oportunidade: quem pega ou reabre fica com o card em Negócios.
+    if (status === 'in_progress' && (decision.kind === 'claim' || decision.kind === 'reopen')) onAssigned?.(conversation.id, user.id);
     emitConversationHistory();
     return res.json({ ok: true, conversation: withAssignment(conversation) });
   });

@@ -23,7 +23,8 @@ export function actorOf(user: CrmUser | undefined | null): Actor {
   return { kind: 'user', id: user.id, active: false, permissions: new Set() };
 }
 
-export type ReplyAccess = 'ok' | 'forbidden' | 'none';
+/** closed = vê a conversa, mas o atendimento foi finalizado: só envia depois de reabrir. */
+export type ReplyAccess = 'ok' | 'forbidden' | 'none' | 'closed';
 export type VisibleConversation = StoredConversation | QueuePreview;
 
 export type ConversationAccessControl = ReturnType<typeof createConversationAccess>;
@@ -57,6 +58,7 @@ export function createConversationAccess(input: {
     /** ok: pode enviar. forbidden: vê, mas não pode responder (403). none: não vê (404). */
     replyAccess(user: CrmUser, conversation: StoredConversation): ReplyAccess {
       if (access(user, conversation) !== 'full') return 'none';
+      if (assignmentOf(conversation)?.status === 'closed') return 'closed';
       return canReply(actorOf(user), assignmentOf(conversation)) ? 'ok' : 'forbidden';
     },
     /** Conversas completas e prévias da fila (sem texto, sem telefone), por usuário. */

@@ -985,6 +985,16 @@ button:disabled{filter:saturate(.45);opacity:.62;transform:none;box-shadow:none}
 .chat-claim-bar button{padding:8px 18px;border-radius:999px;border:0;background:#16a34a;color:#fff;font-weight:700;cursor:pointer}
 .chat-claim-bar button:disabled{opacity:.6;cursor:default}
 .chat-claim-bar small{color:var(--muted,#6b7280)}
+/* Atendimento finalizado: sem campo de envio; estado dito em texto e ícone, não só por cor. */
+.chat-closed-bar{display:flex;align-items:center;gap:12px;padding:14px 16px;border-top:2px solid #94A3B8;background:#1E293B;color:#F8FAFC;font-size:15px}
+:root[data-theme="light"] .chat-closed-bar{border-top-color:#334155;background:#F1F5F9;color:#0F172A}
+.chat-closed-bar span{flex:1}
+.chat-closed-bar button{padding:10px 20px;border-radius:999px;border:2px solid #1E3A8A;background:#1E40AF;color:#fff;font-weight:700;font-size:15px;cursor:pointer}
+.chat-closed-bar button:hover{background:#1E3A8A}
+.chat-closed-bar button:focus-visible{outline:3px solid #F59E0B;outline-offset:2px}
+.chat-closed-bar button:disabled{opacity:.7;cursor:default}
+.chat-closed-bar small{color:#CBD5E1}
+:root[data-theme="light"] .chat-closed-bar small{color:#334155}
 .chat-sla-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:3px}
 .chat-person .chat-sla-row .sla-timer{margin-top:0}
 .sla-timer.sla-neutral{color:var(--text,#1f2937);background:rgba(100,116,139,.1);border-color:rgba(100,116,139,.3)}
