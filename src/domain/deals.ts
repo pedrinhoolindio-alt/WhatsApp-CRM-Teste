@@ -1,3 +1,4 @@
+import { DEFAULT_COMPANY_ID, isCompanyId } from '../accounts/companies-store.js';
 // Negócios (leads) do funil comercial do Senac: PR 2 do plano do novo layout (10/12/2026).
 //
 // O negócio é separado do status do atendimento: a conversa diz "quem está atendendo agora";
@@ -84,6 +85,8 @@ export type Deal = DealFields & {
   createdBy: string;
   updatedAt: string;
   stageHistory: DealStageChange[];
+  /** Multiempresa: empresa dona do negócio. Sem o campo (dados antigos) = empresa 1. */
+  companyId?: string;
 };
 
 export const DEAL_FIELD_KEYS = [
@@ -227,5 +230,11 @@ export function isStoredDeal(value: unknown): value is Deal {
     && Array.isArray(deal.stageHistory) && deal.stageHistory.length > 0
     && deal.stageHistory.every(item => item && typeof item === 'object' && isDealStage(item.stage) && iso(item.at) && typeof item.by === 'string' && item.by.length > 0)
     && (deal.stageHistory[deal.stageHistory.length - 1] as DealStageChange).stage === deal.stage
-    && isStoredSale(deal.sale);
+    && isStoredSale(deal.sale)
+    && (deal.companyId === undefined || isCompanyId(deal.companyId));
+}
+
+/** Empresa do negócio (dados antigos, sem o campo, são da empresa 1). */
+export function dealCompany(deal: Pick<Deal, 'companyId'>): string {
+  return deal.companyId ?? DEFAULT_COMPANY_ID;
 }

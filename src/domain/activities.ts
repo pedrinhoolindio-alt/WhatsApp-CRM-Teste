@@ -1,3 +1,4 @@
+import { DEFAULT_COMPANY_ID, isCompanyId } from '../accounts/companies-store.js';
 // Notas e atividades do Cliente (PR 5 do novo layout, issue #128).
 //
 // - Ligadas ao CLIENTE (clientKey = telefone só com dígitos, ou o jid quando não há telefone,
@@ -40,7 +41,14 @@ export type Activity = ActivityFields & {
   createdAt: string;
   createdBy: string;
   updatedAt: string;
+  /** Multiempresa: empresa dona da nota/tarefa. Sem o campo (dados antigos) = empresa 1. */
+  companyId?: string;
 };
+
+/** Empresa da atividade (dados antigos, sem o campo, são da empresa 1). */
+export function activityCompany(item: Pick<Activity, 'companyId'>): string {
+  return item.companyId ?? DEFAULT_COMPANY_ID;
+}
 
 export const ACTIVITY_FIELD_KEYS = ['title', 'body', 'dueAt'] as const satisfies readonly (keyof ActivityFields)[];
 const LIMITS = Object.freeze({ title: 200, body: 2000 });
@@ -159,5 +167,6 @@ export function isStoredActivity(value: unknown): value is Activity {
     && done && (item.kind === 'task' || item.doneAt === null)
     && Number.isSafeInteger(item.version) && (item.version as number) >= 1
     && iso(item.createdAt) && iso(item.updatedAt)
-    && typeof item.createdBy === 'string' && item.createdBy.length > 0;
+    && typeof item.createdBy === 'string' && item.createdBy.length > 0
+    && (item.companyId === undefined || isCompanyId(item.companyId));
 }

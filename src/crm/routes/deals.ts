@@ -13,10 +13,11 @@
 // - Sem valores em reais, descontos ou mensagens automáticas (handoff, seções 3, 4 e 11).
 import { randomBytes } from 'node:crypto';
 import express from 'express';
-import { currentUser, type CrmUser } from '../../auth.js';
+import { companyScopeOf, currentUser, type CrmUser } from '../../auth.js';
+import { DEFAULT_COMPANY_ID } from '../../accounts/companies-store.js';
 import { canCreateDeal, canEditDeal, canSetDealOwner, canViewDeal } from '../../domain/access-contract.js';
 import {
-  changedDealFields, DEAL_ORIGINS, DEAL_STAGES, isDealStage, isStoredDeal, validateDealPatch, validateNewDeal, validateSaleInput,
+  changedDealFields, dealCompany, DEAL_ORIGINS, DEAL_STAGES, isDealStage, isStoredDeal, validateDealPatch, validateNewDeal, validateSaleInput,
   type Deal, type DealStage
 } from '../../domain/deals.js';
 import type { AuditLog } from '../../ops/audit-log.js';
@@ -84,8 +85,8 @@ function versionOf(value: unknown): number | null {
 export function dealRoutes({ store, audit, ownerExists, now = () => new Date() }: {
   store: DealsStore;
   audit?: AuditLog;
-  /** Conta ativa ou o administrador geral (lido na hora, como na transferência de conversas). */
-  ownerExists: (id: string) => boolean;
+  /** Conta ativa ou o administrador geral (lido na hora). Com empresa: só conta dessa empresa. */
+  ownerExists: (id: string, companyId?: string) => boolean;
   now?: () => Date;
 }) {
   const router = express.Router();
@@ -93,7 +94,9 @@ export function dealRoutes({ store, audit, ownerExists, now = () => new Date() }
   /** Negócio visível para o usuário, ou 404 (com auditoria se existe e está fora do alcance). */
   function visibleDeal(req: express.Request, res: express.Response, user: CrmUser, route: string): Deal | null {
     const id = String(req.params.id ?? '');
-    const deal = store.get(id);
+    const found = store.get(id);
+    // Multiempresa: negócio de outra empresa não existe para quem está nesta.
+    const deal = found && dealCompany(found) === companyScopeOf(user) ? found : undefined;
     if (!deal || !canViewDeal(actorOf(user), deal)) {
       if (deal) auditDenied(audit, user, route, { type: 'deal', id });
       res.status(404).json({ error: 'Negócio não encontrado.' });
@@ -117,8 +120,10 @@ export function dealRoutes({ store, audit, ownerExists, now = () => new Date() }
 
   router.get('/api/deals', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const actor = actorOf(currentUser(req));
-    const deals = store.list().filter(deal => canViewDeal(actor, deal));
+    const user = currentUser(req);
+    const actor = actorOf(user);
+    const scope = companyScopeOf(user);
+    const deals = store.list().filter(deal => dealCompany(deal) === scope && canViewDeal(actor, deal));
     return res.json({ deals, stages: DEAL_STAGES, origins: DEAL_ORIGINS });
   });
 
@@ -134,12 +139,14 @@ export function dealRoutes({ store, audit, ownerExists, now = () => new Date() }
     const requested = req.body?.ownerId === undefined ? user.id : req.body.ownerId;
     if (requested !== null && typeof requested !== 'string') return res.status(400).json({ error: 'Responsável inválido.' });
     if (!canSetDealOwner(actor, user.id, requested)) return res.status(403).json({ error: 'Sua conta não distribui negócios para outras pessoas.' });
-    if (requested !== null && requested !== user.id && !ownerExists(requested)) return res.status(400).json({ error: 'Responsável não é uma conta ativa.' });
+    if (requested !== null && requested !== user.id && !ownerExists(requested, companyScopeOf(user))) return res.status(400).json({ error: 'Responsável não é uma conta ativa.' });
     if (store.size() >= MAX_DEALS) return res.status(507).json({ error: 'Limite de negócios do arquivo atingido. Fale com o administrador.' });
     const at = now().toISOString();
     const deal: Deal = {
       ...checked.value, id: newDealId(), stage, ownerId: requested, version: 1,
-      createdAt: at, createdBy: user.id, updatedAt: at, stageHistory: [{ stage, at, by: user.id }]
+      createdAt: at, createdBy: user.id, updatedAt: at, stageHistory: [{ stage, at, by: user.id }],
+      // Multiempresa: negócio da empresa de quem cria (empresa 1 fica sem o campo, como sempre).
+      ...(companyScopeOf(user) !== DEFAULT_COMPANY_ID ? { companyId: companyScopeOf(user) } : {})
     };
     const step = beginAudit(audit, res, user, { action: 'deals.create', target: { type: 'deal', id: deal.id } });
     if (!step) return;
@@ -164,7 +171,7 @@ export function dealRoutes({ store, audit, ownerExists, now = () => new Date() }
       const to = req.body.ownerId;
       if (to !== null && typeof to !== 'string') return res.status(400).json({ error: 'Responsável inválido.' });
       if (!canSetDealOwner(actor, deal.ownerId, to)) return res.status(403).json({ error: 'Sua conta não distribui negócios.' });
-      if (to !== null && to !== deal.ownerId && !ownerExists(to)) return res.status(400).json({ error: 'Responsável não é uma conta ativa.' });
+      if (to !== null && to !== deal.ownerId && !ownerExists(to, dealCompany(deal))) return res.status(400).json({ error: 'Responsável não é uma conta ativa.' });
       ownerId = to;
     }
     if (changed.length === 0 && ownerId === deal.ownerId) return res.json({ ok: true, unchanged: true, deal });

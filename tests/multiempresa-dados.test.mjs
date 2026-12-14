@@ -167,4 +167,26 @@ describe('dados separados por empresa (servidor real)', () => {
     const res = await owner.api('POST', `/api/conversations/${encodeURIComponent(CLIENT)}/assign`, { userId: bia.id });
     assert.equal(res.status, 400);
   });
+  test('negócios e atividades: cada empresa vê só os seus', async () => {
+    await owner.api('POST', '/api/auth/company', { companyId: 'empresa-1' });
+    const deal = (await json(await owner.api('POST', '/api/deals', { name: 'Cliente da empresa 1', phone: '5585988887777', origin: 'whatsapp' }))).deal;
+    assert.equal(deal.companyId, undefined, 'empresa 1 grava como sempre');
+    const note = await owner.api('POST', '/api/clients/5585988887777/activities', { kind: 'note', title: 'Nota', body: 'anotação da empresa 1' });
+    assert.equal(note.status, 201);
+
+    await owner.api('POST', '/api/auth/company', { companyId: companyB.id });
+    const dealsB = (await json(await owner.api('GET', '/api/deals'))).deals;
+    assert.ok(!dealsB.some(d => d.id === deal.id), 'negócio da empresa 1 não aparece na B');
+    assert.equal((await owner.api('PUT', `/api/deals/${deal.id}`, { version: deal.version, name: 'invadido' })).status, 404);
+    const actsB = (await json(await owner.api('GET', '/api/activities?client=5585988887777'))).activities;
+    assert.ok(!JSON.stringify(actsB).includes('anotação da empresa 1'));
+    const dealB = (await json(await owner.api('POST', '/api/deals', { name: 'Cliente da loja B', phone: '5585988887777', origin: 'whatsapp' }))).deal;
+    assert.equal(dealB.companyId, companyB.id);
+    // Nota da B não pode ser ligada a negócio da empresa 1.
+    assert.equal((await owner.api('POST', '/api/clients/5585988887777/activities', { kind: 'note', title: 'Nota', body: 'x', dealId: deal.id })).status, 404);
+
+    await owner.api('POST', '/api/auth/company', { companyId: 'empresa-1' });
+    const deals1 = (await json(await owner.api('GET', '/api/deals'))).deals;
+    assert.ok(deals1.some(d => d.id === deal.id) && !deals1.some(d => d.id === dealB.id));
+  });
 });

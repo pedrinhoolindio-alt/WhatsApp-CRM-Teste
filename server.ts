@@ -60,7 +60,7 @@ import { auditRoutes } from './src/ops/audit-routes.js';
 import { kanbanMigrationRoutes } from './src/crm/routes/kanban-migration.js';
 import { SettingsStore, settingsRoutes } from './src/crm/routes/settings.js';
 import { DealsStore, dealRoutes } from './src/crm/routes/deals.js';
-import { validateNewDeal } from './src/domain/deals.js';
+import { dealCompany, validateNewDeal } from './src/domain/deals.js';
 import { randomBytes } from 'node:crypto';
 import { ActivitiesStore, activityRoutes } from './src/crm/routes/activities.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
@@ -1118,7 +1118,7 @@ app.put('/api/admin/welcome', (req, res) => {
   return res.json(welcomeSettings);
 });
 // ADR-002, seção 8 (PR 6c): migração assistida do Kanban que ficava no navegador (só o proprietário).
-app.use(kanbanMigrationRoutes({ file: path.join(DATA_DIR, 'kanban-migrations.json'), conversations: () => [...conversations.values()].filter(c => c.id !== 'demo-1').map(withAssignment), audit: auditLog }));
+app.use(kanbanMigrationRoutes({ file: path.join(DATA_DIR, 'kanban-migrations.json'), conversations: () => [...conversations.values()].filter(c => c.id !== 'demo-1' && companyOfId(c.id) === DEFAULT_COMPANY_ID).map(withAssignment), audit: auditLog }));
 app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth, companies: companiesStore, sessions: { revoke: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }, unlock: unlockAccount } }));
 app.use(companyRoutes({
   companies: companiesStore, users: usersStore, audit: auditLog, reauth: verifyOwnerReauth,
@@ -1153,28 +1153,31 @@ function ensureDealForConversation(conversationId: string, ownerId: string) {
   const conversation = conversations.get(conversationId);
   if (!conversation) return;
   const phone = (conversation.phone || '').replace(/\D/g, '');
-  const exists = dealsStore.list().some(deal => deal.conversationId === conversationId || (phone && (deal.phone || '').replace(/\D/g, '') === phone));
+  // Multiempresa: o negócio é da empresa da conversa; só procura duplicado dentro dela.
+  const company = companyOfId(conversationId);
+  const exists = dealsStore.list().some(deal => dealCompany(deal) === company && (deal.conversationId === conversationId || (phone && (deal.phone || '').replace(/\D/g, '') === phone)));
   if (exists) return;
   const checked = validateNewDeal({ name: (conversation.name || phone || 'Contato do WhatsApp').slice(0, 120), phone: phone || null, origin: 'whatsapp', conversationId });
   if (!checked.ok) { console.error('[CRM][deals] Não foi possível criar o negócio automático:', checked.error); return; }
   const at = new Date().toISOString();
   try {
-    dealsStore.put({ ...checked.value, id: 'd_' + randomBytes(12).toString('base64url'), stage: 'lead_recebido', ownerId, version: 1, createdAt: at, createdBy: ownerId, updatedAt: at, stageHistory: [{ stage: 'lead_recebido', at, by: ownerId }] });
+    dealsStore.put({ ...checked.value, id: 'd_' + randomBytes(12).toString('base64url'), stage: 'lead_recebido', ownerId, version: 1, createdAt: at, createdBy: ownerId, updatedAt: at, stageHistory: [{ stage: 'lead_recebido', at, by: ownerId }], ...(company !== DEFAULT_COMPANY_ID ? { companyId: company } : {}) });
   } catch (error) { console.error('[CRM][deals] Falha ao gravar o negócio automático.', error); }
 }
 // Atendimentos que já estão com alguém (de antes desta regra) também viram negócio.
 for (const [conversationId, record] of assignments) {
   if (record.assignedTo && record.status !== 'closed') ensureDealForConversation(conversationId, record.assignedTo);
 }
-app.use(dealRoutes({ store: dealsStore, audit: auditLog, ownerExists: id => assignableUser(id) !== null }));
+app.use(dealRoutes({ store: dealsStore, audit: auditLog, ownerExists: (id, companyId) => assignableUser(id, companyId) !== null }));
 // Notas e atividades do Cliente (PR 5, issue #128), em data/activities.json.
 const activitiesStore = new ActivitiesStore(path.join(DATA_DIR, 'activities.json'));
 /** Mesma regra de GET /api/contacts: contacts.view_all vê os contatos salvos; senão, só clientes de conversas visíveis. */
 function clientVisible(user: CrmUser, clientKey: string): boolean {
-  if (canViewAllContacts(actorOf(user)) && [...contacts.values()].some(contact => contact.id === clientKey || contact.jid === clientKey || sameClient(clientKey, contact.phone))) return true;
+  const scope = companyScopeOf(user);
+  if (canViewAllContacts(actorOf(user)) && [...contacts.values()].some(contact => companyOfId(contact.id) === scope && ( contact.id === clientKey || contact.jid === clientKey || sameClient(clientKey, contact.phone)))) return true;
   return [...conversations.values()].some(conversation => canViewConversation(user, conversation) && (conversation.id === clientKey || sameClient(clientKey, conversation.phone)));
 }
-app.use(activityRoutes({ store: activitiesStore, deals: dealsStore, audit: auditLog, clientVisible, accountActive: id => assignableUser(id) !== null }));
+app.use(activityRoutes({ store: activitiesStore, deals: dealsStore, audit: auditLog, clientVisible, accountActive: (id, companyId) => assignableUser(id, companyId) !== null }));
 app.use(conversationRoutes({ onAssigned: (id, userId) => ensureDealForConversation(id, userId), conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access: conversationAccess, assignableUser, audit: auditLog }));
 
 const aiConfig = readAiConfig(process.env);
@@ -1215,8 +1218,10 @@ app.get('/api/reports/heatmap', (req, res) => {
   const cells: Record<string, Record<string, number>> = {};
   const heat: Record<string, number> = { quente: 0, morna: 0, fria: 0, sem_analise: 0 };
   let closed = 0;
-  for (const record of assignments.values()) {
-    if (record.status !== 'closed') continue;
+  const scope = companyScopeOf(currentUser(req));
+  for (const [conversationId, record] of assignments) {
+    // Multiempresa: só os atendimentos da empresa em uso.
+    if (record.status !== 'closed' || companyOfId(conversationId) !== scope) continue;
     closed += 1;
     const stage = record.stagePoint || 'sem análise do Copiloto';
     const reason = record.closeReason || 'sem motivo';
