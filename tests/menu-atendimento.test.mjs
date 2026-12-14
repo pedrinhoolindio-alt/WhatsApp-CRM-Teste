@@ -151,6 +151,10 @@ describe('IA de pré-atendimento (SDR)', () => {
     assert.equal(customerIntent('quero me inscrever'), 'fechamento');
     assert.equal(customerIntent('como entrar?'), null);
     assert.equal(customerIntent('quero falar com uma pessoa'), 'pedido_do_cliente');
+    assert.equal(customerIntent('ainda tô no 2º ano'), 'sem_ensino_medio');
+    assert.equal(customerIntent('não terminei o ensino médio'), 'sem_ensino_medio');
+    assert.equal(customerIntent('terminei o ensino médio ano passado'), null);
+    assert.equal(applyIntent({ reply: 'Pode se inscrever quando concluir. Posso ajudar em algo mais?', handoff: false, motivo: null, ingresso: 'indefinido', resumo: '', categoria: 'graduacao', curso: '' }, 'sem_ensino_medio').motivo, 'sem_informacao');
     const d = applyIntent({ reply: 'Link: x. Você fez o Enem?', handoff: false, motivo: null, ingresso: 'indefinido', resumo: '', categoria: 'graduacao', curso: '' }, 'fechamento');
     assert.equal(d.handoff, true);
     assert.equal(d.motivo, 'fechamento');

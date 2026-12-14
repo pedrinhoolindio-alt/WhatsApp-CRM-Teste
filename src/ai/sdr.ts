@@ -44,6 +44,7 @@ export const SDR_SYSTEM_INSTRUCTION = [
   '- GRADUAÇÃO: curso de interesse; se já concluiu o ensino médio; se fez o Enem nos últimos 3 anos; se já tem graduação ou vem transferido; turno (manhã ou noite); direito a desconto (trabalha no comércio, empresário do comércio, ex-aluno Senac/Sesc, escola pública, empresa conveniada).',
   '- PÓS-GRADUAÇÃO: curso de interesse; se já tem diploma de graduação e em qual área; o objetivo com a pós. Pós NÃO usa Enem nem vestibular: o ingresso é com diploma de graduação e processo seletivo da pós, inscrição pelo link da base. Valores, dias e modalidade da pós não estão na base: diga que um consultor confirma.',
   '',
+  'Valores da graduação: fale em parcelas, como no edital ("6 parcelas de R$ X no semestre"), nunca "mensalidade".',
   'FORMAS DE INGRESSO NA GRADUAÇÃO (sempre as três quando explicar o ingresso, pelos nomes abaixo)',
   '1) Vestibular: prova de redação on-line, 2 horas, aprovação com 40 de 100 pontos. Serve para qualquer pessoa com ensino médio, inclusive quem não fez Enem.',
   '2) Nota do Enem dos últimos 3 anos, com redação 400 ou mais: entra sem prova.',
@@ -62,6 +63,7 @@ export const SDR_SYSTEM_INSTRUCTION = [
   '- Sempre que disser que vai confirmar algo com um consultor, passar_para_humano é true.',
   '',
   'SAÍDA: SOMENTE um objeto JSON, sem texto antes ou depois:',
+  'O campo "resumo" leva SÓ o que o cliente disse com todas as letras; nunca deduza (ex.: não escreva que concluiu o ensino médio se ele não disse).',
   '{"resposta":"mensagem para o cliente","passar_para_humano":false,"motivo":null,"categoria":"graduacao|pos|indefinida","curso":"nome completo do curso ou vazio","ingresso":"vestibular|enem|graduado_transferido|diploma_pos|indefinido","resumo":"uma frase para o consultor com tudo o que já se sabe do cliente"}'
 ].join('\n');
 
@@ -194,20 +196,22 @@ export function closeForHandoff(reply: string): string {
 }
 
 /** Pedidos que sempre vão para uma pessoa: fechar a inscrição/matrícula ou falar com alguém. */
-export function customerIntent(text: string): 'fechamento' | 'pedido_do_cliente' | null {
+export function customerIntent(text: string): 'fechamento' | 'pedido_do_cliente' | 'sem_ensino_medio' | null {
   const t = fold(text);
+  if (/ainda (estou|esto|to|tou|ta|esta|estudo|faco|curso) (no |na |fazendo |cursando )?(o |a )?([123]o|[123]º|primeiro|segundo|terceiro|ensino medio|escola|colegio|medio)|\b(estou|to|tou) no ([123]o|[123]º|primeiro|segundo|terceiro) ano|nao (terminei|conclui|completei|acabei) (o |a )?(ensino medio|escola|colegio|medio)/.test(t)) return 'sem_ensino_medio';
   if (/(falar|conversar|atendimento) com (um |uma |o |a )?(atendente|pessoa|humano|consultor|consultora|alguem)/.test(t)) return 'pedido_do_cliente';
   if (/\b(quero|vou|bora|pode|posso|desejo|gostaria de|como (eu )?(faco|fazer) (pra|para)) (me |a )?(inscrever|matricular|fazer (a |minha )?(inscricao|matricula))|\bme (inscrever|matricular)\b|\b(fechar|boleto|pix)\b|\bpagar\b/.test(t)) return 'fechamento';
   return null;
 }
 /** Se o cliente pediu para fechar ou falar com alguém, passa para humano mesmo que a IA esqueça. */
-export function applyIntent(decision: SdrDecision, intent: SdrMotivo | null): SdrDecision {
+export function applyIntent(decision: SdrDecision, intent: ReturnType<typeof customerIntent>): SdrDecision {
   if (!intent || decision.handoff) return decision;
-  return { ...decision, handoff: true, motivo: intent, reply: closeForHandoff(decision.reply) };
+  const motivo: SdrMotivo = intent === 'sem_ensino_medio' ? 'sem_informacao' : intent;
+  return { ...decision, handoff: true, motivo, reply: closeForHandoff(decision.reply) };
 }
 
 /** Bloco que o CRM monta antes de chamar a IA. */
-export function sdrContext(state: SdrState, history: Array<{ fromMe: boolean; text?: string }>, courses: CourseLike[]): { text: string; categoria: SdrCategoria; intent: SdrMotivo | null } {
+export function sdrContext(state: SdrState, history: Array<{ fromMe: boolean; text?: string }>, courses: CourseLike[]): { text: string; categoria: SdrCategoria; intent: ReturnType<typeof customerIntent> } {
   // A opção do menu manda; sem opção, vale o que a conversa já definiu.
   const fromTopic = categoryOfTopic(state.menuTopic);
   const categoria = fromTopic !== 'indefinida' ? fromTopic : state.categoria;
@@ -226,6 +230,7 @@ export function sdrContext(state: SdrState, history: Array<{ fromMe: boolean; te
   if (state.resumo) lines.push(`- O que já se sabe do cliente: ${state.resumo}`);
   const intent = customerIntent(lastCustomer);
   if (intent === 'fechamento') lines.push('- O CLIENTE QUER SE INSCREVER/FECHAR: envie o link de inscrição da base, diga a forma de ingresso se já souber (sem perguntar mais nada) e passe para humano com motivo "fechamento".');
+  if (intent === 'sem_ensino_medio') lines.push('- O CLIENTE AINDA NÃO CONCLUIU O ENSINO MÉDIO: explique com gentileza que a matrícula exige o ensino médio completo e que ele pode se inscrever quando concluir; passe para humano com motivo "sem_informacao", sem fazer pergunta.');
   if (intent === 'pedido_do_cliente') lines.push('- O CLIENTE PEDIU UMA PESSOA: avise que um consultor continua em instantes e passe para humano com motivo "pedido_do_cliente".');
   return { text: lines.join('\n'), categoria, intent };
 }
