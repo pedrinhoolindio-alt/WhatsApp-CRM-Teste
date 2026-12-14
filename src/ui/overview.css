@@ -1,0 +1,79 @@
+/* Visão geral (OverviewPage.tsx). Arquivo próprio para não disputar o fim do index.css com outros
+ * PRs. Seletores com ":root .app-shell .module-page" para vencer o index.css, que carrega depois.
+ * Contraste conferido (WCAG AA) no claro e no escuro; o estado sempre aparece em texto. */
+:root .app-shell .module-page{--ov-accent:#FFB27E}
+:root[data-theme="light"] .app-shell .module-page{--ov-accent:#B4410E}
+html[data-contrast="high"] .app-shell .module-page{--ov-accent:var(--ink)}
+
+:root .app-shell .module-page .overview-alert{display:flex;align-items:center;gap:12px;padding:14px 18px;border-radius:var(--radius);border:1px solid #B45309;background:rgba(245,158,11,.14);color:var(--ink);font-size:15px;line-height:1.45}
+:root .app-shell .module-page .overview-alert svg{color:#F59E0B;flex-shrink:0}
+:root[data-theme="light"] .app-shell .module-page .overview-alert{background:#FFFAEB;border-color:#B45309}
+:root[data-theme="light"] .app-shell .module-page .overview-alert svg{color:#B45309}
+
+/* Números do momento */
+:root .app-shell .module-page .overview-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+:root .app-shell .module-page .overview-kpi{display:flex;flex-direction:column;align-items:flex-start;gap:10px;min-width:0;padding:18px 20px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);color:var(--ink);cursor:pointer}
+:root .app-shell .module-page .overview-kpi:hover{border-color:var(--line-strong);background:var(--surface-2)}
+:root .app-shell .module-page .overview-kpi-label{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;color:var(--ink-2)}
+:root .app-shell .module-page .overview-kpi-icon{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;flex-shrink:0;border-radius:10px;background:var(--surface-3);color:var(--ink-2);border:1px solid var(--line)}
+:root .app-shell .module-page .overview-kpi strong{font-family:Inter,sans-serif;font-size:34px;font-weight:700;line-height:1;color:var(--ink);letter-spacing:-.02em}
+:root .app-shell .module-page .overview-link{display:inline-flex;align-items:center;gap:4px;font-size:14px;font-weight:600;color:var(--ov-accent)}
+:root .app-shell .module-page .overview-kpi:hover .overview-link{text-decoration:underline;text-underline-offset:3px}
+
+/* Duas colunas: recentes (largo) e atalhos (estreito) */
+:root .app-shell .module-page .overview-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px;align-items:start}
+:root .app-shell .module-page .overview-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:20px 20px 10px;color:var(--ink);min-width:0}
+:root .app-shell .module-page .overview-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:8px}
+:root .app-shell .module-page .overview-card-head h2{margin:0;font-size:18px;font-weight:700;color:var(--ink)}
+:root .app-shell .module-page .overview-card-head p{margin:4px 0 0;font-size:14px;color:var(--muted)}
+:root .app-shell .module-page .overview-ghost{display:inline-flex;align-items:center;gap:4px;padding:8px 12px;border:1px solid var(--line-strong);border-radius:8px;background:transparent;color:var(--ink);font-size:14px;font-weight:600;white-space:nowrap;cursor:pointer}
+:root .app-shell .module-page .overview-ghost:hover{background:var(--surface-3)}
+:root .app-shell .module-page .overview-card ul{list-style:none;margin:0;padding:0}
+:root .app-shell .module-page .overview-card li+li{border-top:1px solid var(--line)}
+
+:root .app-shell .module-page .overview-row{display:grid;grid-template-columns:42px minmax(0,1fr) auto 18px;align-items:center;gap:14px;width:100%;padding:14px 8px;margin:0;border:0;border-radius:10px;background:transparent;color:var(--ink);text-align:left;cursor:pointer;box-shadow:none}
+:root .app-shell .module-page .overview-row:hover{background:var(--surface-3)}
+:root .app-shell .module-page .overview-row-main{display:flex;flex-direction:column;gap:3px;min-width:0}
+:root .app-shell .module-page .overview-row-top{display:flex;align-items:center;gap:10px;min-width:0}
+:root .app-shell .module-page .overview-row-top b{font-size:15px;font-weight:700;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:root .app-shell .module-page .overview-row-phone{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+:root .app-shell .module-page .overview-row-preview{font-size:14px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:root .app-shell .module-page .overview-row-meta{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+:root .app-shell .module-page .overview-row-meta time{font-size:13px;color:var(--muted);white-space:nowrap}
+:root .app-shell .module-page .overview-row-chevron{color:var(--muted)}
+:root .app-shell .module-page .overview-unread{padding:2px 9px;border-radius:999px;background:#C2410C;color:#fff;font-size:12.5px;font-weight:700;white-space:nowrap}
+
+:root .app-shell .module-page .overview-status{flex-shrink:0;padding:2px 9px;border-radius:999px;font-size:12.5px;font-weight:600;border:1px solid transparent;white-space:nowrap}
+:root .app-shell .module-page .overview-status-queue{background:rgba(245,158,11,.16);color:#FCD34D}
+:root .app-shell .module-page .overview-status-in_progress{background:rgba(34,197,94,.16);color:#86EFAC}
+:root .app-shell .module-page .overview-status-waiting{background:rgba(59,130,246,.18);color:#BFDBFE}
+:root .app-shell .module-page .overview-status-closed{background:var(--surface-3);color:var(--ink-2)}
+:root[data-theme="light"] .app-shell .module-page .overview-status-queue{background:#FEF3C7;color:#92400E}
+:root[data-theme="light"] .app-shell .module-page .overview-status-in_progress{background:#DCFCE7;color:#166534}
+:root[data-theme="light"] .app-shell .module-page .overview-status-waiting{background:#DBEAFE;color:#1E40AF}
+html[data-contrast="high"] .app-shell .module-page .overview-status{background:transparent!important;color:var(--ink)!important;border:2px solid currentColor}
+html[data-contrast="high"] .app-shell .module-page .overview-kpi,html[data-contrast="high"] .app-shell .module-page .overview-card{border-width:2px}
+
+:root .app-shell .module-page .overview-empty{margin:8px 0 14px;font-size:14px;color:var(--muted)}
+
+/* Atalhos: lista discreta, não botões laranja */
+:root .app-shell .module-page .overview-shortcut{display:grid;grid-template-columns:36px minmax(0,1fr) 17px;align-items:center;gap:12px;width:100%;padding:12px 8px;margin:0;border:0;border-radius:10px;background:transparent;color:var(--ink);text-align:left;cursor:pointer;box-shadow:none}
+:root .app-shell .module-page .overview-shortcut:hover{background:var(--surface-3)}
+:root .app-shell .module-page .overview-shortcut>span:nth-child(2){display:flex;flex-direction:column;gap:2px;min-width:0}
+:root .app-shell .module-page .overview-shortcut b{font-size:15px;font-weight:600;color:var(--ink)}
+:root .app-shell .module-page .overview-shortcut small{font-size:13px;color:var(--muted)}
+:root .app-shell .module-page .overview-shortcut>svg{color:var(--muted)}
+
+:root .app-shell .module-page .overview-kpi:focus-visible,:root .app-shell .module-page .overview-row:focus-visible,:root .app-shell .module-page .overview-shortcut:focus-visible,:root .app-shell .module-page .overview-ghost:focus-visible{outline:3px solid var(--ov-accent);outline-offset:2px}
+
+@media(max-width:1100px){
+  :root .app-shell .module-page .overview-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  :root .app-shell .module-page .overview-grid{grid-template-columns:1fr}
+}
+@media(max-width:620px){
+  :root .app-shell .module-page .overview-kpis{gap:10px}
+  :root .app-shell .module-page .overview-kpi{padding:14px}
+  :root .app-shell .module-page .overview-kpi strong{font-size:28px}
+  :root .app-shell .module-page .overview-row{grid-template-columns:42px minmax(0,1fr) auto}
+  :root .app-shell .module-page .overview-row-chevron{display:none}
+}
