@@ -1709,3 +1709,33 @@ html[data-contrast="high"] .bi-delta-chip{border:2px solid currentColor}
   .bi-print-warn{font-weight:700}
   @page{size:A4;margin:12mm}
 }
+
+/* 14/12 (Pedro): quadro só com atendimentos em aberto, ficha do cliente e venda no atendimento. */
+.kanban-heading-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.kanban-heading-actions>span{font-size:13px;color:var(--ink-2)}
+.kanban-view-toggle{height:36px;padding:0 14px;border-radius:9px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);font-size:13px;font-weight:600;cursor:pointer}
+.kanban-view-toggle[aria-pressed="true"]{background:var(--primary);border-color:var(--primary);color:#fff}
+.kanban-view-toggle:focus-visible,.kanban-card-client:focus-visible,.deal-card-edit:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
+.kanban-board-closed{grid-template-columns:minmax(260px,420px)!important}
+.kanban-card-client{display:flex;align-items:center;gap:6px;width:100%;padding:8px 13px;border:0;border-top:1px solid var(--line);background:transparent;color:var(--ink-2);font-size:12.5px;font-weight:600;text-align:left;cursor:pointer}
+.kanban-card-client:hover{background:var(--surface-2);color:var(--primary-ink)}
+.deal-card-buttons{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 4px}
+.deal-card-buttons .deal-card-edit{display:inline-flex;align-items:center;gap:5px;color:var(--ink-2);border-color:var(--line-strong)}
+.deal-card-sell{font-weight:700}
+.deal-card-sale{font-size:12px;font-weight:700;color:var(--ink);border-left:3px solid var(--primary);padding-left:6px}
+.deals-revenue{margin:0;font-size:13px;color:var(--ink)}
+.deals-revenue small{color:var(--ink-2)}
+.sale-backdrop{z-index:1000}
+.sale-modal small{font-size:12px;color:var(--ink-2)}
+.close-dialog-sale-hint{margin:0;font-size:13px;font-weight:600;color:var(--ink)}
+.close-dialog .conversation-sale{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.close-dialog .conversation-sale>span{font-size:11px;font-weight:700;letter-spacing:.04em;color:var(--ink-2)}
+.client-history-btn{margin-right:8px}
+.client-cycles{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.client-cycles li{display:flex;flex-direction:column;gap:3px;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+.client-cycles li>div{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.client-cycles small{font-size:12.5px;color:var(--ink-2)}
+.cycle-state{font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:10px;border:1px solid var(--line-strong);color:var(--ink)}
+.cycle-state.open{border-color:var(--primary);color:var(--primary-ink)}
+.client-sale{font-weight:700;color:var(--ink)!important}
+.kanban-board:not(.kanban-board-closed){grid-template-columns:repeat(3,minmax(230px,1fr))}

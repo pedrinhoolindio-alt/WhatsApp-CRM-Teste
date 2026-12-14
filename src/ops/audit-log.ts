@@ -55,6 +55,7 @@ export const AUDIT_ACTIONS = [
   'deals.create',
   'deals.update',
   'deals.stage',
+  'deals.sale',
   // Notas e atividades do Cliente (PR 5 do novo layout, issue #128).
   'activities.create',
   'activities.update',
