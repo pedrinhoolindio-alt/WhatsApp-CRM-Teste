@@ -1885,6 +1885,9 @@ html[data-contrast="high"] .app-shell .chat-panel .chat-sla-bar{border-bottom-wi
 .wa-line-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px}
 .wa-line-head h3{margin:0;font-size:18px;font-weight:700;color:var(--ink)}
 .wa-line-phone{margin:4px 0 0;font-size:15.5px;color:var(--ink);font-variant-numeric:tabular-nums}
+.wa-line-company{margin:4px 0 0;font-size:15px;color:var(--ink)}
+.cfg-filter{max-width:360px;margin-bottom:12px}
+.cfg-company-tag{color:var(--ink);font-weight:600}
 .wa-line-status{display:inline-flex;align-items:center;gap:6px;font-size:15.5px;font-weight:700;color:var(--ink);padding:6px 10px;border-radius:999px;border:1px solid var(--line-strong);background:var(--surface)}
 .wa-line-status.is-connected svg{color:var(--success)}
 .wa-line-status.is-qr svg,.wa-line-status.is-connecting svg{color:var(--warning)}

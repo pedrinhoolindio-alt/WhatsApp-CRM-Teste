@@ -423,6 +423,12 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/admin/users/:id/reset-password': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/admin/users/:id/revoke-sessions': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/admin/users/:id/unlock': { access: 'admin', capability: 'accounts.manage' },
+  // Multiempresa (etapa 2): cadastro de empresas, só o administrador geral.
+  'GET /api/admin/companies': { access: 'admin', capability: 'accounts.manage' },
+  'POST /api/admin/companies': { access: 'admin', capability: 'accounts.manage' },
+  'PUT /api/admin/companies/:id/name': { access: 'admin', capability: 'accounts.manage' },
+  'POST /api/admin/companies/:id/deactivate': { access: 'admin', capability: 'accounts.manage' },
+  'POST /api/admin/companies/:id/reactivate': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/kanban-migration/preview': { access: 'admin', capability: 'kanban.migrate' },
   'POST /api/kanban-migration/confirm': { access: 'admin', capability: 'kanban.migrate' },
   'GET /api/admin/audit': { access: 'admin', capability: 'audit.view' },

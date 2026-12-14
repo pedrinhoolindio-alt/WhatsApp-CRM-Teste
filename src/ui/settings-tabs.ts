@@ -1,6 +1,6 @@
 // Grupos da tela de Configurações. Cada grupo é uma aba: só o grupo escolhido
 // aparece, para a tela não virar uma rolagem longa com tudo misturado.
-export type SettingsTab = 'whatsapp' | 'team' | 'service' | 'times' | 'copilot' | 'audit';
+export type SettingsTab = 'whatsapp' | 'companies' | 'team' | 'service' | 'times' | 'copilot' | 'audit';
 
 export interface SettingsTabInfo {
   id: SettingsTab;
@@ -16,6 +16,7 @@ export interface SettingsTabInfo {
 
 export const SETTINGS_TABS: readonly SettingsTabInfo[] = [
   { id: 'whatsapp', label: 'WhatsApp', hint: 'Números conectados, ligar e desligar', intro: 'Os números de WhatsApp que recebem os atendimentos. Ligue, desligue ou adicione números quando quiser.', adminOnly: false, realData: false },
+  { id: 'companies', label: 'Empresas', hint: 'Empresas que usam o CRM, cada uma com acesso separado', intro: 'Cada empresa tem os próprios atendentes e números de WhatsApp. Cada alteração fica registrada na auditoria.', adminOnly: true, realData: true },
   { id: 'team', label: 'Equipe e acessos', hint: 'Atendentes e o que cada um pode fazer', intro: 'Primeiro a equipe atual, depois o cadastro de um novo atendente. Cada alteração fica registrada na auditoria.', adminOnly: true, realData: true },
   { id: 'service', label: 'Atendimento', hint: 'Boas-vindas, menu e IA de pré-atendimento', intro: 'O que o CRM envia sozinho ao cliente. Cada alteração fica registrada na auditoria.', adminOnly: true, realData: false },
   { id: 'times', label: 'Tempos e alertas', hint: 'Horário, TME, TPR, TMA e espera pelo cliente', intro: 'Quando os tempos contam e quando os alertas aparecem. Cada alteração fica registrada na auditoria.', adminOnly: true, realData: true },

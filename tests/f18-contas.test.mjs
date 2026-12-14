@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
-import { UsersStore, AccountError, MAX_USERS, TEMP_PASSWORD_TTL_MS, generateTemporaryPassword, normalizeEmail } from '../src/accounts/users-store.ts';
+import { UsersStore, AccountError, MAX_USERS, MAX_USERS_TOTAL, TEMP_PASSWORD_TTL_MS, generateTemporaryPassword, normalizeEmail } from '../src/accounts/users-store.ts';
 import { assertStrongPassword, WeakPasswordError } from '../src/accounts/password-policy.ts';
 import { dataDirFromScriptUrl } from '../src/accounts/cli-paths.ts';
 import { PERMISSION_TEMPLATES, InvalidPermissionsError } from '../src/domain/access-contract.ts';
@@ -199,7 +199,8 @@ describe('falha fechada na leitura', () => {
     corrupt(d => { d.users[0].mustChangePassword = false; });
     corrupt(d => { d.users[0].id = '../x'; });
     corrupt(d => { d.users.push({ ...d.users[0] }); });
-    corrupt(d => { d.users = Array.from({ length: MAX_USERS + 1 }, (_, i) => ({ ...d.users[0], id: 'u_' + String(i).padStart(16, '0'), email: `x${i}@exemplo.com` })); });
+    corrupt(d => { d.users[0].companyId = '../outra'; });
+    corrupt(d => { d.users = Array.from({ length: MAX_USERS_TOTAL + 1 }, (_, i) => ({ ...d.users[0], id: 'u_' + String(i).padStart(16, '0'), email: `x${i}@exemplo.com` })); });
   });
 
   test('conta gravada com a caixa retirada Ver relatórios: abre sem ela e regrava limpo', () => {

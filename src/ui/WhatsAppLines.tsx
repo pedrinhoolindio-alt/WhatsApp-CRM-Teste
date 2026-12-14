@@ -11,7 +11,11 @@ type Line = {
   phone: string;
   status: LineStatus;
   qr: string | null;
+  companyId?: string;
+  companyName?: string;
 };
+
+type CompanyOption = { id: string; name: string; active: boolean };
 
 const ICONS: Record<LineStatus, typeof CheckCircle2> = {
   connected: CheckCircle2, qr: QrCode, connecting: Loader2, off: PauseCircle, disconnected: XCircle,
@@ -31,6 +35,8 @@ export function WhatsAppLines({ apiFetch }: { apiFetch: ApiFetch }) {
   const [newName, setNewName] = useState('');
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState('');
+  const [companies, setCompanies] = useState<CompanyOption[]>([]);
+  const [newCompany, setNewCompany] = useState('');
   const alive = useRef(true);
 
   async function load() {
@@ -50,6 +56,10 @@ export function WhatsAppLines({ apiFetch }: { apiFetch: ApiFetch }) {
   useEffect(() => {
     alive.current = true;
     void load();
+    // Multiempresa: com mais de uma empresa, cada número novo escolhe a sua.
+    apiFetch('/api/admin/companies').then(r => r.ok ? r.json() : null).then(data => {
+      if (alive.current && Array.isArray(data?.companies)) setCompanies(data.companies.map((c: CompanyOption) => ({ id: c.id, name: c.name, active: c.active })));
+    }).catch(() => undefined);
     // Estado ao vivo (QR, conectando, conectado) sem precisar recarregar a página.
     const timer = setInterval(load, 3000);
     return () => { alive.current = false; clearInterval(timer); };
@@ -73,13 +83,17 @@ export function WhatsAppLines({ apiFetch }: { apiFetch: ApiFetch }) {
   async function add() {
     const name = newName.trim();
     if (!name) { setMessage('Dê um nome ao número (ex.: Vendas, Suporte).'); return; }
-    if (await act('add', '/api/whatsapp/lines', { method: 'POST', body: JSON.stringify({ name }) }, `Número "${name}" cadastrado. Leia o QR Code abaixo com o celular desse número.`)) setNewName('');
+    const companyId = manyCompanies ? (newCompany || activeCompanies[0]?.id) : undefined;
+    if (await act('add', '/api/whatsapp/lines', { method: 'POST', body: JSON.stringify({ name, ...(companyId ? { companyId } : {}) }) }, `Número "${name}" cadastrado. Leia o QR Code abaixo com o celular desse número.`)) setNewName('');
   }
 
   async function saveName() {
     if (!renaming) return;
     if (await act('rename-' + renaming.id, `/api/whatsapp/lines/${encodeURIComponent(renaming.id)}`, { method: 'PATCH', body: JSON.stringify({ name: renaming.name }) }, 'Nome salvo.')) setRenaming(null);
   }
+
+  const manyCompanies = companies.length > 1;
+  const activeCompanies = companies.filter(company => company.active);
 
   if (!lines) {
     return <div className="cfg-card wa-lines" role="status">{loadError || 'Carregando números...'}</div>;
@@ -106,6 +120,7 @@ export function WhatsAppLines({ apiFetch }: { apiFetch: ApiFetch }) {
                     </label>
                   ) : <h3 id={titleId}>{line.name}</h3>}
                   <p className="wa-line-phone">{line.phone ? formatLinePhone(line.phone) : 'Número ainda não pareado'}</p>
+                  {manyCompanies && line.companyName && <p className="wa-line-company">Empresa: <b>{line.companyName}</b></p>}
                 </div>
                 <strong className={`wa-line-status is-${line.status}`}><Icon size={20} aria-hidden className={line.status === 'connecting' ? 'wa-spin' : undefined}/> {lineStatusLabel(line.status)}</strong>
               </div>
@@ -152,6 +167,12 @@ export function WhatsAppLines({ apiFetch }: { apiFetch: ApiFetch }) {
             <span>Nome do número</span>
             <input value={newName} maxLength={40} disabled={lines.length >= max} onChange={e => setNewName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void add(); }} placeholder="Ex.: Vendas"/>
           </label>
+          {manyCompanies && <label className="cfg-field">
+            <span>Empresa</span>
+            <select value={newCompany || activeCompanies[0]?.id || ''} disabled={lines.length >= max} onChange={e => setNewCompany(e.target.value)} data-testid="new-line-company">
+              {activeCompanies.map(company => <option key={company.id} value={company.id}>{company.name}</option>)}
+            </select>
+          </label>}
           <button type="button" onClick={add} disabled={busy !== '' || lines.length >= max}><Plus size={18} aria-hidden/> {busy === 'add' ? 'Adicionando...' : 'Adicionar número'}</button>
         </div>
       </section>

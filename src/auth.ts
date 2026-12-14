@@ -45,6 +45,11 @@ export type CrmRole = 'admin' | 'supervisor' | 'agent';
 export type CrmUser = {
   id: string; name: string; email: string; role: CrmRole; active: boolean;
   kind?: 'user'; permissions?: string[]; mustChangePassword?: boolean;
+  /**
+   * Empresa da conta (multiempresa). O proprietário não tem: é o administrador geral de todas
+   * as empresas (src/accounts/companies-store.ts).
+   */
+  companyId?: string;
 };
 
 type Env = Record<string, string | undefined>;
@@ -103,7 +108,11 @@ export const ACCOUNT_FREE_ATTEMPTS = 5;
 const ACCOUNT_WAITS_MS = [60_000, 120_000, 240_000, 480_000, 900_000];
 export const MAX_TRACKED_ACCOUNTS = 10_000;
 
-type AccountsConfig = { users: UsersStore; audit: AuditLog; maxMs: number; idleMs: number };
+type AccountsConfig = {
+  users: UsersStore; audit: AuditLog; maxMs: number; idleMs: number;
+  /** Empresa ativa? Sem a função, toda conta passa (uma empresa só). */
+  companyActive?: (companyId: string) => boolean;
+};
 let accounts: AccountsConfig | null = null;
 
 /**
@@ -116,7 +125,7 @@ function restrictive(raw: string | undefined, fallback: number): number {
 }
 
 /** Liga as contas de usuário ao login. Chamado uma vez na partida, depois de abrir o cadastro. */
-export function configureUserAccounts(input: { users: UsersStore; audit: AuditLog }, env: Env = process.env): void {
+export function configureUserAccounts(input: { users: UsersStore; audit: AuditLog; companyActive?: (companyId: string) => boolean }, env: Env = process.env): void {
   accounts = {
     ...input,
     maxMs: restrictive(env.CRM_USER_SESSION_MAX_MS, USER_SESSION_MAX_MS),
@@ -127,7 +136,8 @@ export function configureUserAccounts(input: { users: UsersStore; audit: AuditLo
 function userFromAccount(account: PublicUser): CrmUser {
   return {
     id: account.id, name: account.name, email: account.email, role: 'agent', active: account.active,
-    kind: 'user', permissions: [...account.permissions], mustChangePassword: account.mustChangePassword
+    kind: 'user', permissions: [...account.permissions], mustChangePassword: account.mustChangePassword,
+    companyId: account.companyId
   };
 }
 
@@ -203,12 +213,18 @@ function findSession(token: string, touch = false): CrmUser | null {
   if (!accounts || now - session.lastSeen >= accounts.idleMs) { sessions.delete(hash); return null; }
   let account: PublicUser | null = null;
   try { account = accounts.users.get(session.userId); } catch { account = null; } // cadastro ilegível: falha fechada
-  if (!account || !account.active || account.credentialVersion !== session.credentialVersion) {
+  if (!account || !account.active || account.credentialVersion !== session.credentialVersion || !companyAllows(account)) {
     sessions.delete(hash);
     return null;
   }
   if (touch) session.lastSeen = now;
   return userFromAccount(account);
+}
+
+/** A empresa da conta está ativa? (empresa suspensa = ninguém dela entra). */
+function companyAllows(account: PublicUser): boolean {
+  if (!accounts?.companyActive) return true;
+  try { return accounts.companyActive(account.companyId); } catch { return false; }
 }
 
 /** Encerra todas as sessões de uma conta. Devolve quantas havia. */
@@ -465,10 +481,10 @@ function loginUserAccount(req: Request, res: Response, key: string, email: strin
     console.error('[CRM Auth] Cadastro de contas ilegível; login de usuários indisponível.');
     return res.status(503).json({ error: 'Não foi possível concluir o login agora. Tente de novo em instantes.' });
   }
-  if (!account || !account.active) {
+  if (!account || !account.active || !companyAllows(account)) {
     registerFailure(key, now);
     registerAccountFailure(email, now);
-    if (account) auditNote('auth.login', { id: account.id, kind: 'user' }, account.id, 'denied', 'inactive');
+    if (account) auditNote('auth.login', { id: account.id, kind: 'user' }, account.id, 'denied', account.active ? 'company_inactive' : 'inactive');
     console.warn('[CRM Auth] Tentativa de login recusada.');
     return res.status(401).json({ error: INVALID_LOGIN() });
   }

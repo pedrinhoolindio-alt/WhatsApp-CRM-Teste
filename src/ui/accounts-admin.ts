@@ -6,6 +6,8 @@ export type AdminAccount = {
   id: string;
   email: string;
   name: string;
+  /** Empresa da conta (multiempresa). */
+  companyId?: string;
   permissions: string[];
   active: boolean;
   mustChangePassword: boolean;
@@ -23,7 +25,15 @@ export type AccountsCatalog = {
   temporaryPasswordHours: number;
   permissions: PermissionMeta[];
   templates: Record<string, string[]>;
+  /** Empresas cadastradas (multiempresa). Com uma só, a tela nem mostra a escolha. */
+  companies?: { id: string; name: string; active: boolean }[];
 };
+
+/** Nome da empresa da conta, para a lista (vazio se o CRM tem uma empresa só). */
+export function accountCompanyName(account: Pick<AdminAccount, 'companyId'>, companies: readonly { id: string; name: string }[] = []): string {
+  if (companies.length < 2) return '';
+  return companies.find(company => company.id === (account.companyId ?? 'empresa-1'))?.name ?? 'Empresa removida';
+}
 
 /**
  * Marca ou desmarca uma caixa respeitando as dependências do contrato: marcar uma caixa marca a
@@ -80,12 +90,12 @@ export type Confirmation = { password: string; code: string };
 export type AccountRequest = { method: 'POST' | 'PUT'; url: string; body: Record<string, unknown> };
 
 /** Monta o pedido de cada ação. A confirmação só vai nas ações que a exigem. */
-export function accountRequest(action: AccountAction, input: { id?: string; email?: string; name?: string; permissions?: string[] }, confirm?: Confirmation): AccountRequest {
+export function accountRequest(action: AccountAction, input: { id?: string; email?: string; name?: string; permissions?: string[]; companyId?: string }, confirm?: Confirmation): AccountRequest {
   const id = encodeURIComponent(input.id ?? '');
   const base = `/api/admin/users/${id}`;
   let request: AccountRequest;
   switch (action) {
-    case 'create': request = { method: 'POST', url: '/api/admin/users', body: { email: input.email ?? '', name: input.name ?? '', permissions: input.permissions ?? [] } }; break;
+    case 'create': request = { method: 'POST', url: '/api/admin/users', body: { email: input.email ?? '', name: input.name ?? '', permissions: input.permissions ?? [], ...(input.companyId ? { companyId: input.companyId } : {}) } }; break;
     case 'rename': request = { method: 'PUT', url: `${base}/name`, body: { name: input.name ?? '' } }; break;
     case 'permissions': request = { method: 'PUT', url: `${base}/permissions`, body: { permissions: input.permissions ?? [] } }; break;
     case 'deactivate': request = { method: 'POST', url: `${base}/deactivate`, body: {} }; break;

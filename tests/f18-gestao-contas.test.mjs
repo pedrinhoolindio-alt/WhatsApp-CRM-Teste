@@ -96,7 +96,7 @@ describe('gestão de contas (servidor sem TOTP, senha de confirmação)', () => 
     assert.equal(events[0].requestId, events[1].requestId);
     assert.equal(events[1].target.id, anaId);
     assert.deepEqual(events[1].actor, { id: 'owner', kind: 'admin' });
-    assert.deepEqual(events[1].details, { permissionsAfter: ['queue.view', 'queue.claim'] });
+    assert.deepEqual(events[1].details, { permissionsAfter: ['queue.view', 'queue.claim'], companyId: 'empresa-1' });
     const raw = fs.readdirSync(path.join(dataDir, 'audit')).map(f => fs.readFileSync(path.join(dataDir, 'audit', f), 'utf8')).join('');
     for (const secret of [firstTemp, TEST_OWNER.password, 'scrypt:', 'confirmPassword']) assert.ok(!raw.includes(secret), secret);
     if (process.platform !== 'win32') {

@@ -39,7 +39,7 @@ import { createConversationAliases } from './src/whatsapp/conversation-identity.
 import { SessionLockedError, SESSION_LOCK_HEARTBEAT_MS } from './src/whatsapp/session-lock.js';
 import { readReconnectDelays } from './src/whatsapp/reconnect.js';
 import { createLineSession, type LineSession } from './src/whatsapp/line-session.js';
-import { LinesStore, lineAuthDir, cleanLineName, DEFAULT_LINE_ID, MAX_LINES, type WhatsAppLine } from './src/whatsapp/lines.js';
+import { LinesStore, lineAuthDir, cleanLineName, DEFAULT_LINE_ID, DEFAULT_COMPANY_ID, MAX_LINES, type WhatsAppLine } from './src/whatsapp/lines.js';
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import { formatTime, isOwnChat, toPublicMediaAttachment } from './src/whatsapp/messages.js';
@@ -51,6 +51,8 @@ import { publicWhatsAppError, WHATSAPP_PUBLIC_ERRORS } from './src/whatsapp/publ
 import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, socketSessionUser, login as loginUser, logout as logoutUser, whoAmI, createUser, ownerUser, currentUser, verifyOwnerReauth, changePassword, configureUserAccounts, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
 import { UsersStore } from './src/accounts/users-store.js';
 import { accountRoutes } from './src/accounts/routes.js';
+import { companyRoutes } from './src/accounts/companies-routes.js';
+import { CompaniesStore } from './src/accounts/companies-store.js';
 import { AuditLog } from './src/ops/audit-log.js';
 import { auditDenied, beginAudit } from './src/crm/audited.js';
 import { auditRoutes } from './src/ops/audit-routes.js';
@@ -513,6 +515,9 @@ async function getBaileysVersion(): Promise<[number, number, number]> {
 
 // Vários números de WhatsApp (src/whatsapp/lines.ts): cada número tem a própria sessão, liga e
 // desliga sozinho. Sem data/whatsapp-lines.json existe só o "principal", com a pasta de sempre.
+// Multiempresa (etapa 2, src/accounts/companies-store.ts): sem data/companies.json existe só a
+// empresa 1, dona de tudo o que o CRM já tinha. Arquivo inválido: o CRM não sobe.
+const companiesStore = new CompaniesStore(path.join(DATA_DIR, 'companies.json'));
 const linesStore = new LinesStore(path.join(DATA_DIR, 'whatsapp-lines.json'));
 const lineSessions = new Map<string, LineSession>();
 
@@ -656,7 +661,7 @@ function publicLines() {
   return linesStore.list().map(line => {
     const state = lineSession(line.id).state();
     return {
-      id: line.id, name: line.name, companyId: line.companyId, enabled: line.enabled,
+      id: line.id, name: line.name, companyId: line.companyId, companyName: companiesStore.nameOf(line.companyId), enabled: line.enabled,
       phone: state.phone, status: lineStatusText(state, line.enabled), qr: state.qr || null,
       reconnect: state.reconnect, diagnosisError: state.lastConnectionDiagnosis?.error ?? null
     };
@@ -770,12 +775,15 @@ app.post('/api/whatsapp/lines', async (req, res) => {
   const name = cleanLineName(req.body?.name);
   if (!name) return res.status(400).json({ error: 'Dê um nome ao número (ex.: Vendas, Suporte).' });
   if (linesStore.list().length >= MAX_LINES) return res.status(409).json({ error: `O CRM aceita até ${MAX_LINES} números.` });
+  // Cada número é de uma empresa; sem escolha, fica com a empresa 1.
+  const companyId = req.body?.companyId ? String(req.body.companyId) : DEFAULT_COMPANY_ID;
+  if (!companiesStore.isActive(companyId)) return res.status(400).json({ error: 'Escolha uma empresa cadastrada e ativa.' });
   const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.line_add', target: { type: 'whatsapp', id: 'lines' } });
   if (!step) return;
   let line: WhatsAppLine;
-  try { line = linesStore.add(name); }
+  try { line = linesStore.add(name, companyId); }
   catch (error) { step.error('save_failed'); console.error('[WhatsApp][números] Falha ao gravar número novo:', error); return res.status(500).json({ error: 'Não foi possível salvar o número.' }); }
-  step.ok({ lineId: line.id });
+  step.ok({ lineId: line.id, companyId });
   // Número novo já começa a conexão: o QR aparece na tela para parear.
   lineSession(line.id).connect().catch(error => console.error('[WhatsApp][números] Falha ao iniciar número novo:', publicErrorMessage(error, 'erro ao iniciar')));
   emitStatus();
@@ -845,7 +853,7 @@ app.delete('/api/whatsapp/lines/:id', async (req, res) => {
 // As contas fazem login (PR 3), mas só acessam os dados do CRM quando o PR 4 aplicar as permissões.
 const usersStore = new UsersStore(path.join(DATA_DIR, 'users.json'), { ownerEmail: process.env.CRM_OWNER_EMAIL || '' });
 const auditLog = new AuditLog(path.join(DATA_DIR, 'audit'));
-configureUserAccounts({ users: usersStore, audit: auditLog });
+configureUserAccounts({ users: usersStore, audit: auditLog, companyActive: id => companiesStore.isActive(id) });
 // F1.8 (PR 5): intenções que ficaram sem resultado (queda no meio da ação) viram `unknown`,
 // nunca sucesso. Falha aqui não impede a partida: a intenção continua no arquivo.
 try {
@@ -1087,7 +1095,12 @@ app.put('/api/admin/welcome', (req, res) => {
 });
 // ADR-002, seção 8 (PR 6c): migração assistida do Kanban que ficava no navegador (só o proprietário).
 app.use(kanbanMigrationRoutes({ file: path.join(DATA_DIR, 'kanban-migrations.json'), conversations: () => [...conversations.values()].filter(c => c.id !== 'demo-1').map(withAssignment), audit: auditLog }));
-app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth, sessions: { revoke: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }, unlock: unlockAccount } }));
+app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth, companies: companiesStore, sessions: { revoke: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }, unlock: unlockAccount } }));
+app.use(companyRoutes({
+  companies: companiesStore, users: usersStore, audit: auditLog, reauth: verifyOwnerReauth,
+  linesOf: companyId => linesStore.list().filter(line => line.companyId === companyId).length,
+  revokeSessions: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }
+}));
 // Destino de transferência: conta ativa (cadastro lido na hora) ou o administrador geral.
 function assignableUser(id: string): { id: string; name: string } | null {
   const owner = ownerUser();

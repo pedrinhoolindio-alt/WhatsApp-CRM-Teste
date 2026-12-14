@@ -119,7 +119,7 @@ describe('login das contas de usuário (servidor real)', () => {
     const res = await user.login(account.email.toUpperCase(), account.temporaryPassword);
     const body = await json(res);
     assert.equal(body.mustChangePassword, true);
-    assert.deepEqual(body.user, { id: account.id, name: 'Ana Teste', email: account.email, role: 'agent', active: true, kind: 'user', permissions: ['queue.view'], mustChangePassword: true });
+    assert.deepEqual(body.user, { id: account.id, name: 'Ana Teste', email: account.email, role: 'agent', active: true, kind: 'user', permissions: ['queue.view'], mustChangePassword: true, companyId: 'empresa-1' });
     const setCookie = res.headers.get('set-cookie');
     for (const attribute of ['HttpOnly', 'SameSite=Strict', 'Path=/', 'Max-Age=28800']) assert.ok(setCookie.includes(attribute), attribute);
 

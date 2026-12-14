@@ -4,15 +4,15 @@
 // de sempre (WHATSAPP_AUTH_DIR ou .baileys_auth). Assim a sessão que já está pareada continua
 // funcionando sem ler QR de novo. Os números novos ficam em <pasta da sessão>-numeros/<id>.
 //
-// Cada número pertence a uma empresa (companyId). Por enquanto só existe a empresa 1; o campo
-// já existe para a etapa de várias empresas.
+// Cada número pertence a uma empresa (companyId, src/accounts/companies-store.ts).
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { writeJsonAtomically } from '../crm/stores.js';
 
 export const DEFAULT_LINE_ID = 'principal';
-export const DEFAULT_COMPANY_ID = 'empresa-1';
+import { DEFAULT_COMPANY_ID } from '../accounts/companies-store.js';
+export { DEFAULT_COMPANY_ID };
 export const MAX_LINES = 10;
 export const MAX_LINE_NAME = 40;
 

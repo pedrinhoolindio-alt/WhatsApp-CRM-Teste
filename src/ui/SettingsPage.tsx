@@ -1,7 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { Bot, CheckCircle2, Clock3, MessageSquareText, ScrollText, Smartphone, Users, XCircle, type LucideIcon } from 'lucide-react';
+import { Bot, Building2, CheckCircle2, Clock3, MessageSquareText, ScrollText, Smartphone, Users, XCircle, type LucideIcon } from 'lucide-react';
 import { AccountsAdmin } from './AccountsAdmin';
 import { AuditViewer } from './AuditViewer';
+import { CompaniesAdmin } from './CompaniesAdmin';
 import { KnowledgeSettings } from './KnowledgeSettings';
 import { CustomerWaitSettings } from './SlaClocks';
 import { ServiceMenuSettings } from './ServiceMenuSettings';
@@ -13,7 +14,7 @@ import { nextSettingsTab, resolveSettingsTab, visibleSettingsTabs, type Settings
 type ApiFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 const ICONS: Record<SettingsTab, LucideIcon> = {
-  whatsapp: Smartphone, team: Users, service: MessageSquareText, times: Clock3, copilot: Bot, audit: ScrollText,
+  whatsapp: Smartphone, companies: Building2, team: Users, service: MessageSquareText, times: Clock3, copilot: Bot, audit: ScrollText,
 };
 
 const STORAGE_KEY = 'crm.settings.tab';
@@ -50,6 +51,8 @@ export function SettingsPage({ isAdmin, demo, connected, onConnect, onDisconnect
       <span><b>Conexão WhatsApp</b><small>Estado atual dos números de atendimento.</small></span>
       <strong className={connected ? 'is-on' : 'is-off'}>{connected ? <CheckCircle2 size={18} aria-hidden/> : <XCircle size={18} aria-hidden/>} {connected ? 'Conectado' : 'Desconectado'}</strong>
     </div>;
+  } else if (current.id === 'companies') {
+    body = <CompaniesAdmin/>;
   } else if (current.id === 'team') {
     body = <AccountsAdmin/>;
   } else if (current.id === 'service') {

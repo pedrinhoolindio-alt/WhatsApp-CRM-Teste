@@ -5,7 +5,7 @@ import { SETTINGS_TABS, nextSettingsTab, resolveSettingsTab, visibleSettingsTabs
 
 describe('Configurações em grupos', () => {
   test('grupos na ordem combinada, sem abas vazias', () => {
-    assert.deepEqual(SETTINGS_TABS.map(t => t.label), ['WhatsApp', 'Equipe e acessos', 'Atendimento', 'Tempos e alertas', 'Copiloto', 'Auditoria']);
+    assert.deepEqual(SETTINGS_TABS.map(t => t.label), ['WhatsApp', 'Empresas', 'Equipe e acessos', 'Atendimento', 'Tempos e alertas', 'Copiloto', 'Auditoria']);
   });
 
   test('quem não é administrador geral só vê a conexão do WhatsApp', () => {
@@ -18,7 +18,7 @@ describe('Configurações em grupos', () => {
   });
 
   test('setas, Home e End andam entre as abas', () => {
-    assert.equal(nextSettingsTab('whatsapp', 'ArrowDown', true), 'team');
+    assert.equal(nextSettingsTab('whatsapp', 'ArrowDown', true), 'companies');
     assert.equal(nextSettingsTab('whatsapp', 'ArrowUp', true), 'audit');
     assert.equal(nextSettingsTab('audit', 'ArrowDown', true), 'whatsapp');
     assert.equal(nextSettingsTab('times', 'Home', true), 'whatsapp');

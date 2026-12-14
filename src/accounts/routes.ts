@@ -17,6 +17,7 @@ import express from 'express';
 import { currentUser, type ReauthResult } from '../auth.js';
 import { InvalidPermissionsError, PERMISSIONS, PERMISSION_LABELS, PERMISSION_REQUIRES, PERMISSION_TEMPLATES } from '../domain/access-contract.js';
 import { AccountError, MAX_USERS, TEMP_PASSWORD_TTL_MS, type UsersStore } from './users-store.js';
+import type { CompaniesStore } from './companies-store.js';
 import { AuditUnavailableError, type AuditAction, type AuditActor, type AuditLog } from '../ops/audit-log.js';
 
 export type AccountRoutesDeps = {
@@ -25,6 +26,8 @@ export type AccountRoutesDeps = {
   reauth: (req: express.Request) => ReauthResult;
   /** Sessões de login (src/auth.ts): encerrar as de uma conta e zerar o limite de tentativas. */
   sessions: { revoke: (userId: string) => number; unlock: (email: string) => boolean };
+  /** Multiempresa: a conta nova precisa ser de uma empresa cadastrada e ativa. */
+  companies?: CompaniesStore;
 };
 
 const ACCOUNT_ERROR_STATUS: Record<AccountError['code'], number> = {
@@ -36,7 +39,7 @@ const ACCOUNT_ERROR_STATUS: Record<AccountError['code'], number> = {
   busy: 503
 };
 
-export function accountRoutes({ users, audit, reauth, sessions }: AccountRoutesDeps) {
+export function accountRoutes({ users, audit, reauth, sessions, companies }: AccountRoutesDeps) {
   const router = express.Router();
 
   function actorOf(req: express.Request): AuditActor {
@@ -106,7 +109,8 @@ export function accountRoutes({ users, audit, reauth, sessions }: AccountRoutesD
         limit: MAX_USERS,
         temporaryPasswordHours: TEMP_PASSWORD_TTL_MS / 3_600_000,
         permissions: PERMISSIONS.map(code => ({ code, label: PERMISSION_LABELS[code], requires: PERMISSION_REQUIRES[code] ?? null })),
-        templates: { atendente: [...PERMISSION_TEMPLATES.atendente], supervisor: [...PERMISSION_TEMPLATES.supervisor] }
+        templates: { atendente: [...PERMISSION_TEMPLATES.atendente], supervisor: [...PERMISSION_TEMPLATES.supervisor] },
+        companies: (companies?.list() ?? []).map(company => ({ id: company.id, name: company.name, active: company.active }))
       });
     } catch (error) {
       return fail(res, error);
@@ -116,8 +120,12 @@ export function accountRoutes({ users, audit, reauth, sessions }: AccountRoutesD
   router.post('/api/admin/users', (req, res) => {
     if (!confirmed(req, res, 'accounts.create', 'nova')) return;
     return audited(req, res, 'accounts.create', 'nova', 201, () => {
-      const { user, temporaryPassword } = users.create({ email: req.body?.email, name: req.body?.name, permissions: req.body?.permissions });
-      return { body: { user, temporaryPassword }, details: { permissionsAfter: user.permissions }, targetId: user.id };
+      const companyId = req.body?.companyId || undefined;
+      if (companies && companyId !== undefined && !companies.isActive(String(companyId))) {
+        throw new AccountError('invalid', 'Escolha uma empresa cadastrada e ativa.');
+      }
+      const { user, temporaryPassword } = users.create({ email: req.body?.email, name: req.body?.name, permissions: req.body?.permissions, companyId });
+      return { body: { user, temporaryPassword }, details: { permissionsAfter: user.permissions, companyId: user.companyId }, targetId: user.id };
     });
   });
 

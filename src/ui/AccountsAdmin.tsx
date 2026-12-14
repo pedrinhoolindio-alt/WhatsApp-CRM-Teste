@@ -3,11 +3,11 @@
 // zerar a espera de tentativas, sem terminal. Tudo passa por /api/admin/users (auditado).
 import { useEffect, useRef, useState } from 'react';
 import {
-  ACCOUNT_STATE_LABELS, ACTIONS_NEEDING_CONFIRMATION, accountRequest, accountState, successMessage, templateOf, togglePermission,
+  ACCOUNT_STATE_LABELS, ACTIONS_NEEDING_CONFIRMATION, accountCompanyName, accountRequest, accountState, successMessage, templateOf, togglePermission,
   type AccountAction, type AccountsCatalog, type AdminAccount
 } from './accounts-admin';
 
-type Pending = { action: AccountAction; account?: AdminAccount; name?: string; email?: string; permissions?: string[] };
+type Pending = { action: AccountAction; account?: AdminAccount; name?: string; email?: string; permissions?: string[]; companyId?: string };
 
 
 async function request(method: string, url: string, body?: unknown) {
@@ -46,6 +46,8 @@ export function AccountsAdmin() {
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newPermissions, setNewPermissions] = useState<string[]>([]);
+  const [newCompany, setNewCompany] = useState('');
+  const [companyFilter, setCompanyFilter] = useState('');
   const [editing, setEditing] = useState<{ id: string; name: string; permissions: string[] } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -85,7 +87,7 @@ export function AccountsAdmin() {
   async function run(next: Pending, confirm?: { password: string; code: string }) {
     setBusy(true); setError('');
     try {
-      const req = accountRequest(next.action, { id: next.account?.id, email: next.email, name: next.name, permissions: next.permissions }, confirm);
+      const req = accountRequest(next.action, { id: next.account?.id, email: next.email, name: next.name, permissions: next.permissions, companyId: next.companyId }, confirm);
       const result = await request(req.method, req.url, req.body);
       if (!result.ok) {
         // Senha de confirmação errada: o painel continua aberto para tentar de novo.
@@ -112,6 +114,12 @@ export function AccountsAdmin() {
   if (!catalog) return <p>Carregando contas...</p>;
 
   const now = Date.now();
+  const companies = catalog.companies ?? [];
+  const manyCompanies = companies.length > 1;
+  const activeCompanies = companies.filter(company => company.active);
+  const chosenCompany = newCompany || activeCompanies[0]?.id || '';
+  const shown = companyFilter ? catalog.users.filter(account => (account.companyId ?? 'empresa-1') === companyFilter) : catalog.users;
+  const inChosen = catalog.users.filter(account => (account.companyId ?? 'empresa-1') === chosenCompany).length;
   return <div data-testid="accounts-admin" className="cfg-stack">
     {message && <p role="status" className="cfg-status ok">{message}</p>}
     {error && <p role="alert" className="cfg-status err">{error}</p>}
@@ -140,14 +148,19 @@ export function AccountsAdmin() {
     </form>}
 
     <section className="cfg-card" aria-labelledby="cfg-accounts-title">
-      <div className="cfg-card-head"><h3 id="cfg-accounts-title">Atendentes cadastrados ({catalog.users.length} de {catalog.limit})</h3></div>
-      {catalog.users.length === 0 && <p>Nenhum atendente cadastrado ainda.</p>}
-      {catalog.users.map(account => {
+      <div className="cfg-card-head"><h3 id="cfg-accounts-title">{manyCompanies ? `Atendentes cadastrados (${catalog.users.length}; até ${catalog.limit} por empresa)` : `Atendentes cadastrados (${catalog.users.length} de ${catalog.limit})`}</h3></div>
+      {manyCompanies && <label className="cfg-field cfg-filter"><span>Mostrar atendentes da empresa</span>
+        <select value={companyFilter} onChange={e => setCompanyFilter(e.target.value)} data-testid="accounts-company-filter">
+          <option value="">Todas as empresas</option>
+          {companies.map(company => <option key={company.id} value={company.id}>{company.name}{company.active ? '' : ' (suspensa)'}</option>)}
+        </select></label>}
+      {shown.length === 0 && <p>Nenhum atendente cadastrado ainda.</p>}
+      {shown.map(account => {
         const state = accountState(account, now);
         const isEditing = editing?.id === account.id;
         return <div key={account.id} className={'cfg-account' + (account.active ? '' : ' inactive')} data-testid="account-row">
           <div className="cfg-account-head">
-            <span><b>{account.name}</b> <small>{account.email}</small></span>
+            <span><b>{account.name}</b> <small>{account.email}</small>{manyCompanies && <small className="cfg-company-tag"> · Empresa: {accountCompanyName(account, companies)}</small>}</span>
             <strong className="cfg-badge">{ACCOUNT_STATE_LABELS[state]}</strong>
           </div>
           <small><b>Pode:</b> {account.permissions.length ? account.permissions.map(code => catalog.permissions.find(p => p.code === code)?.label ?? code).join(' · ') : 'nenhuma caixa marcada'}</small>
@@ -174,15 +187,19 @@ export function AccountsAdmin() {
       })}
     </section>
 
-    <form className="cfg-card" aria-labelledby="cfg-new-account-title" onSubmit={event => { event.preventDefault(); start({ action: 'create', name: newName.trim(), email: newEmail.trim(), permissions: newPermissions }); }}>
+    <form className="cfg-card" aria-labelledby="cfg-new-account-title" onSubmit={event => { event.preventDefault(); start({ action: 'create', name: newName.trim(), email: newEmail.trim(), permissions: newPermissions, companyId: manyCompanies ? chosenCompany : undefined }); }}>
       <div className="cfg-card-head"><h3 id="cfg-new-account-title">Cadastrar novo atendente</h3>
         <p>O CRM gera uma senha temporária para você entregar ao atendente.</p></div>
       <div className="cfg-row cfg-grow">
         <label className="cfg-field"><span>Nome</span><input value={newName} onChange={e => setNewName(e.target.value)} required maxLength={100} /></label>
         <label className="cfg-field"><span>E-mail (login)</span><input type="email" value={newEmail} onChange={e => setNewEmail(e.target.value)} required maxLength={254} /></label>
+        {manyCompanies && <label className="cfg-field"><span>Empresa</span>
+          <select value={chosenCompany} onChange={e => setNewCompany(e.target.value)} required data-testid="new-account-company">
+            {activeCompanies.map(company => <option key={company.id} value={company.id}>{company.name}</option>)}
+          </select></label>}
       </div>
       <PermissionBoxes catalog={catalog} value={newPermissions} onChange={setNewPermissions} disabled={busy} />
-      <div className="cfg-actions"><button type="submit" disabled={busy || catalog.users.length >= catalog.limit}>Cadastrar e gerar senha temporária</button></div>
+      <div className="cfg-actions"><button type="submit" disabled={busy || (manyCompanies ? inChosen : catalog.users.length) >= catalog.limit}>Cadastrar e gerar senha temporária</button></div>
     </form>
   </div>;
 }
