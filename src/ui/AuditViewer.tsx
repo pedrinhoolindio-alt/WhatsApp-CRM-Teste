@@ -5,8 +5,6 @@ import { actionLabel, actorLabel, auditQueryUrl, detailsText, resultLabel, type 
 
 type Page = { month: string; page: number; pages: number; total: number; unreadable: number; events: AuditRow[]; months: string[]; actions: string[] };
 
-const control: React.CSSProperties = { padding: 8, borderRadius: 8, border: '1px solid #64748b', background: 'transparent', color: 'inherit' };
-
 export function AuditViewer() {
   const [data, setData] = useState<Page | null>(null);
   const [error, setError] = useState('');
@@ -33,31 +31,36 @@ export function AuditViewer() {
   if (error) return <p role="alert">{error}</p>;
   if (!data) return <p>Carregando auditoria...</p>;
   const months = data.months.includes(data.month) ? data.months : [data.month, ...data.months];
-  return <div data-testid="audit-viewer">
-    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-      <select style={control} value={month || data.month} onChange={e => { setMonth(e.target.value); setPage(1); }}>{months.map(m => <option key={m} value={m}>{m}</option>)}</select>
-      <select style={control} value={action} onChange={e => { setAction(e.target.value); setPage(1); }}><option value="">Todas as ações</option>{data.actions.map(a => <option key={a} value={a}>{actionLabel(a)}</option>)}</select>
-      <select style={control} value={result} onChange={e => { setResult(e.target.value); setPage(1); }}><option value="">Todos os resultados</option>{['ok', 'denied', 'error', 'unknown', 'pending'].map(r => <option key={r} value={r}>{resultLabel(r)}</option>)}</select>
-      <small>{data.total} registro(s){data.unreadable ? ` · ${data.unreadable} linha(s) ilegível(is)` : ''}</small>
-    </div>
-    <div style={{ overflowX: 'auto', marginTop: 10 }}>
-      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-        <thead><tr>{['Quando', 'Quem', 'O quê', 'Resultado', 'Conversa / alvo', 'Detalhes'].map(h => <th key={h} style={{ textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid #64748b55' }}>{h}</th>)}</tr></thead>
-        <tbody>{data.events.map(row => <tr key={row.id} data-testid="audit-row">
-          <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{new Date(row.at).toLocaleString('pt-BR')}</td>
-          <td style={{ padding: '6px 8px' }}>{actorLabel(row.actor, names)}</td>
-          <td style={{ padding: '6px 8px' }}>{actionLabel(row.action)}{row.phase === 'intent' ? ' (intenção)' : ''}</td>
-          <td style={{ padding: '6px 8px' }}>{resultLabel(row.result)}</td>
-          <td style={{ padding: '6px 8px' }}>{row.conversationId ?? (row.target.type === 'account' ? names[row.target.id] ?? row.target.id : row.target.id)}</td>
-          <td style={{ padding: '6px 8px' }}>{detailsText(row, names)}</td>
-        </tr>)}</tbody>
-      </table>
-      {data.events.length === 0 && <p>Nenhum registro neste filtro.</p>}
-    </div>
-    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
-      <button type="button" className="tag-add" disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}>Anterior</button>
-      <small>Página {data.page} de {data.pages}</small>
-      <button type="button" className="tag-add" disabled={data.page >= data.pages} onClick={() => setPage(data.page + 1)}>Próxima</button>
-    </div>
+  return <div data-testid="audit-viewer" className="cfg-stack">
+    <section className="cfg-card" aria-labelledby="cfg-audit-filter-title">
+      <div className="cfg-card-head"><h3 id="cfg-audit-filter-title">Filtrar registros</h3></div>
+      <div className="cfg-row">
+        <label className="cfg-field"><span>Mês</span><select value={month || data.month} onChange={e => { setMonth(e.target.value); setPage(1); }}>{months.map(m => <option key={m} value={m}>{m}</option>)}</select></label>
+        <label className="cfg-field"><span>Ação</span><select value={action} onChange={e => { setAction(e.target.value); setPage(1); }}><option value="">Todas as ações</option>{data.actions.map(a => <option key={a} value={a}>{actionLabel(a)}</option>)}</select></label>
+        <label className="cfg-field"><span>Resultado</span><select value={result} onChange={e => { setResult(e.target.value); setPage(1); }}><option value="">Todos os resultados</option>{['ok', 'denied', 'error', 'unknown', 'pending'].map(r => <option key={r} value={r}>{resultLabel(r)}</option>)}</select></label>
+      </div>
+    </section>
+    <section className="cfg-card" aria-labelledby="cfg-audit-list-title">
+      <div className="cfg-card-head"><h3 id="cfg-audit-list-title">Registros ({data.total})</h3>{data.unreadable ? <p>{data.unreadable} linha(s) ilegível(is) no arquivo deste mês.</p> : null}</div>
+      <div className="cfg-scroll">
+        <table className="cfg-table cfg-table-wide">
+          <thead><tr>{['Quando', 'Quem', 'O quê', 'Resultado', 'Conversa / alvo', 'Detalhes'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+          <tbody>{data.events.map(row => <tr key={row.id} data-testid="audit-row">
+            <td style={{ whiteSpace: 'nowrap' }}>{new Date(row.at).toLocaleString('pt-BR')}</td>
+            <td>{actorLabel(row.actor, names)}</td>
+            <td>{actionLabel(row.action)}{row.phase === 'intent' ? ' (intenção)' : ''}</td>
+            <td>{resultLabel(row.result)}</td>
+            <td>{row.conversationId ?? (row.target.type === 'account' ? names[row.target.id] ?? row.target.id : row.target.id)}</td>
+            <td>{detailsText(row, names)}</td>
+          </tr>)}</tbody>
+        </table>
+        {data.events.length === 0 && <p>Nenhum registro neste filtro.</p>}
+      </div>
+      <div className="cfg-actions">
+        <button type="button" className="cfg-secondary" disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}>Anterior</button>
+        <span>Página {data.page} de {data.pages}</span>
+        <button type="button" className="cfg-secondary" disabled={data.page >= data.pages} onClick={() => setPage(data.page + 1)}>Próxima</button>
+      </div>
+    </section>
   </div>;
 }
