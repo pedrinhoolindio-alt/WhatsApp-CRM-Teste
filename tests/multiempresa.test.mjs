@@ -207,6 +207,14 @@ describe('tela de empresas', () => {
     assert.ok(!('companyId' in accountRequest('create', { email: 'a@b.test', name: 'A', permissions: [] }).body));
   });
 
+  test('seletor de empresa em uso no topo, só para o administrador geral', () => {
+    const app = fs.readFileSync('src/App.tsx', 'utf8');
+    assert.match(app, /isAdmin && user\.kind !== 'user' && <CompanySwitcher/);
+    const switcher = fs.readFileSync('src/ui/CompanySwitcher.tsx', 'utf8');
+    assert.match(switcher, /\/api\/auth\/company/);
+    assert.match(switcher, /companies\.length < 2\) return null/);
+  });
+
   test('a página de Configurações usa CompaniesAdmin', () => {
     const source = fs.readFileSync('src/ui/SettingsPage.tsx', 'utf8');
     assert.match(source, /<CompaniesAdmin\/>/);

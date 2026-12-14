@@ -1,5 +1,6 @@
 declare const __CRM_VERCEL_PREVIEW__: boolean;
 
+import { CompanySwitcher } from './ui/CompanySwitcher';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createSendKeys, fileSendSignature, textSendSignature } from './crm/send-keys';
 import { io, Socket } from 'socket.io-client';
@@ -928,6 +929,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
             <button className="theme-toggle" type="button" onClick={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} aria-label={theme === 'dark' ? 'Ativar modo claro' : 'Ativar modo escuro'} title={theme === 'dark' ? 'Mudar para modo claro' : 'Mudar para modo escuro'}>
               <span aria-hidden="true">{theme === 'dark' ? '☀' : '◐'}</span><span>{theme === 'dark' ? 'Modo claro' : 'Modo escuro'}</span>
             </button>
+            {isAdmin && user.kind !== 'user' && <CompanySwitcher current={(user as { companyId?: string }).companyId}/>}
             <span className="top-status"><span className={connected ? 'dot green' : 'dot'}></span>{status}</span>
             <button className="top-icon" type="button" title={(slaAlertCount ? slaAlertCount + ' alerta(s) de tempo de atendimento' : 'Nenhum alerta de tempo') + '. Abre o Atendimento, onde os alertas aparecem nas conversas.'} aria-label={(slaAlertCount ? slaAlertCount + ' alerta(s) de tempo' : 'Nenhum alerta de tempo') + ': ir para o Atendimento'} onClick={() => navigateModule('inbox')}><Bell size={18}/>{slaAlertCount > 0 && <i>{slaAlertCount}</i>}</button>
             <div className="top-user"><div className="avatar top-avatar">{(user.name || '?').slice(0,1).toUpperCase()}</div><div><b>{user.name}</b><small>{isAdmin ? 'Administrador' : 'Atendente'}</small></div><button type="button" title="Sair" aria-label="Sair" onClick={onLogout}><LogOut size={18}/></button></div>
