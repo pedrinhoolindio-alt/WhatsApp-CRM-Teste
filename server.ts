@@ -68,7 +68,7 @@ import { visibleSlaAlerts } from './src/crm/sla-audience.js';
 import { readAiConfig } from './src/ai/config.js';
 import { isWhatsAppHomologationMode, canStartWhatsApp, canResumeWhatsAppSession } from './src/whatsapp/homologation.js';
 import { createCopilotService } from './src/ai/service.js';
-import { INGRESSO_LABEL, MOTIVO_LABEL, SDR_HANDOFF_TEXT, emptySdrState, parseSdrOutput, sdrContext, sdrStateFor, sdrMessages, updateSdrState, type SdrDecision, type SdrState } from './src/ai/sdr.js';
+import { INGRESSO_LABEL, MOTIVO_LABEL, SDR_HANDOFF_TEXT, askSdr, emptySdrState, sdrContext, sdrStateFor, sdrMessages, updateSdrState, type SdrDecision, type SdrState } from './src/ai/sdr.js';
 import { createOllamaProvider } from './src/ai/providers/ollama.js';
 import { createGeminiProvider } from './src/ai/providers/gemini.js';
 import { copilotRoutes } from './src/ai/routes.js';
@@ -1093,8 +1093,7 @@ async function runSdr(conversationId: string) {
       const history = conversation.messages.filter(m => !m.at || Date.parse(m.at) >= startMs);
       const state = sdrStateFor(sdrStates.get(conversationId), session.topic || '');
       const context = sdrContext(state, history, knowledgeBase.products);
-      const raw = await copilotService.sdr(sdrMessages(history), context.text);
-      decision = parseSdrOutput(raw);
+      decision = (await askSdr(copilotService, sdrMessages(history), context.text)).decision;
       if (decision) sdrStates.set(conversationId, updateSdrState({ ...state, categoria: context.categoria }, decision));
     } catch { decision = null; }
     if (!decision) decision = { reply: '', handoff: true, motivo: 'falha_ia', ingresso: 'indefinido', resumo: '', categoria: 'indefinida', curso: '' };

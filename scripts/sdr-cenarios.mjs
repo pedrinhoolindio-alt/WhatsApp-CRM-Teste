@@ -67,11 +67,11 @@ for (const [index, cenario] of CENARIOS.entries()) {
     }
     state = sdr.sdrStateFor(state, session.topic || '');
     const context = sdr.sdrContext(state, history, base.products);
-    let parsed = null, erro = '';
-    try { parsed = sdr.parseSdrOutput(await service.sdr(sdr.sdrMessages(history), context.text)); }
+    let parsed = null, erro = '', raw = '';
+    try { ({ decision: parsed, raw } = await sdr.askSdr(service, sdr.sdrMessages(history), context.text)); }
     catch (e) { erro = e?.message || String(e); }
     await sleep(pause);
-    if (!parsed) { log(`_(IA falhou${erro ? ': ' + erro : ''} → passa para humano)_`); break; }
+    if (!parsed) { log(`_(IA falhou${erro ? ': ' + erro : ''} → passa para humano)_`); if (raw) log('```\n' + raw.slice(0, 600) + '\n```'); break; }
     state = sdr.updateSdrState({ ...state, categoria: context.categoria }, parsed);
     crm(parsed.reply || sdr.SDR_HANDOFF_TEXT);
     log(`<sub>categoria=${parsed.categoria} · curso=${parsed.curso || '-'} · ingresso=${parsed.ingresso}${parsed.handoff ? ` · PASSOU PARA HUMANO (${parsed.motivo})` : ''} · resumo: ${parsed.resumo || '-'}</sub>`); log('');

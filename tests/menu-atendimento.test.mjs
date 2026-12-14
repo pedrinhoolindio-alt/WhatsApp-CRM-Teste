@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { decideMenuReply, matchMenuOption, menuText, normalizeMenu } from '../src/crm/service-menu.ts';
 import { SENAC_CE_MENU, SENAC_CE_PRODUCTS, mergeSenacKnowledge } from '../src/crm/senac-ce-modelo.ts';
-import { parseSdrOutput, sdrMessages, matchCourses, sdrContext, sdrStateFor, updateSdrState, emptySdrState } from '../src/ai/sdr.ts';
+import { parseSdrOutput, cleanReply, askSdr, sdrMessages, matchCourses, sdrContext, sdrStateFor, updateSdrState, emptySdrState } from '../src/ai/sdr.ts';
 import { createCopilotService, AiDisabledError } from '../src/ai/service.ts';
 import { normalizeKnowledge } from '../src/crm/knowledge.ts';
 
@@ -122,6 +122,28 @@ describe('IA de pré-atendimento (SDR)', () => {
     const grad = sdrStateFor(state, 'Cursos de graduação');
     assert.equal(grad.curso, '');
     assert.equal(sdrContext(grad, [{ fromMe: false, text: 'administração' }], SENAC_CE_PRODUCTS).categoria, 'graduacao');
+  });
+  test('quebra de linha crua dentro do JSON não derruba a leitura', () => {
+    const d = parseSdrOutput('{"resposta":"São R$ 700,00 por parcela.\nVocê trabalha no comércio?","passar_para_humano":false}');
+    assert.equal(d.reply, 'São R$ 700,00 por parcela. Você trabalha no comércio?');
+  });
+  test('"não temos informação" ou "não pode se matricular" forçam passar para humano', () => {
+    assert.equal(parseSdrOutput('{"resposta":"Não temos informações sobre o FIES. Você concluiu o ensino médio?","passar_para_humano":false}').handoff, true);
+    const d = parseSdrOutput('{"resposta":"Como está no 2º ano, ainda não pode se matricular.","passar_para_humano":false}');
+    assert.equal(d.handoff, true);
+    assert.equal(d.motivo, 'sem_informacao');
+  });
+  test('tira muletas do começo da resposta', () => {
+    assert.equal(cleanReply('Entendo que o valor é importante, mas temos 50% de desconto.'), 'Temos 50% de desconto.');
+    assert.equal(cleanReply('Entendi. Você trabalha no comércio?'), 'Você trabalha no comércio?');
+    assert.equal(cleanReply('Que ótimo!'), 'Que ótimo!');
+  });
+  test('resposta fora do formato: tenta mais uma vez', async () => {
+    let calls = 0;
+    const service = { sdr: async () => (++calls === 1 ? 'texto solto' : '{"resposta":"Oi","passar_para_humano":false}') };
+    const { decision } = await askSdr(service, [{ role: 'user', content: 'oi' }], '');
+    assert.equal(calls, 2);
+    assert.equal(decision.reply, 'Oi');
   });
   test('prompt manda citar o vestibular na graduação', async () => {
     const { SDR_SYSTEM_INSTRUCTION } = await import('../src/ai/sdr.ts');

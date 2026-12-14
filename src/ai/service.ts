@@ -112,6 +112,9 @@ export function createCopilotService(input: {
           if (!await provider.isAvailable(signal)) continue;
           const text = await provider.generate(request, signal);
           if (text.trim()) return text;
+          // Resposta vazia: tenta uma vez de novo no mesmo provedor antes do próximo.
+          const retry = await provider.generate(request, signal);
+          if (retry.trim()) return retry;
         } catch {
           // Sem registrar conteúdo; tenta o próximo provedor habilitado.
         }
