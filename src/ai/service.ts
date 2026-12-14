@@ -102,19 +102,23 @@ export function createCopilotService(input: {
      * Pré-atendimento (SDR): devolve o texto bruto do modelo (JSON pedido no prompt). Sem modo
      * demonstração: um texto fixo nunca deve ir ao cliente real. Quem chama valida a saída.
      */
-    async sdr(messages: AiMessage[], signal?: AbortSignal): Promise<string> {
+    async sdr(messages: AiMessage[], context = '', signal?: AbortSignal): Promise<string> {
       if (!input.config.enabled || input.config.demoMode) throw new AiDisabledError();
       const base = input.knowledge?.().trim();
       const request: AiCompletionRequest = {
-        systemInstruction: `${SDR_SYSTEM_INSTRUCTION}\n\nBASE DE CONHECIMENTO (única fonte permitida):\n${base || '(vazia: passe para humano)'}`,
+        systemInstruction: `${SDR_SYSTEM_INSTRUCTION}\n\nBASE DE CONHECIMENTO (única fonte permitida):\n${base || '(vazia: passe para humano)'}${context ? `\n\n${context}` : ''}`,
         messages: normalizeMessages(messages),
-        maxOutputTokens: 600
+        maxOutputTokens: 600,
+        json: true
       };
       for (const provider of candidates()) {
         try {
           if (!await provider.isAvailable(signal)) continue;
           const text = await provider.generate(request, signal);
           if (text.trim()) return text;
+          // Resposta vazia: tenta uma vez de novo no mesmo provedor antes do próximo.
+          const retry = await provider.generate(request, signal);
+          if (retry.trim()) return retry;
         } catch {
           // Sem registrar conteúdo; tenta o próximo provedor habilitado.
         }

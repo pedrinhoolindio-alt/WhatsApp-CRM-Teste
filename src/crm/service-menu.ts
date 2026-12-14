@@ -57,7 +57,9 @@ export function matchMenuOption(menu: ServiceMenu, text: string): ServiceMenuOpt
   return menu.options.find(o => fold(o.label) === clean) ?? null;
 }
 
-export type MenuSession = { startedAt: string; skipNext: boolean; replies: number; fallbacks: number; done: boolean; aiReplies: number };
+export type MenuSession = { startedAt: string; skipNext: boolean; replies: number; fallbacks: number; done: boolean; aiReplies: number;
+  /** Última opção do menu escolhida (ex.: "Pós-graduação"): vai para a IA como assunto da conversa. */
+  topic?: string };
 /** ai = a mensagem não é opção do menu e a IA de pré-atendimento deve responder. */
 export type MenuDecision = { send: string | null; done: boolean; ai?: boolean };
 
@@ -79,6 +81,7 @@ export function decideMenuReply(menu: ServiceMenu, session: MenuSession, text: s
     return { send: `${menu.fallback}\n\n${menuText(menu)}`, done: false };
   }
   session.replies++;
+  if (!choice.handoff) session.topic = choice.label;
   if (choice.handoff) { session.done = true; return { send: choice.reply || null, done: true }; }
   return { send: [choice.reply, menu.footer].filter(Boolean).join('\n\n'), done: false };
 }

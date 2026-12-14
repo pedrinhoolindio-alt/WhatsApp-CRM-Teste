@@ -11,6 +11,8 @@ export type AiCompletionRequest = {
   maxOutputTokens?: number;
   /** 0 a 1. Sem valor, o provedor usa 0.2 (respostas estáveis). */
   temperature?: number;
+  /** Pede ao provedor saída em JSON (Gemini: responseMimeType; Ollama: format). */
+  json?: boolean;
 };
 
 export interface AiProvider {

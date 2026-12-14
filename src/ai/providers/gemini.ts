@@ -36,7 +36,8 @@ export function createGeminiProvider(config: GeminiConfig, fetcher: FetchLike = 
           })),
           generationConfig: {
             temperature: request.temperature ?? 0.2,
-            maxOutputTokens: request.maxOutputTokens ?? 300
+            maxOutputTokens: request.maxOutputTokens ?? 300,
+            ...(request.json ? { responseMimeType: 'application/json' } : {})
           }
         }),
         signal: requestSignal

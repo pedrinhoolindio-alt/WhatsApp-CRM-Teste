@@ -68,7 +68,7 @@ import { visibleSlaAlerts } from './src/crm/sla-audience.js';
 import { readAiConfig } from './src/ai/config.js';
 import { isWhatsAppHomologationMode, canStartWhatsApp, canResumeWhatsAppSession } from './src/whatsapp/homologation.js';
 import { createCopilotService } from './src/ai/service.js';
-import { INGRESSO_LABEL, MOTIVO_LABEL, SDR_HANDOFF_TEXT, parseSdrOutput, sdrMessages, type SdrDecision } from './src/ai/sdr.js';
+import { INGRESSO_LABEL, MOTIVO_LABEL, SDR_HANDOFF_TEXT, applyIntent, askSdr, emptySdrState, sdrContext, sdrStateFor, sdrMessages, updateSdrState, type SdrDecision, type SdrState } from './src/ai/sdr.js';
 import { createOllamaProvider } from './src/ai/providers/ollama.js';
 import { createGeminiProvider } from './src/ai/providers/gemini.js';
 import { copilotRoutes } from './src/ai/routes.js';
@@ -1082,6 +1082,7 @@ async function sendAutomatic(conversationId: string, text: string, origin: 'menu
 const SDR_WAIT_MS = 6000;
 const SDR_MAX_REPLIES = 12;
 const sdrTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const sdrStates = new Map<string, SdrState>();
 function scheduleSdr(conversationId: string) {
   clearTimeout(sdrTimers.get(conversationId));
   sdrTimers.set(conversationId, setTimeout(() => { sdrTimers.delete(conversationId); void runSdr(conversationId); }, SDR_WAIT_MS));
@@ -1097,13 +1098,19 @@ async function runSdr(conversationId: string) {
   if (!session || session.done || !conversation) return;
   if (humanTookOver(conversationId, session)) { menuSessions.delete(conversationId); return; }
   let decision: SdrDecision | null = null;
-  if (session.aiReplies >= SDR_MAX_REPLIES) decision = { reply: '', handoff: true, motivo: 'limite', ingresso: 'indefinido', resumo: '' };
+  if (session.aiReplies >= SDR_MAX_REPLIES) decision = { reply: '', handoff: true, motivo: 'limite', ingresso: 'indefinido', resumo: '', categoria: 'indefinida', curso: '' };
   else {
     try {
-      const raw = await copilotService.sdr(sdrMessages(conversation.messages));
-      decision = parseSdrOutput(raw);
+      // Só o atendimento atual: mensagens desde a entrada na fila (o "oi" que abriu já conta).
+      const startMs = Date.parse(session.startedAt) - 60_000;
+      const history = conversation.messages.filter(m => !m.at || Date.parse(m.at) >= startMs);
+      const state = sdrStateFor(sdrStates.get(conversationId), session.topic || '');
+      const context = sdrContext(state, history, knowledgeBase.products);
+      decision = (await askSdr(copilotService, sdrMessages(history), context.text)).decision;
+      if (decision) decision = applyIntent(decision, context.intent);
+      if (decision) sdrStates.set(conversationId, updateSdrState({ ...state, categoria: context.categoria }, decision));
     } catch { decision = null; }
-    if (!decision) decision = { reply: '', handoff: true, motivo: 'falha_ia', ingresso: 'indefinido', resumo: '' };
+    if (!decision) decision = { reply: '', handoff: true, motivo: 'falha_ia', ingresso: 'indefinido', resumo: '', categoria: 'indefinida', curso: '' };
   }
   // Um atendente pode ter assumido enquanto a IA pensava: aí ela fica quieta.
   if (!menuSessions.has(conversationId) || humanTookOver(conversationId, session)) { menuSessions.delete(conversationId); return; }
@@ -1113,10 +1120,12 @@ async function runSdr(conversationId: string) {
   if (!decision.handoff) return;
   session.done = true;
   menuSessions.delete(conversationId);
+  const final = sdrStates.get(conversationId) ?? emptySdrState();
+  sdrStates.delete(conversationId);
   // Resumo para o consultor nas observações internas do atendimento (sem copiar mensagens).
   const record = assignments.get(conversationId);
   if (record) {
-    const note = `[IA pré-atendimento ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' })}] Passou para humano: ${MOTIVO_LABEL[decision.motivo ?? 'sem_informacao']}. Ingresso: ${INGRESSO_LABEL[decision.ingresso]}.${decision.resumo ? ' ' + decision.resumo : ''}`;
+    const note = `[IA pré-atendimento ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' })}] Passou para humano: ${MOTIVO_LABEL[decision.motivo ?? 'sem_informacao']}. Curso: ${final.curso || 'não definido'}. Ingresso: ${INGRESSO_LABEL[decision.ingresso]}.${(decision.resumo || final.resumo) ? ' ' + (decision.resumo || final.resumo) : ''}`;
     assignments.set(conversationId, { ...record, observations: [record.observations, note].filter(Boolean).join('\n').slice(-4000) });
     try { saveAssignments(); } catch { console.error('[CRM][ia-sdr] Falha ao gravar o resumo do pré-atendimento.'); }
     emitConversationHistory();
