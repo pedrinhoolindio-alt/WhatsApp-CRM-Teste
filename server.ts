@@ -54,6 +54,7 @@ import { accountRoutes } from './src/accounts/routes.js';
 import { companyRoutes } from './src/accounts/companies-routes.js';
 import { CompaniesStore } from './src/accounts/companies-store.js';
 import { companyOfId, jidOf, scopedId } from './src/crm/company-scope.js';
+import { companySetting } from './src/crm/company-settings.js';
 import { AuditLog } from './src/ops/audit-log.js';
 import { auditDenied, beginAudit } from './src/crm/audited.js';
 import { auditRoutes } from './src/ops/audit-routes.js';
@@ -289,31 +290,39 @@ const CONTACTS_FILE = path.join(DATA_DIR, 'contacts.json');
 // esvaziava a Caixa de entrada: os atendimentos continuavam atribuídos, mas a conversa sumia
 // da tela até o cliente mandar outra mensagem.
 const CONVERSATIONS_FILE = path.join(DATA_DIR, 'conversations.json');
-// Mensagem automática de boas-vindas (Configurações). Texto e liga/desliga em data/welcome.json.
-const WELCOME_FILE = path.join(DATA_DIR, 'welcome.json');
-const KNOWLEDGE_FILE = path.join(DATA_DIR, 'knowledge.json');
+// Multiempresa (src/crm/company-settings.ts): cada empresa tem a sua boas-vindas, menu, base de
+// conhecimento/produtos e espera pelo cliente. Empresa 1 = os arquivos de sempre em data/.
 // Aguardando cliente: depois de X minutos sem o cliente responder, lembrete de follow-up; depois
 // de Y minutos, o CRM sugere encerrar como "Sem resposta do cliente" (nunca encerra sozinho).
-const CUSTOMER_WAIT_FILE = path.join(DATA_DIR, 'customer-wait.json');
-let customerWaitSettings = { followUpMinutes: 120, closeMinutes: 1440 };
-try {
-  if (fs.existsSync(CUSTOMER_WAIT_FILE)) {
-    const w = JSON.parse(fs.readFileSync(CUSTOMER_WAIT_FILE, 'utf8'));
-    if (Number.isInteger(w?.followUpMinutes) && Number.isInteger(w?.closeMinutes)) customerWaitSettings = { followUpMinutes: w.followUpMinutes, closeMinutes: w.closeMinutes };
+const customerWaitOf = companySetting({
+  dataDir: DATA_DIR, fileName: 'customer-wait.json', label: 'espera-cliente',
+  fallback: () => ({ followUpMinutes: 120, closeMinutes: 1440 }),
+  read: raw => {
+    const w = raw as any;
+    if (!Number.isInteger(w?.followUpMinutes) || !Number.isInteger(w?.closeMinutes)) throw new Error('formato');
+    return { followUpMinutes: w.followUpMinutes as number, closeMinutes: w.closeMinutes as number };
   }
-} catch (error) { console.error('[CRM][espera-cliente] Arquivo ilegível; usando o padrão.', error); }
-let knowledgeBase: KnowledgeBase = normalizeKnowledge(EMPTY_KNOWLEDGE);
-try { if (fs.existsSync(KNOWLEDGE_FILE)) knowledgeBase = normalizeKnowledge(JSON.parse(fs.readFileSync(KNOWLEDGE_FILE, 'utf8'))); }
-catch (error) { console.error('[CRM][conhecimento] Arquivo da base de conhecimento ilegível; começando vazia.', error); }
+});
+const knowledgeOf = companySetting<KnowledgeBase>({
+  dataDir: DATA_DIR, fileName: 'knowledge.json', label: 'conhecimento',
+  fallback: () => normalizeKnowledge(EMPTY_KNOWLEDGE), read: raw => normalizeKnowledge(raw)
+});
 type WelcomeSettings = { enabled: boolean; text: string };
-let welcomeSettings: WelcomeSettings = { enabled: false, text: 'Olá! Seja bem-vindo(a) ao atendimento. Em instantes um de nossos atendentes vai falar com você.' };
-try { if (fs.existsSync(WELCOME_FILE)) { const w = JSON.parse(fs.readFileSync(WELCOME_FILE, 'utf8')); if (typeof w?.text === 'string') welcomeSettings = { enabled: w.enabled === true, text: w.text.slice(0, 1000) }; } }
-catch { console.error('[CRM] Não foi possível ler welcome.json; boas-vindas desligadas.'); }
-// Menu de atendimento (opções numeradas) que vai junto com a boas-vindas. data/service-menu.json.
-const SERVICE_MENU_FILE = path.join(DATA_DIR, 'service-menu.json');
-let serviceMenu: ServiceMenu = normalizeMenu(EMPTY_MENU);
-try { if (fs.existsSync(SERVICE_MENU_FILE)) serviceMenu = normalizeMenu(JSON.parse(fs.readFileSync(SERVICE_MENU_FILE, 'utf8'))); }
-catch { console.error('[CRM] Não foi possível ler service-menu.json; menu de atendimento desligado.'); }
+// Mensagem automática de boas-vindas (Configurações). Texto e liga/desliga em welcome.json.
+const welcomeOf = companySetting<WelcomeSettings>({
+  dataDir: DATA_DIR, fileName: 'welcome.json', label: 'boas-vindas',
+  fallback: () => ({ enabled: false, text: 'Olá! Seja bem-vindo(a) ao atendimento. Em instantes um de nossos atendentes vai falar com você.' }),
+  read: raw => {
+    const w = raw as any;
+    if (typeof w?.text !== 'string') throw new Error('formato');
+    return { enabled: w.enabled === true, text: w.text.slice(0, 1000) };
+  }
+});
+// Menu de atendimento (opções numeradas) que vai junto com a boas-vindas. service-menu.json.
+const serviceMenuOf = companySetting<ServiceMenu>({
+  dataDir: DATA_DIR, fileName: 'service-menu.json', label: 'menu',
+  fallback: () => normalizeMenu(EMPTY_MENU), read: raw => normalizeMenu(raw)
+});
 // Atendimentos em que o menu está respondendo. Só em memória: depois de um reinício o menu
 // fica quieto nos atendimentos abertos e o atendente segue normalmente.
 const menuSessions = new Map<string, MenuSession>();
@@ -905,6 +914,7 @@ function fillWelcome(text: string, contactName?: string) {
     .trim();
 }
 function startMenuSession(conversationId: string, at: string) {
+  const serviceMenu = serviceMenuOf.get(companyOfId(conversationId));
   if (!serviceMenu.enabled || Date.now() - Date.parse(at) > 10 * 60 * 1000) return;
   // A mensagem que abriu o atendimento ("oi") não é resposta ao menu: a próxima é.
   menuSessions.set(conversationId, { startedAt: at, skipNext: true, replies: 0, fallbacks: 0, done: false, aiReplies: 0 });
@@ -915,7 +925,7 @@ async function answerMenu(conversationId: string, text: string) {
   if (!session) return;
   if (session.skipNext) { session.skipNext = false; return; }
   if (humanTookOver(conversationId, session)) { menuSessions.delete(conversationId); return; }
-  const decision = decideMenuReply(serviceMenu, session, text);
+  const decision = decideMenuReply(serviceMenuOf.get(companyOfId(conversationId)), session, text);
   if (decision.ai) { scheduleSdr(conversationId); return; }
   if (decision.done) menuSessions.delete(conversationId);
   if (decision.send) await sendAutomatic(conversationId, decision.send, 'menu');
@@ -960,8 +970,9 @@ async function runSdr(conversationId: string) {
       const startMs = Date.parse(session.startedAt) - 60_000;
       const history = conversation.messages.filter(m => !m.at || Date.parse(m.at) >= startMs);
       const state = sdrStateFor(sdrStates.get(conversationId), session.topic || '');
-      const context = sdrContext(state, history, knowledgeBase.products);
-      decision = (await askSdr(copilotService, sdrMessages(history), context.text)).decision;
+      const company = companyOfId(conversationId);
+      const context = sdrContext(state, history, knowledgeOf.get(company).products);
+      decision = (await askSdr({ sdr: (messages, extra) => copilotService.sdr(messages, extra, undefined, company) }, sdrMessages(history), context.text)).decision;
       if (decision) decision = applyIntent(decision, context.intent);
       if (decision) sdrStates.set(conversationId, updateSdrState({ ...state, categoria: context.categoria }, decision));
     } catch { decision = null; }
@@ -988,6 +999,8 @@ async function runSdr(conversationId: string) {
   console.log('[CRM][ia-sdr] Pré-atendimento passou para humano:', decision.motivo);
 }
 async function sendWelcome(conversationId: string, at: string, contactName?: string) {
+  const serviceMenu = serviceMenuOf.get(companyOfId(conversationId));
+  const welcomeSettings = welcomeOf.get(companyOfId(conversationId));
   const menuOn = serviceMenu.enabled && menuSessions.has(conversationId);
   if ((!welcomeSettings.enabled || !welcomeSettings.text.trim()) && !menuOn) return;
   const sock = whatsappAccess.socket(conversationId);
@@ -1059,7 +1072,7 @@ app.get('/api/conversations/:id/photo/image', async (req, res) => {
 });
 app.get('/api/admin/customer-wait', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
-  return res.json(customerWaitSettings);
+  return res.json(customerWaitOf.get(companyScopeOf(currentUser(req))));
 });
 app.put('/api/admin/customer-wait', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera esta configuração.' });
@@ -1067,55 +1080,50 @@ app.put('/api/admin/customer-wait', (req, res) => {
   const closeMinutes = Number(req.body?.closeMinutes);
   if (!Number.isInteger(followUpMinutes) || !Number.isInteger(closeMinutes) || followUpMinutes < 1 || closeMinutes < 1 || followUpMinutes > 43200 || closeMinutes > 43200) return res.status(400).json({ error: 'Informe minutos inteiros entre 1 e 43200.' });
   if (closeMinutes <= followUpMinutes) return res.status(400).json({ error: 'A sugestão de encerrar precisa vir depois do lembrete de follow-up.' });
-  try { writeJsonAtomically(CUSTOMER_WAIT_FILE, { followUpMinutes, closeMinutes }); }
+  try { return res.json(customerWaitOf.set(companyScopeOf(currentUser(req)), { followUpMinutes, closeMinutes })); }
   catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
-  customerWaitSettings = { followUpMinutes, closeMinutes };
-  return res.json(customerWaitSettings);
 });
 // Produtos ativos para escolher ao registrar uma venda (qualquer conta logada; só o necessário).
 app.get('/api/products', (req, res) => {
   if (!currentUser(req)) return res.status(401).json({ error: 'Não autenticado.' });
-  return res.json({ products: knowledgeBase.products.filter(item => item.active).map(item => ({ id: item.id, name: item.name, type: item.type, price: item.price })) });
+  return res.json({ products: knowledgeOf.get(companyScopeOf(currentUser(req))).products.filter(item => item.active).map(item => ({ id: item.id, name: item.name, type: item.type, price: item.price })) });
 });
 app.get('/api/admin/knowledge', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê a base de conhecimento.' });
-  return res.json(knowledgeBase);
+  return res.json(knowledgeOf.get(companyScopeOf(currentUser(req))));
 });
 app.put('/api/admin/knowledge', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera a base de conhecimento.' });
   const next = normalizeKnowledge(req.body);
-  try { writeJsonAtomically(KNOWLEDGE_FILE, next); }
+  try { return res.json(knowledgeOf.set(companyScopeOf(currentUser(req)), next)); }
   catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
-  knowledgeBase = next;
-  return res.json(knowledgeBase);
 });
 app.get('/api/admin/service-menu', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
-  return res.json(serviceMenu);
+  return res.json(serviceMenuOf.get(companyScopeOf(currentUser(req))));
 });
 app.put('/api/admin/service-menu', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera o menu de atendimento.' });
   const next = normalizeMenu(req.body);
   if (req.body?.enabled === true && !next.enabled) return res.status(400).json({ error: 'Cadastre ao menos uma opção antes de ligar o menu.' });
-  try { writeJsonAtomically(SERVICE_MENU_FILE, next); }
+  const company = companyScopeOf(currentUser(req));
+  try { serviceMenuOf.set(company, next); }
   catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
-  serviceMenu = next;
-  if (!next.enabled) menuSessions.clear();
-  return res.json(serviceMenu);
+  // Menu desligado: para só os atendimentos desta empresa.
+  if (!next.enabled) for (const id of [...menuSessions.keys()]) if (companyOfId(id) === company) menuSessions.delete(id);
+  return res.json(next);
 });
 app.get('/api/admin/welcome', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
-  return res.json(welcomeSettings);
+  return res.json(welcomeOf.get(companyScopeOf(currentUser(req))));
 });
 app.put('/api/admin/welcome', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera a mensagem automática.' });
   const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 1000) : '';
   const enabled = req.body?.enabled === true;
   if (enabled && !text) return res.status(400).json({ error: 'Escreva a mensagem antes de ligar.' });
-  try { writeJsonAtomically(WELCOME_FILE, { enabled, text }); }
+  try { return res.json(welcomeOf.set(companyScopeOf(currentUser(req)), { enabled, text })); }
   catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
-  welcomeSettings = { enabled, text };
-  return res.json(welcomeSettings);
 });
 // ADR-002, seção 8 (PR 6c): migração assistida do Kanban que ficava no navegador (só o proprietário).
 app.use(kanbanMigrationRoutes({ file: path.join(DATA_DIR, 'kanban-migrations.json'), conversations: () => [...conversations.values()].filter(c => c.id !== 'demo-1' && companyOfId(c.id) === DEFAULT_COMPANY_ID).map(withAssignment), audit: auditLog }));
@@ -1187,7 +1195,7 @@ const copilotService = createCopilotService({
     ollama: createOllamaProvider(aiConfig.ollama),
     gemini: createGeminiProvider(aiConfig.gemini)
   },
-  knowledge: () => knowledgeForPrompt(knowledgeBase)
+  knowledge: companyId => knowledgeForPrompt(knowledgeOf.get(companyId ?? DEFAULT_COMPANY_ID))
 });
 // Endpoint autenticado: o histórico e as permissões são resolvidos no servidor.
 // O Copiloto permanece inativo por padrão e esta rota nunca envia mensagens ao WhatsApp.
@@ -1351,7 +1359,7 @@ app.get('/api/sla/clocks', (req, res) => {
   }
   const waiting = clocks.filter(c => c.customerWaitSeconds !== null);
   const waitAvg = waiting.length ? Math.round(waiting.reduce((sum, c) => sum + (c.customerWaitSeconds ?? 0), 0) / waiting.length) : null;
-  return res.json({ scope: canSeeAll ? 'all' : 'own', serverTime: new Date(now).toISOString(), clocks, firstReplyToday: { count: replyCount, averageSeconds: replyCount ? Math.round(replySum / replyCount) : null }, tmaClosedToday: { count: tmaCount, averageSeconds: tmaCount ? Math.round(tmaSum / tmaCount) : null }, customerWaitNow: { count: waiting.length, averageSeconds: waitAvg }, customerWait: customerWaitSettings });
+  return res.json({ scope: canSeeAll ? 'all' : 'own', serverTime: new Date(now).toISOString(), clocks, firstReplyToday: { count: replyCount, averageSeconds: replyCount ? Math.round(replySum / replyCount) : null }, tmaClosedToday: { count: tmaCount, averageSeconds: tmaCount ? Math.round(tmaSum / tmaCount) : null }, customerWaitNow: { count: waiting.length, averageSeconds: waitAvg }, customerWait: customerWaitOf.get(companyScopeOf(user)) });
 });
 const lastSlaSnapshotBySocket = new Map<string, string>();
 function emitSlaAlerts(socket: import('socket.io').Socket) {

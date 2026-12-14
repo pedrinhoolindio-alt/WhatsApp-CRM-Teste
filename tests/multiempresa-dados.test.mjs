@@ -189,4 +189,29 @@ describe('dados separados por empresa (servidor real)', () => {
     const deals1 = (await json(await owner.api('GET', '/api/deals'))).deals;
     assert.ok(deals1.some(d => d.id === deal.id) && !deals1.some(d => d.id === dealB.id));
   });
+  test('boas-vindas, menu, base da IA e espera pelo cliente: cada empresa tem os seus', async () => {
+    await owner.api('POST', '/api/auth/company', { companyId: 'empresa-1' });
+    assert.equal((await owner.api('PUT', '/api/admin/welcome', { enabled: true, text: 'Bem-vindo à empresa 1' })).status, 200);
+    assert.equal((await owner.api('PUT', '/api/admin/customer-wait', { followUpMinutes: 30, closeMinutes: 60 })).status, 200);
+    await owner.api('POST', '/api/auth/company', { companyId: companyB.id });
+    const welcomeB = await json(await owner.api('GET', '/api/admin/welcome'));
+    assert.equal(welcomeB.enabled, false, 'empresa nova começa com o padrão, não com o texto de outra');
+    assert.equal((await owner.api('PUT', '/api/admin/welcome', { enabled: true, text: 'Olá, aqui é a Loja B' })).status, 200);
+    assert.deepEqual(await json(await owner.api('GET', '/api/admin/customer-wait')), { followUpMinutes: 120, closeMinutes: 1440 });
+    assert.ok(fs.existsSync(path.join(srv.dataDir, 'empresas', companyB.id, 'welcome.json')));
+    await owner.api('POST', '/api/auth/company', { companyId: 'empresa-1' });
+    assert.equal((await json(await owner.api('GET', '/api/admin/welcome'))).text, 'Bem-vindo à empresa 1');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(srv.dataDir, 'welcome.json'), 'utf8')).text, 'Bem-vindo à empresa 1', 'empresa 1 segue no arquivo de sempre');
+
+    // Cliente novo escreve para a Loja B: a boas-vindas que sai é a da Loja B, pelo número da B.
+    const before = (await state()).sockets.map(s => s.sent.length);
+    await emit(2, 'messages.upsert', incoming('5585977776666@s.whatsapp.net', 'B2', 'olá'));
+    const sent = await until(async () => { const list = (await state()).sockets[1].sent; return list.length > before[1] && list; });
+    assert.equal(sent.at(-1).jid, '5585977776666@s.whatsapp.net');
+    assert.equal((await state()).sockets[0].sent.length, before[0]);
+    await owner.api('POST', '/api/auth/company', { companyId: companyB.id });
+    const conv = await until(async () => (await json(await owner.api('GET', '/api/conversations'))).find(c => c.phone === '5585977776666' && c.messages.some(m => m.fromMe)));
+    assert.match(conv.messages.find(m => m.fromMe).text, /Loja B/);
+    await owner.api('POST', '/api/auth/company', { companyId: 'empresa-1' });
+  });
 });

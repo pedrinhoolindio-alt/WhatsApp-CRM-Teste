@@ -31,4 +31,6 @@ export type CopilotSuggestion = {
 
 export type CopilotInput = {
   messages: AiMessage[];
+  /** Empresa da conversa: a sugestão usa a base de conhecimento dela. */
+  companyId?: string;
 };

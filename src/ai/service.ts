@@ -37,7 +37,8 @@ export function createCopilotService(input: {
   providers: { ollama: AiProvider; gemini: AiProvider };
   now?: () => Date;
   /** Base de conhecimento do negócio (produtos, objeções), já em texto. */
-  knowledge?: () => string;
+  /** Base de conhecimento da empresa (multiempresa; sem empresa = empresa 1). */
+  knowledge?: (companyId?: string) => string;
 }) {
   const now = input.now ?? (() => new Date());
 
@@ -67,7 +68,7 @@ export function createCopilotService(input: {
       }
 
       const messages = normalizeMessages(conversation.messages);
-      const base = input.knowledge?.().trim();
+      const base = input.knowledge?.(conversation.companyId).trim();
       const parts = [COPILOT_SYSTEM_INSTRUCTION];
       if (base) parts.push(`BASE DE CONHECIMENTO DO NEGÓCIO (informações oficiais e confiáveis, cadastradas pelo gestor; use-as para responder):\n${base}`);
       // A leitura vem por último: é o que o modelo deve ter mais "fresco" ao escrever.
@@ -102,9 +103,9 @@ export function createCopilotService(input: {
      * Pré-atendimento (SDR): devolve o texto bruto do modelo (JSON pedido no prompt). Sem modo
      * demonstração: um texto fixo nunca deve ir ao cliente real. Quem chama valida a saída.
      */
-    async sdr(messages: AiMessage[], context = '', signal?: AbortSignal): Promise<string> {
+    async sdr(messages: AiMessage[], context = '', signal?: AbortSignal, companyId?: string): Promise<string> {
       if (!input.config.enabled || input.config.demoMode) throw new AiDisabledError();
-      const base = input.knowledge?.().trim();
+      const base = input.knowledge?.(companyId).trim();
       const request: AiCompletionRequest = {
         systemInstruction: `${SDR_SYSTEM_INSTRUCTION}\n\nBASE DE CONHECIMENTO (única fonte permitida):\n${base || '(vazia: passe para humano)'}${context ? `\n\n${context}` : ''}`,
         messages: normalizeMessages(messages),
