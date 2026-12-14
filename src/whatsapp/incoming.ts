@@ -137,6 +137,12 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
     const messageTimestamp = timestampMs ?? arrivedAt;
 
     const jid = item?.key?.remoteJid;
+    if (typeof jid === 'string' && !item?.message && (jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid'))) {
+      // Mensagem que o WhatsApp entregou sem conteúdo (ex.: não descriptografada num número
+      // recém-conectado). Não entra no CRM; o registro ajuda a explicar "o cliente escreveu e
+      // não apareceu". Sem telefone nem texto no log.
+      console.warn('[WhatsApp][incoming] Mensagem sem conteúdo ignorada', { jidDomain: String(jid).split('@')[1] || 'unknown', stubType: item?.messageStubType ?? null, fromMe: Boolean(item?.key?.fromMe) });
+    }
     if (!item?.message || !jid) return;
     if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast') || jid.endsWith('@g.us')) return;
 

@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react';
 
 // Foto de perfil do WhatsApp do cliente, com as iniciais enquanto carrega ou quando não há foto
 // (ou a privacidade do cliente esconde). Cada conversa é buscada uma vez por sessão da tela.
+// A imagem vem do próprio CRM (/photo/image): a CSP (img-src 'self') bloqueava a URL do WhatsApp.
 const photoCache = new Map<string, Promise<string | null>>();
 function photoOf(id: string): Promise<string | null> {
   let pending = photoCache.get(id);
   if (!pending) {
     pending = fetch('/api/conversations/' + encodeURIComponent(id) + '/photo', { credentials: 'same-origin' })
       .then(r => r.ok ? r.json() : { url: null })
-      .then(data => (typeof data?.url === 'string' && data.url ? data.url : null))
+      .then(data => (typeof data?.url === 'string' && data.url ? '/api/conversations/' + encodeURIComponent(id) + '/photo/image' : null))
       .catch(() => null);
     photoCache.set(id, pending);
   }

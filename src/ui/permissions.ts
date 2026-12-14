@@ -46,7 +46,7 @@ function transitionKind(from: UiStatus, to: UiStatus): 'claim' | 'status' | 'clo
   if (from === 'queue' && to === 'in_progress') return 'claim';
   if ((from === 'in_progress' && to === 'waiting') || (from === 'waiting' && to === 'in_progress')) return 'status';
   if ((from === 'in_progress' || from === 'waiting') && to === 'closed') return 'close';
-  if (from === 'closed' && to === 'queue') return 'reopen';
+  if (from === 'closed' && (to === 'queue' || to === 'in_progress')) return 'reopen';
   if (to === 'queue') return 'return';
   return null;
 }
@@ -62,7 +62,7 @@ export function canChangeStatus(user: UiUser, conversation: UiConversation, to: 
     case 'claim':
       return !conversation.assignedTo && can(user, 'queue.view') && can(user, 'queue.claim');
     case 'reopen':
-      return can(user, 'conversations.reopen');
+      return can(user, 'conversations.reopen') || (to === 'in_progress' && isOwn(user, conversation));
     case 'status':
     case 'close':
     case 'return':

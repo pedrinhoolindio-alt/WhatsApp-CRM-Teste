@@ -44,6 +44,7 @@ import { formatTime, isOwnChat, toPublicMediaAttachment } from './src/whatsapp/m
 import { takeEarlyStatus } from './src/whatsapp/early-status.js';
 import { fillGreetingGender } from './src/crm/name-gender.js';
 import { EMPTY_KNOWLEDGE, knowledgeForPrompt, normalizeKnowledge, type KnowledgeBase } from './src/crm/knowledge.js';
+import { EMPTY_MENU, decideMenuReply, menuText, normalizeMenu, type MenuSession, type ServiceMenu } from './src/crm/service-menu.js';
 import { publicWhatsAppError, WHATSAPP_PUBLIC_ERRORS } from './src/whatsapp/public-error.js';
 import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, socketSessionUser, login as loginUser, logout as logoutUser, whoAmI, createUser, ownerUser, currentUser, verifyOwnerReauth, changePassword, configureUserAccounts, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
 import { UsersStore } from './src/accounts/users-store.js';
@@ -61,12 +62,13 @@ import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canViewReports, has } from './src/domain/access-contract.js';
 import { canAssign, canViewAllContacts } from './src/domain/access-contract.js';
 import { sameClient } from './src/domain/activities.js';
-import { claimForReply, createQueuedAssignment, needsReopen, reopenClosedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
+import { appendServiceEvent, claimForReply, createQueuedAssignment, needsReopen, reopenClosedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
 import { calculateSlaAlerts, calculateConversationClock, firstReplyOf, tmaSecondsOf } from './src/domain/sla-engine.js';
 import { visibleSlaAlerts } from './src/crm/sla-audience.js';
 import { readAiConfig } from './src/ai/config.js';
 import { isWhatsAppHomologationMode, canStartWhatsApp, canResumeWhatsAppSession } from './src/whatsapp/homologation.js';
 import { createCopilotService } from './src/ai/service.js';
+import { INGRESSO_LABEL, MOTIVO_LABEL, SDR_HANDOFF_TEXT, applyIntent, askSdr, emptySdrState, sdrContext, sdrStateFor, sdrMessages, updateSdrState, type SdrDecision, type SdrState } from './src/ai/sdr.js';
 import { createOllamaProvider } from './src/ai/providers/ollama.js';
 import { createGeminiProvider } from './src/ai/providers/gemini.js';
 import { copilotRoutes } from './src/ai/routes.js';
@@ -290,8 +292,21 @@ function withAssignment(conversation: StoredConversation): StoredConversation {
 // Na fila (Aquário) ficam só as de receptivo. Conversa que já tem responsável não muda.
 function assignToStarter(conversationId: string, user: { id: string; name: string }) {
   const previous = assignments.get(conversationId);
-  if (previous?.assignedTo) return;
   const at = new Date().toISOString();
+  if (previous?.status === 'closed') {
+    // "Nova conversa" com um cliente de atendimento finalizado: é uma reabertura explícita.
+    // Novo ciclo com quem iniciou (evento claimed); o motivo do encerramento anterior sai.
+    const { closeReason: _reason, closeNote: _note, ...rest } = previous;
+    assignments.set(conversationId, appendServiceEvent({
+      ...rest,
+      assignedTo: user.id, assignedName: user.name, assignedAt: at, status: 'in_progress',
+      statusVersion: (previous.statusVersion ?? 0) + 1, statusChangedAt: at
+    }, { type: 'claimed', at, actorId: user.id, assignedTo: user.id }));
+    saveAssignments();
+    ensureDealForConversation(conversationId, user.id);
+    return;
+  }
+  if (previous?.assignedTo) return;
   assignments.set(conversationId, {
     ...(previous ?? {}),
     assignedTo: user.id, assignedName: user.name, assignedAt: at, status: 'in_progress',
@@ -370,6 +385,14 @@ type WelcomeSettings = { enabled: boolean; text: string };
 let welcomeSettings: WelcomeSettings = { enabled: false, text: 'Olá! Seja bem-vindo(a) ao atendimento. Em instantes um de nossos atendentes vai falar com você.' };
 try { if (fs.existsSync(WELCOME_FILE)) { const w = JSON.parse(fs.readFileSync(WELCOME_FILE, 'utf8')); if (typeof w?.text === 'string') welcomeSettings = { enabled: w.enabled === true, text: w.text.slice(0, 1000) }; } }
 catch { console.error('[CRM] Não foi possível ler welcome.json; boas-vindas desligadas.'); }
+// Menu de atendimento (opções numeradas) que vai junto com a boas-vindas. data/service-menu.json.
+const SERVICE_MENU_FILE = path.join(DATA_DIR, 'service-menu.json');
+let serviceMenu: ServiceMenu = normalizeMenu(EMPTY_MENU);
+try { if (fs.existsSync(SERVICE_MENU_FILE)) serviceMenu = normalizeMenu(JSON.parse(fs.readFileSync(SERVICE_MENU_FILE, 'utf8'))); }
+catch { console.error('[CRM] Não foi possível ler service-menu.json; menu de atendimento desligado.'); }
+// Atendimentos em que o menu está respondendo. Só em memória: depois de um reinício o menu
+// fica quieto nos atendimentos abertos e o atendente segue normalmente.
+const menuSessions = new Map<string, MenuSession>();
 try {
   if (fs.existsSync(CONVERSATIONS_FILE)) {
     const saved = JSON.parse(fs.readFileSync(CONVERSATIONS_FILE, 'utf8')) as StoredConversation[];
@@ -544,6 +567,7 @@ const { processIncomingMessage } = createIncomingHandlers({
       assignments.set(conversationId, reopenClosedAssignment(current!, at));
       saveAssignments();
       console.log('[CRM][fila] Cliente voltou a escrever depois do encerramento: novo atendimento na fila.');
+      startMenuSession(conversationId, at);
       void sendWelcome(conversationId, at, contactName);
       return;
     }
@@ -553,9 +577,10 @@ const { processIncomingMessage } = createIncomingHandlers({
     saveAssignments();
     // Novo atendimento receptivo: boas-vindas automáticas, uma vez só. O marco acima já está
     // gravado em disco, então um reinício não manda de novo para o mesmo atendimento.
+    startMenuSession(conversationId, at);
     void sendWelcome(conversationId, at, contactName);
   },
-  onCustomerText: (conversationId, text) => { liveCopilot?.push(conversationId, text); },
+  onCustomerText: (conversationId, text) => { liveCopilot?.push(conversationId, text); void answerMenu(conversationId, text); },
   recordCustomerMessage: (conversationId, at) => {
     const record = assignments.get(conversationId) ?? createQueuedAssignment(at);
     assignments.set(conversationId, withCustomerMessage(record, at));
@@ -1025,12 +1050,97 @@ function fillWelcome(text: string, contactName?: string) {
     .replace(/(^|[.!?]\s+)(\p{Ll})/gu, (_m, lead, letter) => lead + letter.toLocaleUpperCase('pt-BR'))
     .trim();
 }
+function startMenuSession(conversationId: string, at: string) {
+  if (!serviceMenu.enabled || Date.now() - Date.parse(at) > 10 * 60 * 1000) return;
+  // A mensagem que abriu o atendimento ("oi") não é resposta ao menu: a próxima é.
+  menuSessions.set(conversationId, { startedAt: at, skipNext: true, replies: 0, fallbacks: 0, done: false, aiReplies: 0 });
+}
+/** Responde à opção escolhida enquanto o atendimento está na fila e ninguém assumiu. */
+async function answerMenu(conversationId: string, text: string) {
+  const session = menuSessions.get(conversationId);
+  if (!session) return;
+  if (session.skipNext) { session.skipNext = false; return; }
+  if (humanTookOver(conversationId, session)) { menuSessions.delete(conversationId); return; }
+  const decision = decideMenuReply(serviceMenu, session, text);
+  if (decision.ai) { scheduleSdr(conversationId); return; }
+  if (decision.done) menuSessions.delete(conversationId);
+  if (decision.send) await sendAutomatic(conversationId, decision.send, 'menu');
+}
+async function sendAutomatic(conversationId: string, text: string, origin: 'menu' | 'ia-sdr') {
+  if (!sock || !isConnected) return false;
+  try {
+    const sent = await sock.sendMessage(conversationId, { text });
+    if (sent) cacheMessageForRetry(sent);
+    if (sent?.key?.id) storeSentMessage(conversationId, sent.key.id, text);
+    console.log(`[CRM][${origin}] Resposta automática enviada.`);
+    return true;
+  } catch (error) { console.error(`[CRM][${origin}] Falha ao enviar a resposta automática.`, error); return false; }
+}
+// IA de pré-atendimento (SDR) depois do menu. Espera o cliente terminar de digitar (várias
+// mensagens seguidas viram uma resposta só), responde só com a base de conhecimento e passa
+// para humano no fechamento, quando não sabe ou quando o cliente pede. Para quando alguém assume.
+const SDR_WAIT_MS = 6000;
+const SDR_MAX_REPLIES = 12;
+const sdrTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const sdrStates = new Map<string, SdrState>();
+function scheduleSdr(conversationId: string) {
+  clearTimeout(sdrTimers.get(conversationId));
+  sdrTimers.set(conversationId, setTimeout(() => { sdrTimers.delete(conversationId); void runSdr(conversationId); }, SDR_WAIT_MS));
+}
+function humanTookOver(conversationId: string, session: MenuSession) {
+  const record = assignments.get(conversationId);
+  return !record || record.status !== 'queue' || Boolean(record.assignedTo)
+    || Boolean(record.firstReplyAt && Date.parse(record.firstReplyAt) >= Date.parse(session.startedAt));
+}
+async function runSdr(conversationId: string) {
+  const session = menuSessions.get(conversationId);
+  const conversation = conversations.get(conversationId);
+  if (!session || session.done || !conversation) return;
+  if (humanTookOver(conversationId, session)) { menuSessions.delete(conversationId); return; }
+  let decision: SdrDecision | null = null;
+  if (session.aiReplies >= SDR_MAX_REPLIES) decision = { reply: '', handoff: true, motivo: 'limite', ingresso: 'indefinido', resumo: '', categoria: 'indefinida', curso: '' };
+  else {
+    try {
+      // Só o atendimento atual: mensagens desde a entrada na fila (o "oi" que abriu já conta).
+      const startMs = Date.parse(session.startedAt) - 60_000;
+      const history = conversation.messages.filter(m => !m.at || Date.parse(m.at) >= startMs);
+      const state = sdrStateFor(sdrStates.get(conversationId), session.topic || '');
+      const context = sdrContext(state, history, knowledgeBase.products);
+      decision = (await askSdr(copilotService, sdrMessages(history), context.text)).decision;
+      if (decision) decision = applyIntent(decision, context.intent);
+      if (decision) sdrStates.set(conversationId, updateSdrState({ ...state, categoria: context.categoria }, decision));
+    } catch { decision = null; }
+    if (!decision) decision = { reply: '', handoff: true, motivo: 'falha_ia', ingresso: 'indefinido', resumo: '', categoria: 'indefinida', curso: '' };
+  }
+  // Um atendente pode ter assumido enquanto a IA pensava: aí ela fica quieta.
+  if (!menuSessions.has(conversationId) || humanTookOver(conversationId, session)) { menuSessions.delete(conversationId); return; }
+  session.aiReplies++;
+  const reply = decision.reply || (decision.handoff ? SDR_HANDOFF_TEXT : '');
+  if (reply) await sendAutomatic(conversationId, reply, 'ia-sdr');
+  if (!decision.handoff) return;
+  session.done = true;
+  menuSessions.delete(conversationId);
+  const final = sdrStates.get(conversationId) ?? emptySdrState();
+  sdrStates.delete(conversationId);
+  // Resumo para o consultor nas observações internas do atendimento (sem copiar mensagens).
+  const record = assignments.get(conversationId);
+  if (record) {
+    const note = `[IA pré-atendimento ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' })}] Passou para humano: ${MOTIVO_LABEL[decision.motivo ?? 'sem_informacao']}. Curso: ${final.curso || 'não definido'}. Ingresso: ${INGRESSO_LABEL[decision.ingresso]}.${(decision.resumo || final.resumo) ? ' ' + (decision.resumo || final.resumo) : ''}`;
+    assignments.set(conversationId, { ...record, observations: [record.observations, note].filter(Boolean).join('\n').slice(-4000) });
+    try { saveAssignments(); } catch { console.error('[CRM][ia-sdr] Falha ao gravar o resumo do pré-atendimento.'); }
+    emitConversationHistory();
+  }
+  console.log('[CRM][ia-sdr] Pré-atendimento passou para humano:', decision.motivo);
+}
 async function sendWelcome(conversationId: string, at: string, contactName?: string) {
-  if (!welcomeSettings.enabled || !welcomeSettings.text.trim() || !sock || !isConnected) return;
+  const menuOn = serviceMenu.enabled && menuSessions.has(conversationId);
+  if ((!welcomeSettings.enabled || !welcomeSettings.text.trim()) && !menuOn) return;
+  if (!sock || !isConnected) return;
   // Só para conversa que acabou de chegar: histórico antigo sincronizado não recebe boas-vindas.
   if (Date.now() - Date.parse(at) > 10 * 60 * 1000) return;
   try {
-    const text = fillWelcome(welcomeSettings.text.trim(), contactName);
+    const greeting = welcomeSettings.enabled ? fillWelcome(welcomeSettings.text.trim(), contactName) : '';
+    const text = [greeting, menuOn ? menuText(serviceMenu) : ''].filter(Boolean).join('\n\n');
     const sent = await sock.sendMessage(conversationId, { text });
     if (sent) cacheMessageForRetry(sent);
     if (sent?.key?.id) storeSentMessage(conversationId, sent.key.id, text);
@@ -1055,6 +1165,40 @@ app.get('/api/conversations/:id/photo', async (req, res) => {
   res.set('Cache-Control', 'private, max-age=3600');
   return res.json({ url });
 });
+// A foto vem de pps.whatsapp.net, mas a CSP do CRM só aceita imagem do próprio servidor
+// (img-src 'self'): o navegador bloqueava e o cartão ficava só com as iniciais. O servidor
+// busca a imagem e devolve os bytes; a URL assinada do WhatsApp nunca chega à tela.
+const profilePhotoBytes = new Map<string, { url: string; type: string; body: Buffer }>();
+const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+app.get('/api/conversations/:id/photo/image', async (req, res) => {
+  const user = currentUser(req);
+  if (!user) return res.status(401).json({ error: 'Não autenticado.' });
+  const conversation = conversations.get(req.params.id) ?? conversations.get(conversationAliases.get(req.params.id) ?? '');
+  if (!conversation || conversationAccess.access(user, conversation) !== 'full') return res.status(404).end();
+  let url = profilePhotoCache.get(conversation.id)?.url ?? null;
+  if (!url && sock && isConnected) {
+    try { url = (await Promise.race([sock.profilePictureUrl(conversation.id, 'image'), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 8000))])) || null; }
+    catch { url = null; }
+    profilePhotoCache.set(conversation.id, { url, at: Date.now() });
+  }
+  if (!url || !/^https:\/\//i.test(url)) return res.status(404).end();
+  let stored = profilePhotoBytes.get(conversation.id);
+  if (!stored || stored.url !== url) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(8000), redirect: 'follow' });
+      const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!response.ok || !PHOTO_TYPES.has(type)) return res.status(404).end();
+      const body = Buffer.from(await response.arrayBuffer());
+      if (!body.length || body.length > 2 * 1024 * 1024) return res.status(404).end();
+      stored = { url, type, body };
+      profilePhotoBytes.set(conversation.id, stored);
+    } catch { return res.status(404).end(); }
+  }
+  res.set('Content-Type', stored.type);
+  res.set('Cache-Control', 'private, max-age=3600');
+  res.set('X-Content-Type-Options', 'nosniff');
+  return res.send(stored.body);
+});
 app.get('/api/admin/customer-wait', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
   return res.json(customerWaitSettings);
@@ -1070,6 +1214,11 @@ app.put('/api/admin/customer-wait', (req, res) => {
   customerWaitSettings = { followUpMinutes, closeMinutes };
   return res.json(customerWaitSettings);
 });
+// Produtos ativos para escolher ao registrar uma venda (qualquer conta logada; só o necessário).
+app.get('/api/products', (req, res) => {
+  if (!currentUser(req)) return res.status(401).json({ error: 'Não autenticado.' });
+  return res.json({ products: knowledgeBase.products.filter(item => item.active).map(item => ({ id: item.id, name: item.name, type: item.type, price: item.price })) });
+});
 app.get('/api/admin/knowledge', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê a base de conhecimento.' });
   return res.json(knowledgeBase);
@@ -1081,6 +1230,20 @@ app.put('/api/admin/knowledge', (req, res) => {
   catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
   knowledgeBase = next;
   return res.json(knowledgeBase);
+});
+app.get('/api/admin/service-menu', (req, res) => {
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
+  return res.json(serviceMenu);
+});
+app.put('/api/admin/service-menu', (req, res) => {
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera o menu de atendimento.' });
+  const next = normalizeMenu(req.body);
+  if (req.body?.enabled === true && !next.enabled) return res.status(400).json({ error: 'Cadastre ao menos uma opção antes de ligar o menu.' });
+  try { writeJsonAtomically(SERVICE_MENU_FILE, next); }
+  catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
+  serviceMenu = next;
+  if (!next.enabled) menuSessions.clear();
+  return res.json(serviceMenu);
 });
 app.get('/api/admin/welcome', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
@@ -1231,7 +1394,7 @@ app.use(messageRoutes({ recordReply: (conversationId, at, actorId) => {
   assignments.set(conversationId, withReply(record, at));
   saveAssignments();
   if (claimedNow) ensureDealForConversation(conversationId, actorId);
-}, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog, onSent: storeSentMessage }));
+}, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog, onSent: storeSentMessage, signAgentName: process.env.CRM_AGENT_SIGNATURE !== 'off' }));
 
 io.use(async (socket, next) => {
   try {

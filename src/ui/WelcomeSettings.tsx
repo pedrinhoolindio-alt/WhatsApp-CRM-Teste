@@ -20,11 +20,24 @@ export function WelcomeSettings({ apiFetch }: { apiFetch: (url: string, init?: R
     finally { setBusy(false); }
   }
   return (
-    <div className="welcome-settings">
-      <span><b>Mensagem automática de boas-vindas</b><small>Enviada uma vez, quando um cliente abre um novo atendimento. Use <code>{'{nome}'}</code> para o primeiro nome do contato (nome no CRM, depois o da agenda do WhatsApp, depois o do perfil). Sem nome, a variável some: "Olá, {'{nome}'}!" vira "Olá!". Use <code>{'{bem-vindo}'}</code> para concordar com o nome: bem-vindo, bem-vinda, ou bem-vindo(a) quando o nome não deixa claro.</small></span>
-      <label className="welcome-toggle"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)}/> Ligada</label>
-      <textarea rows={4} maxLength={1000} value={text} onChange={e => setText(e.target.value)} placeholder="Olá, {nome}! Seja {bem-vindo} ao atendimento do Pedro Alves..."/>
-      <div className="welcome-actions"><button type="button" onClick={save} disabled={busy}>{busy ? 'Salvando...' : 'Salvar'}</button>{status && <small>{status}</small>}</div>
-    </div>
+    <section className="welcome-settings cfg-card" aria-labelledby="cfg-welcome-title">
+      <div className="cfg-card-head">
+        <h3 id="cfg-welcome-title">Mensagem de boas-vindas</h3>
+        <p>Enviada uma única vez, quando um cliente abre um novo atendimento.</p>
+      </div>
+      <label className="welcome-toggle cfg-check"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)}/> Enviar mensagem de boas-vindas <b>({enabled ? 'ligada' : 'desligada'})</b></label>
+      <label className="cfg-field">
+        <span>Texto da mensagem</span>
+        <textarea rows={4} maxLength={1000} value={text} onChange={e => setText(e.target.value)} placeholder="Olá, {nome}! Seja {bem-vindo} ao atendimento do Pedro Alves..."/>
+      </label>
+      <div className="cfg-help">
+        <b>Palavras que o CRM troca sozinho</b>
+        <ul>
+          <li><code>{'{nome}'}</code>: primeiro nome do contato (nome no CRM, depois o da agenda do WhatsApp, depois o do perfil). Sem nome, ela some: "Olá, {'{nome}'}!" vira "Olá!".</li>
+          <li><code>{'{bem-vindo}'}</code>: concorda com o nome: bem-vindo, bem-vinda, ou bem-vindo(a) quando o nome não deixa claro.</li>
+        </ul>
+      </div>
+      <div className="welcome-actions cfg-actions"><button type="button" onClick={save} disabled={busy}>{busy ? 'Salvando...' : 'Salvar mensagem'}</button>{status && <small role="status">{status}</small>}</div>
+    </section>
   );
 }

@@ -17,6 +17,7 @@ import { createOutgoingMediaRegistry, newOutgoingMessageId, type OutgoingMediaRe
 import { MEDIA_DIR_MODE, MEDIA_FILE_MODE } from '../media-integrity.js';
 import type { AuditLog } from '../../ops/audit-log.js';
 import { auditDenied, beginAudit, type AuditedStep } from '../audited.js';
+import { signWithAgentName } from '../agent-signature.js';
 
 export type MessageRoutesDeps = {
   /** Registra o instante de uma resposta confirmada pelo WhatsApp, sem guardar o conteúdo. */
@@ -27,8 +28,9 @@ export type MessageRoutesDeps = {
   conversations: Map<string, StoredConversation>;
   persistMediaIndex: () => void;
   resolveRecipientJidFromPhone: (phone: string) => Promise<string | null>;
-  /** F1.8 (PR 4): ok = pode enviar; forbidden = vê mas não pode responder (403); none = 404. */
-  replyAccess: (user: CrmUser, conversation: StoredConversation) => 'ok' | 'forbidden' | 'none';
+  /** F1.8 (PR 4): ok = pode enviar; forbidden = vê mas não pode responder (403); none = 404;
+   * closed = atendimento finalizado, só envia depois de reabrir (409 conversation_closed). */
+  replyAccess: (user: CrmUser, conversation: StoredConversation) => 'ok' | 'forbidden' | 'none' | 'closed';
   /** F1.7: envios repetidos com o mesmo Idempotency-Key não reenviam (src/crm/idempotency.ts). */
   idempotency?: IdempotencyCache;
   /** F1.7: liga o anexo enviado ao eco da mensagem, sem baixar de novo (src/crm/outgoing-media.ts). */
@@ -39,9 +41,11 @@ export type MessageRoutesDeps = {
   audit?: AuditLog;
   /** Guarda a mensagem enviada na conversa logo após a confirmação, sem esperar o eco. */
   onSent?: (conversationId: string, messageId: string, text: string) => void;
+  /** Liga o nome do atendente ("*Ana:*" + quebra de linha) no texto e na legenda enviados ao cliente. */
+  signAgentName?: boolean;
 };
 
-export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry(), conversationAliases = createConversationAliases(), audit, onSent }: MessageRoutesDeps) {
+export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess, idempotency = createIdempotencyCache(), outgoingMedia = createOutgoingMediaRegistry(), conversationAliases = createConversationAliases(), audit, onSent, signAgentName = false }: MessageRoutesDeps) {
   const router = express.Router();
   // O envio já foi confirmado pelo WhatsApp: falha ao persistir o marco não desfaz a mensagem.
   const noteReply = (conversationId: string, actorId: string) => {
@@ -61,6 +65,7 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
     const expected = conversation.phone.replace(/\D/g, '') || phoneFromJid(conversation.id).replace(/\D/g, '');
     return { conversation, mismatch: expected !== digits };
   }
+  const CLOSED_ERROR = 'Este atendimento foi finalizado. Reabra a conversa para enviar mensagem.';
   const MISMATCH_ERROR = 'O telefone informado não pertence a esta conversa. Atualize a conversa e tente de novo.';
   const sendMediaOnce = idempotent(idempotency, 'send-media', req => fingerprintOf(req.query, req.get('content-type'), req.get('x-file-name'), req.get('x-caption'), Buffer.isBuffer(req.body) ? req.body : null));
 
@@ -77,6 +82,7 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
     const actor = currentUser(req);
     let caption = '';
     try { caption = decodeURIComponent(rawCaption).slice(0, 1000); } catch { caption = rawCaption.slice(0, 1000); }
+    if (signAgentName && caption.trim()) caption = signWithAgentName(caption, actor?.name);
     const kind: Exclude<MediaKind, 'sticker'> = mimetype.startsWith('image/') ? 'image' : mimetype.startsWith('video/') ? 'video' : mimetype.startsWith('audio/') ? 'audio' : 'document';
     const target = conversationForRequest(requestedJid, digits);
     if (target.mismatch) return res.status(409).json({ error: MISMATCH_ERROR });
@@ -95,6 +101,10 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
       if (!linkedConversation || reply === 'none') {
         if (linkedConversation) auditDenied(audit, actor, 'messages.send_media', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
         return res.status(404).json({ error: 'Conversa não encontrada.' });
+      }
+      if (reply === 'closed') {
+        auditDenied(audit, actor, 'messages.send_media', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
+        return res.status(409).json({ error: CLOSED_ERROR, code: 'conversation_closed' });
       }
       if (reply === 'forbidden') {
         auditDenied(audit, actor, 'messages.send_media', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
@@ -178,6 +188,10 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
         if (linkedConversation) auditDenied(audit, actor, 'messages.send', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
         return res.status(404).json({ error: 'Conversa não encontrada.' });
       }
+      if (reply === 'closed') {
+        auditDenied(audit, actor, 'messages.send', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
+        return res.status(409).json({ error: CLOSED_ERROR, code: 'conversation_closed' });
+      }
       if (reply === 'forbidden') {
         auditDenied(audit, actor, 'messages.send', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
         return res.status(403).json({ error: 'Sua conta não pode responder nesta conversa.' });
@@ -193,7 +207,8 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
         destinationType: recipientJid.split('@')[1] || 'unknown',
         hasPhone: digits.length > 0
       });
-      const sent = await whatsapp.socket()!.sendMessage(recipientJid, { text: text.trim() });
+      const outgoing = signAgentName ? signWithAgentName(text.trim(), actor?.name) : text.trim();
+      const sent = await whatsapp.socket()!.sendMessage(recipientJid, { text: outgoing });
       if (sent) cacheMessageForRetry(sent); // Disponibiliza a mensagem enviada para retries de outros dispositivos.
       if (!sent?.key?.id) {
         step.error('not_confirmed');
@@ -201,7 +216,7 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
       }
       step.ok({ messageId: sent.key.id });
       noteReply(linkedConversation.id, actor.id);
-      onSent?.(linkedConversation.id, sent.key.id, text.trim());
+      onSent?.(linkedConversation.id, sent.key.id, outgoing);
       res.json({ ok: true, id: sent.key.id, jid: recipientJid, status: 'sent_to_whatsapp' });
     } catch (error) {
       step?.error('send_failed');
