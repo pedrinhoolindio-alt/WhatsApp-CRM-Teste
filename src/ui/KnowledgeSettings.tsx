@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { mergeSenacKnowledge } from '../crm/senac-ce-modelo';
 
 // Base de conhecimento do Copiloto: produtos de qualquer tipo, com preços, diferenciais e
 // respostas para objeções. Cadastro individual ou em massa (planilha CSV).
@@ -137,6 +138,12 @@ export function KnowledgeSettings({ apiFetch }: { apiFetch: ApiFetch }) {
     await persist({ ...base, products }, `Importação concluída: ${created} novo(s), ${updated} atualizado(s).`);
   }
 
+  async function loadSenac() {
+    if (!window.confirm('Carregar os cursos da Faculdade Senac Ceará (do site oficial) na base? Produtos com o mesmo nome são atualizados; nada é apagado.')) return;
+    const merged = mergeSenacKnowledge(base);
+    await persist(merged.base, `Faculdade Senac CE carregada: ${merged.created} novo(s), ${merged.updated} atualizado(s).`);
+  }
+
   const visible = base.products.filter(p => !filter || p.type === filter);
 
   return (
@@ -147,6 +154,7 @@ export function KnowledgeSettings({ apiFetch }: { apiFetch: ApiFetch }) {
           <button type="button" onClick={() => setEditing(emptyProduct(base.types[0] || ''))} disabled={busy}>Novo produto</button>
           <button type="button" className="secondary" onClick={() => fileRef.current?.click()} disabled={busy}>Importar planilha (CSV)</button>
           <button type="button" className="secondary" onClick={downloadTemplate}>Baixar modelo</button>
+          <button type="button" className="secondary" onClick={loadSenac} disabled={busy}>Carregar Faculdade Senac CE</button>
           <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importFile(f); }}/>
         </div>
       </div>

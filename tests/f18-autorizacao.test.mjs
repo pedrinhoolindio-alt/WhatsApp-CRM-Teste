@@ -73,6 +73,8 @@ const ROUTES = [
   ['GET', '/api/conversations/:id/photo', 'sessao'],
   ['GET', '/api/admin/welcome', 'admin'],
   ['PUT', '/api/admin/welcome', 'admin'],
+  ['GET', '/api/admin/service-menu', 'admin'],
+  ['PUT', '/api/admin/service-menu', 'admin'],
   ['GET', '/api/reports/heatmap', 'sessao'],
   ['GET', '/api/sla/clocks', 'sessao'],
   ['POST', '/api/conversations/:id/read', 'sessao'],

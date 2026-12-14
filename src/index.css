@@ -1709,3 +1709,15 @@ html[data-contrast="high"] .bi-delta-chip{border:2px solid currentColor}
   .bi-print-warn{font-weight:700}
   @page{size:A4;margin:12mm}
 }
+/* Menu de atendimento (Configurações): alto contraste, rótulos sempre visíveis. */
+.service-menu-field{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:var(--ink,inherit)}
+.service-menu-field input,.service-menu-field textarea{font:inherit;font-weight:400;font-size:14px;padding:9px 10px;border-radius:8px;border:1px solid var(--line-strong,var(--line));background:var(--surface-2,#f6f7f9);color:inherit}
+.service-menu-field input:focus-visible,.service-menu-field textarea:focus-visible{outline:3px solid var(--primary);outline-offset:1px}
+.service-menu-options{list-style:none;margin:4px 0;padding:0;display:flex;flex-direction:column;gap:10px}
+.service-menu-options li{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line-strong,var(--line));border-radius:10px}
+.service-menu-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px}
+.service-menu-row>strong{display:grid;place-items:center;min-width:32px;height:32px;border-radius:8px;background:var(--primary);color:#fff;font-size:15px}
+.service-menu-row .service-menu-field{flex:1 1 220px}
+.service-menu-preview pre{white-space:pre-wrap;font:inherit;font-size:14px;margin:8px 0 0;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2,#f6f7f9)}
+.service-menu-settings .welcome-actions{flex-wrap:wrap}
+.service-menu-hint{display:block;color:var(--ink-2,var(--muted));font-size:13px;line-height:1.45}
