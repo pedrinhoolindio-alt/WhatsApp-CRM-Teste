@@ -28,7 +28,7 @@ describe('Configurações em grupos', () => {
 
   test('espera pelo cliente fica junto dos alertas de tempo; tudo sai do App.tsx', () => {
     const page = fs.readFileSync('src/ui/SettingsPage.tsx', 'utf8');
-    assert.match(page, /<SlaSettings\/>\s*<div className="settings-subgroup"><CustomerWaitSettings/);
+    assert.match(page, /<SlaSettings\/>\s*<CustomerWaitSettings/);
     assert.ok(page.includes('role="tablist"') && page.includes('aria-selected={selected}'));
     const app = fs.readFileSync('src/App.tsx', 'utf8');
     assert.ok(app.includes("activeModule === 'settings' ? <SettingsPage isAdmin={isAdmin}"));

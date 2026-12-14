@@ -8,17 +8,19 @@ export interface SettingsTabInfo {
   hint: string;
   /** Só o administrador geral vê (contas, alertas, auditoria etc.). */
   adminOnly: boolean;
+  /** Frase curta no topo do painel (não repete o título dos blocos). */
+  intro: string;
   /** Mexe em dados reais: no preview de demonstração mostra só um aviso. */
   realData: boolean;
 }
 
 export const SETTINGS_TABS: readonly SettingsTabInfo[] = [
-  { id: 'whatsapp', label: 'WhatsApp', hint: 'Conexão do número da faculdade', adminOnly: false, realData: false },
-  { id: 'team', label: 'Equipe e acessos', hint: 'Atendentes e o que cada um pode fazer', adminOnly: true, realData: true },
-  { id: 'service', label: 'Atendimento', hint: 'Mensagem automática de boas-vindas', adminOnly: true, realData: false },
-  { id: 'times', label: 'Tempos e alertas', hint: 'Horário, TME, TPR, TMA e espera pelo cliente', adminOnly: true, realData: true },
-  { id: 'copilot', label: 'Copiloto', hint: 'Base de conhecimento das respostas sugeridas', adminOnly: true, realData: true },
-  { id: 'audit', label: 'Auditoria', hint: 'Quem fez o quê no CRM', adminOnly: true, realData: true },
+  { id: 'whatsapp', label: 'WhatsApp', hint: 'Conexão do número da faculdade', intro: 'Conecte ou desconecte o número que recebe os atendimentos.', adminOnly: false, realData: false },
+  { id: 'team', label: 'Equipe e acessos', hint: 'Atendentes e o que cada um pode fazer', intro: 'Primeiro a equipe atual, depois o cadastro de um novo atendente. Cada alteração fica registrada na auditoria.', adminOnly: true, realData: true },
+  { id: 'service', label: 'Atendimento', hint: 'Boas-vindas, menu e IA de pré-atendimento', intro: 'O que o CRM envia sozinho ao cliente. Cada alteração fica registrada na auditoria.', adminOnly: true, realData: false },
+  { id: 'times', label: 'Tempos e alertas', hint: 'Horário, TME, TPR, TMA e espera pelo cliente', intro: 'Quando os tempos contam e quando os alertas aparecem. Cada alteração fica registrada na auditoria.', adminOnly: true, realData: true },
+  { id: 'copilot', label: 'Copiloto', hint: 'Base de conhecimento das respostas sugeridas', intro: 'O que o Copiloto sabe sobre os cursos para sugerir respostas.', adminOnly: true, realData: true },
+  { id: 'audit', label: 'Auditoria', hint: 'Quem fez o quê no CRM', intro: 'Quem fez o quê no CRM: contas, logins, atendimentos, envios e recusas de acesso. Só leitura; nunca guarda o texto das mensagens.', adminOnly: true, realData: true },
 ];
 
 export function visibleSettingsTabs(isAdmin: boolean): SettingsTabInfo[] {

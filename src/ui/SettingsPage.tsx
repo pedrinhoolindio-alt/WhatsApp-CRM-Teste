@@ -44,7 +44,7 @@ export function SettingsPage({ isAdmin, demo, connected, onConnect, onDisconnect
   if (demo && current.realData) {
     body = <div className="module-empty"><b>Indisponível na demonstração</b><span>Este preview apresenta somente o layout e dados fictícios. Contas, auditoria e integrações reais permanecem protegidas.</span></div>;
   } else if (current.id === 'whatsapp') {
-    body = <div className="module-setting-row settings-connection">
+    body = <div className="module-setting-row settings-connection cfg-card">
       <span><b>Conexão WhatsApp</b><small>Estado atual da sessão do número de atendimento.</small></span>
       <strong className={connected ? 'is-on' : 'is-off'}>{connected ? <CheckCircle2 size={18} aria-hidden/> : <XCircle size={18} aria-hidden/>} {connected ? 'Conectado' : 'Desconectado'}</strong>
       {isAdmin && <button type="button" onClick={connected ? onDisconnect : onConnect}>{connected ? 'Desconectar' : 'Conectar'}</button>}
@@ -57,10 +57,10 @@ export function SettingsPage({ isAdmin, demo, connected, onConnect, onDisconnect
       <div className="settings-subgroup"><ServiceMenuSettings apiFetch={apiFetch}/></div>
     </>;
   } else if (current.id === 'times') {
-    body = <>
+    body = <div className="cfg-stack">
       <SlaSettings/>
-      <div className="settings-subgroup"><CustomerWaitSettings apiFetch={apiFetch}/></div>
-    </>;
+      <CustomerWaitSettings apiFetch={apiFetch}/>
+    </div>;
   } else if (current.id === 'copilot') {
     body = <KnowledgeSettings apiFetch={apiFetch}/>;
   } else {
@@ -83,7 +83,7 @@ export function SettingsPage({ isAdmin, demo, connected, onConnect, onDisconnect
           })}
         </div>
         <div className="module-section settings-panel" role="tabpanel" id="settings-panel" aria-labelledby={`settings-tab-${current.id}`} tabIndex={0}>
-          <div className="settings-panel-head"><h2>{current.label}</h2><p>{current.hint}.{current.adminOnly ? ' Cada alteração fica registrada na auditoria.' : ''}</p></div>
+          <div className="settings-panel-head"><h2>{current.label}</h2><p>{current.intro}</p></div>
           {body}
         </div>
       </div>

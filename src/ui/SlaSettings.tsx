@@ -4,9 +4,6 @@ import { useEffect, useState } from 'react';
 import { SLA_INDICATORS, SLA_INDICATOR_LABELS, SLA_TIMEZONE, WEEKDAY_LABELS, type SlaSettings as Settings } from '../domain/sla-settings';
 import { formError, formOf, settingsOf, type SlaForm } from './sla-settings-view';
 
-const control: React.CSSProperties = { padding: 6, borderRadius: 8, border: '1px solid #64748b', background: 'transparent', color: 'inherit' };
-const cell: React.CSSProperties = { padding: '4px 6px' };
-
 export function SlaSettings() {
   const [form, setForm] = useState<SlaForm | null>(null);
   const [meta, setMeta] = useState<{ updatedAt: string | null }>({ updatedAt: null });
@@ -37,37 +34,49 @@ export function SlaSettings() {
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
 
-  return <div data-testid="sla-settings">
-    <p><small>Fuso {SLA_TIMEZONE}. {meta.updatedAt ? `Última alteração: ${new Date(meta.updatedAt).toLocaleString('pt-BR')}.` : 'Ainda com os valores iniciais.'}</small></p>
-    <h3>Limites dos alertas (minutos)</h3>
-    <table style={{ borderCollapse: 'collapse', fontSize: 14 }}>
-      <thead><tr><th style={{ ...cell, textAlign: 'left' }}>Indicador</th><th style={cell}>Atenção</th><th style={cell}>Estourado</th></tr></thead>
-      <tbody>{SLA_INDICATORS.map(indicator => <tr key={indicator}>
-        <td style={cell}>{SLA_INDICATOR_LABELS[indicator]}</td>
-        {(['attention', 'breach'] as const).map(level => <td key={level} style={cell}>
-          <input style={{ ...control, width: 80 }} inputMode="numeric" aria-label={`${SLA_INDICATOR_LABELS[indicator]}: ${level === 'attention' ? 'atenção' : 'estourado'}`}
-            value={form.thresholds[indicator][level]} onChange={e => update(d => { d.thresholds[indicator][level] = e.target.value; })}/>
-        </td>)}
-      </tr>)}</tbody>
-    </table>
-    <h3>Horário de atendimento</h3>
-    <label><input type="checkbox" checked={form.allDay} onChange={e => update(d => { d.allDay = e.target.checked; })}/> 24 horas por dia, todos os dias</label>
-    {!form.allDay && <>
-      <table style={{ borderCollapse: 'collapse', fontSize: 14, marginTop: 8 }}>
-        <tbody>{form.days.map((day, index) => <tr key={index}>
-          <td style={cell}><label><input type="checkbox" checked={day.enabled} onChange={e => update(d => { d.days[index].enabled = e.target.checked; })}/> {WEEKDAY_LABELS[index]}</label></td>
-          <td style={cell}><input type="time" style={control} aria-label={`${WEEKDAY_LABELS[index]}: início`} disabled={!day.enabled} value={day.start} onChange={e => update(d => { d.days[index].start = e.target.value; })}/></td>
-          <td style={cell}><input type="time" style={control} aria-label={`${WEEKDAY_LABELS[index]}: fim`} disabled={!day.enabled} value={day.end} onChange={e => update(d => { d.days[index].end = e.target.value; })}/></td>
+  return <div data-testid="sla-settings" className="cfg-stack">
+    <section className="cfg-card" aria-labelledby="cfg-hours-title">
+      <div className="cfg-card-head">
+        <h3 id="cfg-hours-title">Horário de atendimento</h3>
+        <p>Fora do horário os tempos param de contar e nenhum alerta é disparado. Uma mensagem que chega fora do horário começa a contar na abertura seguinte. Fuso: {SLA_TIMEZONE}.</p>
+      </div>
+      <label className="cfg-check"><input type="checkbox" checked={form.allDay} onChange={e => update(d => { d.allDay = e.target.checked; })}/> 24 horas por dia, todos os dias</label>
+      {!form.allDay && <>
+        <table className="cfg-table">
+          <thead><tr><th>Dia</th><th>Abre às</th><th>Fecha às</th></tr></thead>
+          <tbody>{form.days.map((day, index) => <tr key={index}>
+            <td><label className="cfg-check"><input type="checkbox" checked={day.enabled} onChange={e => update(d => { d.days[index].enabled = e.target.checked; })}/> {WEEKDAY_LABELS[index]}</label></td>
+            <td><input type="time" aria-label={`${WEEKDAY_LABELS[index]}: início`} disabled={!day.enabled} value={day.start} onChange={e => update(d => { d.days[index].start = e.target.value; })}/></td>
+            <td><input type="time" aria-label={`${WEEKDAY_LABELS[index]}: fim`} disabled={!day.enabled} value={day.end} onChange={e => update(d => { d.days[index].end = e.target.value; })}/></td>
+          </tr>)}</tbody>
+        </table>
+        <label className="cfg-field"><span>Datas sem expediente (uma por linha, AAAA-MM-DD)</span>
+          <textarea className="cfg-narrow" value={form.holidaysText} onChange={e => update(d => { d.holidaysText = e.target.value; })}/>
+        </label>
+      </>}
+    </section>
+    <section className="cfg-card" aria-labelledby="cfg-limits-title">
+      <div className="cfg-card-head">
+        <h3 id="cfg-limits-title">Limites dos alertas</h3>
+        <p>Em minutos. Ao passar do primeiro número o tempo fica em atenção; ao passar do segundo, estourado.</p>
+      </div>
+      <table className="cfg-table">
+        <thead><tr><th>Indicador</th><th>Atenção (min)</th><th>Estourado (min)</th></tr></thead>
+        <tbody>{SLA_INDICATORS.map(indicator => <tr key={indicator}>
+          <td>{SLA_INDICATOR_LABELS[indicator]}</td>
+          {(['attention', 'breach'] as const).map(level => <td key={level}>
+            <input className="cfg-number" inputMode="numeric" aria-label={`${SLA_INDICATOR_LABELS[indicator]}: ${level === 'attention' ? 'atenção' : 'estourado'}`}
+              value={form.thresholds[indicator][level]} onChange={e => update(d => { d.thresholds[indicator][level] = e.target.value; })}/>
+          </td>)}
         </tr>)}</tbody>
       </table>
-      <label style={{ display: 'block', marginTop: 8 }}>Datas sem expediente (uma por linha, AAAA-MM-DD)
-        <textarea style={{ ...control, display: 'block', width: 220, minHeight: 80 }} value={form.holidaysText} onChange={e => update(d => { d.holidaysText = e.target.value; })}/>
-      </label>
-      <p><small>Fora do horário os tempos param de contar e nenhum alerta é disparado. Uma mensagem que chega fora do horário começa a contar na abertura seguinte.</small></p>
-    </>}
-    {problem && <p role="alert">{problem}</p>}
-    {error && <p role="alert">{error}</p>}
-    {message && <p role="status">{message}</p>}
-    <button type="button" className="tag-add" disabled={busy || Boolean(problem)} onClick={save}>Salvar configurações</button>
+    </section>
+    <div className="cfg-actions">
+      <button type="button" disabled={busy || Boolean(problem)} onClick={save}>Salvar horário e limites</button>
+      <small>{meta.updatedAt ? `Última alteração: ${new Date(meta.updatedAt).toLocaleString('pt-BR')}.` : 'Ainda com os valores iniciais.'}</small>
+    </div>
+    {problem && <p role="alert" className="cfg-status err">{problem}</p>}
+    {error && <p role="alert" className="cfg-status err">{error}</p>}
+    {message && <p role="status" className="cfg-status ok">{message}</p>}
   </div>;
 }

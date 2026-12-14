@@ -261,13 +261,16 @@ export function CustomerWaitSettings({ apiFetch }: { apiFetch: ApiFetch }) {
     finally { setBusy(false); }
   }
   return (
-    <div className="welcome-settings customer-wait-settings">
-      <span><b>Espera pelo cliente</b><small>Conta desde a última mensagem do atendente que o cliente não respondeu. Não pesa contra o atendente. O CRM nunca encerra sozinho: ele só avisa.</small></span>
-      <div className="customer-wait-fields">
-        <label><small>Lembrete de follow-up depois de (horas)</small><input inputMode="decimal" value={followUp} onChange={e => setFollowUp(e.target.value)}/></label>
-        <label><small>Sugerir encerrar como "Sem resposta" depois de (horas)</small><input inputMode="decimal" value={close} onChange={e => setClose(e.target.value)}/></label>
+    <section className="customer-wait-settings cfg-card" aria-labelledby="cfg-customer-wait-title">
+      <div className="cfg-card-head">
+        <h3 id="cfg-customer-wait-title">Espera pelo cliente</h3>
+        <p>Conta desde a última mensagem do atendente que o cliente não respondeu. Não pesa contra o atendente. O CRM nunca encerra sozinho: ele só avisa.</p>
       </div>
-      <div className="welcome-actions"><button type="button" onClick={save} disabled={busy}>{busy ? 'Salvando...' : 'Salvar'}</button>{status && <small>{status}</small>}</div>
-    </div>
+      <div className="customer-wait-fields">
+        <label className="cfg-field"><span>Lembrar de fazer follow-up depois de (horas)</span><input inputMode="decimal" value={followUp} onChange={e => setFollowUp(e.target.value)}/></label>
+        <label className="cfg-field"><span>Sugerir encerrar como "Sem resposta" depois de (horas)</span><input inputMode="decimal" value={close} onChange={e => setClose(e.target.value)}/></label>
+      </div>
+      <div className="welcome-actions cfg-actions"><button type="button" onClick={save} disabled={busy}>{busy ? 'Salvando...' : 'Salvar espera pelo cliente'}</button>{status && <small role="status">{status}</small>}</div>
+    </section>
   );
 }
