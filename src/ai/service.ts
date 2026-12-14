@@ -1,6 +1,7 @@
 import type { AiConfig } from './config.js';
 import type { AiCompletionRequest, AiMessage, AiProvider, CopilotInput, CopilotSuggestion } from './contracts.js';
 import { COPILOT_SYSTEM_INSTRUCTION, REPORT_ANALYST_INSTRUCTION } from './prompt.js';
+import { SDR_SYSTEM_INSTRUCTION } from './sdr.js';
 
 export class AiDisabledError extends Error {
   constructor() {
@@ -89,6 +90,30 @@ export function createCopilotService(input: {
           };
         } catch {
           // Não registrar conteúdo, credenciais ou mensagens; no modo automático tenta o próximo provedor habilitado.
+        }
+      }
+      throw new AiUnavailableError();
+    },
+
+    /**
+     * Pré-atendimento (SDR): devolve o texto bruto do modelo (JSON pedido no prompt). Sem modo
+     * demonstração: um texto fixo nunca deve ir ao cliente real. Quem chama valida a saída.
+     */
+    async sdr(messages: AiMessage[], signal?: AbortSignal): Promise<string> {
+      if (!input.config.enabled || input.config.demoMode) throw new AiDisabledError();
+      const base = input.knowledge?.().trim();
+      const request: AiCompletionRequest = {
+        systemInstruction: `${SDR_SYSTEM_INSTRUCTION}\n\nBASE DE CONHECIMENTO (única fonte permitida):\n${base || '(vazia: passe para humano)'}`,
+        messages: normalizeMessages(messages),
+        maxOutputTokens: 600
+      };
+      for (const provider of candidates()) {
+        try {
+          if (!await provider.isAvailable(signal)) continue;
+          const text = await provider.generate(request, signal);
+          if (text.trim()) return text;
+        } catch {
+          // Sem registrar conteúdo; tenta o próximo provedor habilitado.
         }
       }
       throw new AiUnavailableError();

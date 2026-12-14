@@ -411,6 +411,8 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'GET /api/conversations/:id/photo': { access: 'scoped', rule: 'conversationAccess full; sem acesso full devolve url nulo' },
   'GET /api/admin/welcome': { access: 'admin', capability: 'settings.manage' },
   'PUT /api/admin/welcome': { access: 'admin', capability: 'settings.manage' },
+  'GET /api/admin/service-menu': { access: 'admin', capability: 'settings.manage' },
+  'PUT /api/admin/service-menu': { access: 'admin', capability: 'settings.manage' },
   'GET /api/reports/heatmap': { access: 'scoped', rule: 'reports.view, senão 403' },
   'GET /api/sla/clocks': { access: 'scoped', rule: 'admin ou alerts.view_all vê todos; demais só conversas com acesso full' },
   'POST /api/conversations/:id/read': { access: 'scoped', rule: 'canViewConversation, senão 404' },
