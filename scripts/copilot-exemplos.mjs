@@ -7,6 +7,7 @@
 //   --saida=arquivo.md                       → grava o resultado em Markdown
 //   --base=ficticia                          → usa uma base de exemplo (Gastronomia) em vez de data/knowledge.json
 //   --base=vazia                             → roda sem base nenhuma
+//   --pausa=5000                             → espera entre conversas, em ms (limite por minuto do Gemini)
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -84,9 +85,21 @@ const CONVERSAS = [
   ] }
 ];
 
+// Guarda o motivo da última falha (só a mensagem, ex.: "HTTP 429"), que o serviço esconde de propósito.
+let lastError = '';
+const traced = provider => ({
+  name: provider.name, model: provider.model,
+  isAvailable: signal => provider.isAvailable(signal),
+  async generate(request, signal) {
+    try { return await provider.generate(request, signal); } catch (error) { lastError = `${provider.name}: ${error instanceof Error ? error.message : String(error)}`; throw error; }
+  }
+});
+const pause = Number(args.pausa ?? 5000);
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+
 const service = createCopilotService({
   config,
-  providers: { ollama: createOllamaProvider(config.ollama), gemini: createGeminiProvider(config.gemini) },
+  providers: { ollama: traced(createOllamaProvider(config.ollama)), gemini: traced(createGeminiProvider(config.gemini)) },
   knowledge: () => knowledgeForPrompt(knowledge)
 });
 
@@ -94,11 +107,13 @@ const quem = role => (role === 'user' ? 'Cliente' : 'Atendente');
 const out = [`# Exemplos do Copiloto (código: ${codeRoot})`, '', `Curso usado: ${curso} · base com ${knowledge.products.length} produto(s)`, ''];
 for (const conversa of CONVERSAS) {
   out.push(`## ${conversa.titulo}`, '', ...conversa.mensagens.map(m => `> **${quem(m.role)}:** ${m.content}  `), '');
+  if (conversa !== CONVERSAS[0]) await sleep(pause); // evita o limite por minuto do Gemini gratuito
+  lastError = '';
   try {
     const result = await service.suggest({ messages: conversa.mensagens });
     out.push(`_${result.provider} · ${result.model}_`, '', '```', result.text, '```', '');
   } catch (error) {
-    out.push(`Erro: ${error instanceof Error ? error.message : String(error)}`, '');
+    out.push(`Erro: ${error instanceof Error ? error.message : String(error)}${lastError ? ` (motivo: ${lastError})` : ''}`, '');
   }
 }
 const markdown = out.join('\n');

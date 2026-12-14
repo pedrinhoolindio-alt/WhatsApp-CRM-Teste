@@ -151,6 +151,9 @@ const OBJECTION_PLAYBOOK: Record<ObjectionKind, string> = {
   'inseguranca': 'INSEGURANÇA do cliente ("não sei se consigo"). Acolha com naturalidade, mostre o apoio que a base cita e pergunte o que mais preocupa.'
 };
 
+// Sem base não há diferencial para argumentar: o contorno vira descoberta.
+const NO_BASE_OBJECTION = 'Há uma objeção, mas sem base cadastrada não existe diferencial para argumentar. Não descreva o curso. Valide em poucas palavras, sem concordar nem pedir desculpas, e faça UMA pergunta que descubra o motivo real (o que ele está comparando, quanto planeja investir, o que mais pesa).';
+
 const STAGE_HINT: Record<ConversationStage, string> = {
   'primeiro contato': 'Cliente acabou de chegar. Responda ao cumprimento de forma breve e faça UMA pergunta aberta para entender o que ele procura. Não apresente curso, horário nem formato ainda.',
   'entendendo interesse': 'Ainda conhecendo o cliente. Responda o que ele disse e aprofunde com UMA pergunta sobre objetivo, momento de vida ou rotina.',
@@ -167,7 +170,10 @@ export function readingForPrompt(reading: ConversationReading, options: { hasKno
     `- Momento atual: ${reading.stage}.`,
     `- Última fala do cliente: "${reading.lastCustomerMessage}"`
   ];
-  lines.push(`- O que fazer agora: ${reading.objection ? OBJECTION_PLAYBOOK[reading.objection] : STAGE_HINT[reading.stage]}`);
+  const playbook = reading.objection
+    ? (options.hasKnowledge ? OBJECTION_PLAYBOOK[reading.objection] : NO_BASE_OBJECTION)
+    : STAGE_HINT[reading.stage];
+  lines.push(`- O que fazer agora: ${playbook}`);
   if (reading.attendantQuestions.length) {
     lines.push(`- Perguntas que o atendente JÁ FEZ (não repita; use as respostas do cliente a elas): ${reading.attendantQuestions.map(q => `"${q}"`).join(' | ')}`);
   }

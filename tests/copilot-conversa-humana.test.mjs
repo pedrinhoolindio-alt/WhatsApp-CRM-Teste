@@ -49,6 +49,8 @@ describe('leitura da conversa: momento e histórico', () => {
     assert.match(readingForPrompt(leitura), /não há BASE DE CONHECIMENTO/);
     assert.match(readingForPrompt(leitura), /laboratório, estágio, parceria/);
     assert.doesNotMatch(readingForPrompt(leitura, { hasKnowledge: true }), /não há BASE/);
+    assert.match(readingForPrompt(leitura), /Não descreva o curso/, 'sem base, objeção vira pergunta de descoberta');
+    assert.match(readingForPrompt(leitura, { hasKnowledge: true }), /Objeção de PREÇO/);
   });
 
   test('preço, horário, fechamento e objeção pela última fala do cliente', () => {
@@ -79,7 +81,7 @@ describe('leitura da conversa: momento e histórico', () => {
   });
 
   test('objeção de preço leva a instrução de valor + uma pergunta, sem inventar desconto', () => {
-    const bloco = readingForPrompt(readConversation([u('achei caro')]));
+    const bloco = readingForPrompt(readConversation([u('achei caro')]), { hasKnowledge: true });
     assert.match(bloco, /Objeção de PREÇO/);
     assert.match(bloco, /QUE ESTEJAM NA BASE/);
     assert.match(bloco, /UMA pergunta/);
