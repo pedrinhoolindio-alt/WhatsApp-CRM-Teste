@@ -3,7 +3,8 @@
 // server.ts injeta nas rotas: acesso a uma conversa, lista visível (conversas completas +
 // prévias da fila), resposta e resolução do id da prévia.
 import { randomBytes } from 'node:crypto';
-import type { CrmUser } from '../auth.js';
+import { companyScopeOf, type CrmUser } from '../auth.js';
+import { companyOfId } from './company-scope.js';
 import {
   conversationAccess, canReply, isPermission, queuePreview, queuePreviewId,
   type Actor, type AssignmentView, type ConversationAccess, type Permission, type QueuePreview
@@ -43,6 +44,8 @@ export function createConversationAccess(input: {
     return assignments.get(conversation.id);
   }
   function access(user: CrmUser, conversation: StoredConversation): ConversationAccess {
+    // Multiempresa: conversa de outra empresa não existe para quem está nesta (nem em prévia).
+    if (companyOfId(conversation.id) !== companyScopeOf(user)) return 'none';
     return conversationAccess(actorOf(user), assignmentOf(conversation));
   }
   function previewIdOf(conversation: StoredConversation): string {

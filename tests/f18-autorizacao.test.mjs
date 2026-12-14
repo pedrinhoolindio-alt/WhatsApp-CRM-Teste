@@ -31,6 +31,7 @@ const ROUTES = [
   ['POST', '/api/auth/login', 'publica'],
   ['POST', '/api/auth/logout', 'publica'],
   ['POST', '/api/auth/change-password', 'sessao'],
+  ['POST', '/api/auth/company', 'admin'],
   ['GET', '/api/auth/me', 'sessao'],
   ['GET', '/api/users', 'sessao'],
   ['POST', '/api/users', 'desativada'],

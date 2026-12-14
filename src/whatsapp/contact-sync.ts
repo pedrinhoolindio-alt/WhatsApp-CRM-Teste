@@ -3,6 +3,8 @@
 import { phoneFromJid } from './messages.js';
 import { rememberEarlyStatus, takeEarlyStatus } from './early-status.js';
 import { contactKey } from '../crm/stores.js';
+import { companyOfId, scopedId } from '../crm/company-scope.js';
+import { DEFAULT_COMPANY_ID } from '../accounts/companies-store.js';
 import type { DeliveryStatusName, StoredContact, StoredConversation, StoredMessage } from '../crm/types.js';
 
 export type ContactSyncDeps = {
@@ -10,9 +12,11 @@ export type ContactSyncDeps = {
   conversations: Map<string, StoredConversation>;
   persistContacts: () => void;
   emitConversationEvent: (event: string, payload: any, chatId: string) => void;
+  /** Multiempresa: empresa do número que mandou os contatos (só mexe nos dela). */
+  companyId?: string;
 };
 
-export function syncWhatsAppContacts(items: any[], { contacts, conversations, persistContacts, emitConversationEvent }: ContactSyncDeps) {
+export function syncWhatsAppContacts(items: any[], { contacts, conversations, persistContacts, emitConversationEvent, companyId = DEFAULT_COMPANY_ID }: ContactSyncDeps) {
   if (!Array.isArray(items) || items.length === 0) return;
   let changed = false;
   for (const item of items) {
@@ -24,10 +28,10 @@ export function syncWhatsAppContacts(items: any[], { contacts, conversations, pe
     if (!jid || !whatsappName) continue;
 
     const phone = phoneFromJid(jid) || (typeof item?.phoneNumber === 'string' ? item.phoneNumber.replace(/\D/g, '') : '');
-    const existing = [...contacts.values()].find(contact =>
-      contact.jid === jid || (phone && contact.phone === phone)
+    const existing = [...contacts.values()].find(contact => companyOfId(contact.id) === companyId &&
+      (contact.jid === jid || (phone && contact.phone === phone))
     );
-    const id = existing?.id || contactKey(phone, jid);
+    const id = existing?.id || scopedId(contactKey(phone, jid), companyId);
     const updated: StoredContact = {
       id,
       jid,
@@ -40,7 +44,8 @@ export function syncWhatsAppContacts(items: any[], { contacts, conversations, pe
     changed = true;
 
     for (const conversation of conversations.values()) {
-      const matches = conversation.id === jid || (phone && conversation.phone.replace(/\D/g, '') === phone);
+      if (companyOfId(conversation.id) !== companyId) continue;
+      const matches = conversation.id === scopedId(jid, companyId) || (phone && conversation.phone.replace(/\D/g, '') === phone);
       if (matches) {
         conversation.name = whatsappName;
         emitConversationEvent('whatsapp:contact-updated', {
@@ -56,16 +61,18 @@ export function syncWhatsAppContacts(items: any[], { contacts, conversations, pe
 }
 
 /** Apaga dos contatos o nome da própria conta conectada (pushName que vazou como nome de agenda). */
-export function clearOwnWhatsAppName(me: any, { contacts, conversations, persistContacts, emitConversationEvent }: ContactSyncDeps) {
+export function clearOwnWhatsAppName(me: any, { contacts, conversations, persistContacts, emitConversationEvent, companyId = DEFAULT_COMPANY_ID }: ContactSyncDeps) {
   const ownWhatsAppName = String((me as any)?.name || '').trim().toLocaleLowerCase('pt-BR');
   if (ownWhatsAppName) {
     let staleNamesRemoved = false;
     for (const contact of contacts.values()) {
+      if (companyOfId(contact.id) !== companyId) continue;
       if (contact.whatsappName.trim().toLocaleLowerCase('pt-BR') === ownWhatsAppName) {
         contact.whatsappName = '';
         contact.updatedAt = new Date().toISOString();
         staleNamesRemoved = true;
         for (const conversation of conversations.values()) {
+          if (companyOfId(conversation.id) !== companyId) continue;
           if (conversation.phone && contact.phone && conversation.phone.replace(/\D/g, '') === contact.phone.replace(/\D/g, '')) {
             conversation.name = contact.crmName || contact.phone;
             emitConversationEvent('whatsapp:contact-updated', {

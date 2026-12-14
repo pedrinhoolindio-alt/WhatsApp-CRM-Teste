@@ -12,6 +12,7 @@
 // Sem nenhum desses vínculos, o endereço abre conversa própria: contatos diferentes nunca são
 // juntados por suposição. Os apelidos ficam em memória (limite de 5.000); depois de reiniciar,
 // os passos 3 e 4 continuam valendo.
+import { companyOfId } from '../crm/company-scope.js';
 import type { StoredConversation } from '../crm/types.js';
 
 const ALIAS_LIMIT = 5000;
@@ -44,11 +45,13 @@ export function createConversationAliases(limit = ALIAS_LIMIT): ConversationAlia
 const digitsOf = (value: string | undefined) => (value || '').replace(/\D/g, '');
 
 /** Conversa de um telefone, só quando há exatamente uma com esse número. */
-export function conversationByPhone(conversations: Map<string, StoredConversation>, phone: string | undefined) {
+export function conversationByPhone(conversations: Map<string, StoredConversation>, phone: string | undefined, companyId?: string) {
   const digits = digitsOf(phone);
   if (digits.length < 10) return undefined;
   let found: StoredConversation | undefined;
   for (const conversation of conversations.values()) {
+    // Multiempresa: só procura entre as conversas da mesma empresa.
+    if (companyId !== undefined && companyOfId(conversation.id) !== companyId) continue;
     if (digitsOf(conversation.phone) !== digits) continue;
     if (found) return undefined;
     found = conversation;
@@ -58,7 +61,7 @@ export function conversationByPhone(conversations: Map<string, StoredConversatio
 
 /** Id da conversa onde guardar uma mensagem deste endereço (ou o próprio jid, se nova). */
 export function resolveConversationId(
-  { jid, alternateJid, phone }: { jid: string; alternateJid?: string; phone?: string },
+  { jid, alternateJid, phone, companyId }: { jid: string; alternateJid?: string; phone?: string; companyId?: string },
   conversations: Map<string, StoredConversation>,
   aliases: ConversationAliases
 ): string {
@@ -68,7 +71,7 @@ export function resolveConversationId(
   if (alternateJid && conversations.has(alternateJid)) return alternateJid;
   const alternateAlias = alternateJid ? aliases.get(alternateJid) : undefined;
   if (alternateAlias && conversations.has(alternateAlias)) return alternateAlias;
-  const byPhone = conversationByPhone(conversations, phone);
+  const byPhone = conversationByPhone(conversations, phone, companyId);
   if (byPhone) return byPhone.id;
   return jid;
 }

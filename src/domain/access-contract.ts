@@ -385,6 +385,7 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/auth/login': { access: 'public' },
   'POST /api/auth/logout': { access: 'public' },
   'POST /api/auth/change-password': { access: 'session' },
+  'POST /api/auth/company': { access: 'admin', capability: 'accounts.manage' },
   'GET /api/auth/me': { access: 'session' },
   'GET /api/users': { access: 'scoped', rule: 'canAssign: só id e nome das contas ativas e do administrador geral (destinos de transferência)' },
   'POST /api/users': { access: 'disabled' },

@@ -34,6 +34,7 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/auth/logout | público (sem sessão: nada a encerrar) | src/auth |
 | GET | /api/auth/me | sessão (401 sem sessão) | whoAmI |
 | POST | /api/auth/change-password | sessão de conta de usuário (proprietário: 400); senha atual + política; auditada (PR 3) | src/auth |
+| POST | /api/auth/company | admin (administrador geral escolhe a empresa em uso; multiempresa) | server.ts |
 | GET | /api/health | público, resposta mínima | server.ts |
 | GET | /api/health/ready | público, só prontidão | src/ops/health.ts |
 | GET | /api/health/details | sessão + admin | src/ops/health.ts |

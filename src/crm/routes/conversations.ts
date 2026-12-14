@@ -11,6 +11,7 @@
 //
 // PR 5 (seção 7): cada mudança grava a intenção na auditoria antes de acontecer (sem ela,
 // 503 e nada muda) e o resultado depois; recusas de escopo e de permissão viram `denied`.
+import { companyOfId } from '../company-scope.js';
 import express from 'express';
 import { currentUser, type CrmUser } from '../../auth.js';
 import { canAssign, canClaim, decideTransition, STATUSES } from '../../domain/access-contract.js';
@@ -31,7 +32,7 @@ export type ConversationRoutesDeps = {
   visibleConversations: (user: CrmUser) => VisibleConversation[];
   access: Pick<ConversationAccessControl, 'access' | 'resolve'>;
   /** Destino válido de uma transferência: conta ativa ou o administrador geral. */
-  assignableUser: (id: string) => { id: string; name: string } | null;
+  assignableUser: (id: string, companyId?: string) => { id: string; name: string } | null;
   /** Auditoria (opcional nos testes de unidade). */
   audit?: AuditLog;
 };
@@ -198,7 +199,8 @@ export function conversationRoutes({ onAssigned, assignments, saveAssignments, e
       return res.status(403).json({ error: 'Sua conta não pode distribuir nem transferir atendimentos.' });
     }
     const targetId = typeof req.body?.userId === 'string' ? req.body.userId : '';
-    const destination = targetId ? assignableUser(targetId) : null;
+    // Multiempresa: só transfere para alguém da empresa da conversa.
+    const destination = targetId ? assignableUser(targetId, companyOfId(conversation.id)) : null;
     if (targetId && !destination) return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
     const current = assignments.get(conversation.id);
     const step = beginAudit(audit, res, user, { action: 'conversations.assign', target: auditTarget(conversation), conversationId: conversation.id });

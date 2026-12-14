@@ -48,11 +48,12 @@ import { fillGreetingGender } from './src/crm/name-gender.js';
 import { EMPTY_KNOWLEDGE, knowledgeForPrompt, normalizeKnowledge, type KnowledgeBase } from './src/crm/knowledge.js';
 import { EMPTY_MENU, decideMenuReply, menuText, normalizeMenu, type MenuSession, type ServiceMenu } from './src/crm/service-menu.js';
 import { publicWhatsAppError, WHATSAPP_PUBLIC_ERRORS } from './src/whatsapp/public-error.js';
-import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, socketSessionUser, login as loginUser, logout as logoutUser, whoAmI, createUser, ownerUser, currentUser, verifyOwnerReauth, changePassword, configureUserAccounts, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
+import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, socketSessionUser, login as loginUser, logout as logoutUser, whoAmI, createUser, ownerUser, currentUser, verifyOwnerReauth, changePassword, configureUserAccounts, companyScopeOf, setOwnerCompany, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
 import { UsersStore } from './src/accounts/users-store.js';
 import { accountRoutes } from './src/accounts/routes.js';
 import { companyRoutes } from './src/accounts/companies-routes.js';
 import { CompaniesStore } from './src/accounts/companies-store.js';
+import { companyOfId, jidOf, scopedId } from './src/crm/company-scope.js';
 import { AuditLog } from './src/ops/audit-log.js';
 import { auditDenied, beginAudit } from './src/crm/audited.js';
 import { auditRoutes } from './src/ops/audit-routes.js';
@@ -156,6 +157,18 @@ app.get('/api/auth/options', authOptions);
 app.post('/api/auth/login', loginUser);
 app.post('/api/auth/logout', (req, res) => { res.on('finish', () => revalidateSockets()); return logoutUser(req, res); });
 app.post('/api/auth/change-password', (req, res) => { if (AUTH_DISABLED) return res.status(400).json({ error: 'Indisponível no modo de pré-visualização.' }); res.on('finish', () => revalidateSockets()); return changePassword(req, res); });
+// Multiempresa: o administrador geral escolhe a empresa em uso (tudo o que ele vê passa a ser dela).
+app.post('/api/auth/company', requireAuth, (req, res) => {
+  const user = currentUser(req);
+  if (!user || user.kind === 'user' || user.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral troca de empresa.' });
+  const companyId = typeof req.body?.companyId === 'string' ? req.body.companyId : '';
+  const company = companiesStore.get(companyId);
+  if (!company) return res.status(404).json({ error: 'Empresa não encontrada.' });
+  if (!AUTH_DISABLED && !setOwnerCompany(req, company.id)) return res.status(401).json({ error: 'Sessão expirada.' });
+  revalidateSockets();
+  emitConversationHistory();
+  return res.json({ company: { id: company.id, name: company.name, active: company.active } });
+});
 app.get('/api/auth/me', (req, res, next) => AUTH_DISABLED ? res.json({ user: PREVIEW_USER }) : whoAmI(req, res));
 app.post('/api/users', requireAuth, createUser);
 app.use('/api', (req, res, next) => {
@@ -520,6 +533,10 @@ async function getBaileysVersion(): Promise<[number, number, number]> {
 const companiesStore = new CompaniesStore(path.join(DATA_DIR, 'companies.json'));
 const linesStore = new LinesStore(path.join(DATA_DIR, 'whatsapp-lines.json'));
 const lineSessions = new Map<string, LineSession>();
+/** Empresa dona do número (sem o número cadastrado: empresa 1). */
+function lineCompany(lineId: string): string {
+  return linesStore.get(lineId)?.companyId ?? DEFAULT_COMPANY_ID;
+}
 
 function lineSession(lineId: string): LineSession {
   const existing = lineSessions.get(lineId);
@@ -549,12 +566,13 @@ function lineSession(lineId: string): LineSession {
     reconnectDelays: RECONNECT_DELAYS_MS,
     lockRenewMs: SESSION_LOCK_RENEW_MS,
     onSocketCreated: (socket, state) => {
+      const companyId = lineCompany(lineId);
       // F1.6: falha ao gravar contatos não pode derrubar o tratamento de eventos do Baileys.
       const syncWhatsAppContacts = (items: any[]) => {
-        try { syncContacts(items, { contacts, conversations, persistContacts, emitConversationEvent }); }
+        try { syncContacts(items, { contacts, conversations, persistContacts, emitConversationEvent, companyId }); }
         catch (error) { console.error('[CRM][contacts] Falha ao gravar contatos sincronizados do WhatsApp:', publicErrorMessage(error, 'erro de gravação')); }
       };
-      try { clearOwnWhatsAppName(state.creds.me, { contacts, conversations, persistContacts, emitConversationEvent }); }
+      try { clearOwnWhatsAppName(state.creds.me, { contacts, conversations, persistContacts, emitConversationEvent, companyId }); }
       catch (error) { console.error('[CRM][contacts] Falha ao gravar limpeza do nome da própria conta:', publicErrorMessage(error, 'erro de gravação')); }
       socket.ev.on('contacts.upsert', (items: any[]) => syncWhatsAppContacts(items));
       socket.ev.on('contacts.update', (items: any[]) => syncWhatsAppContacts(items));
@@ -565,7 +583,7 @@ function lineSession(lineId: string): LineSession {
       for (const item of messages || []) cacheMessageForRetry(item);
       if (type !== 'notify' && type !== 'append') return;
       for (const item of messages || []) {
-        void processIncomingMessage(item, type, socket, lineId).catch(error => {
+        void processIncomingMessage(item, type, socket, lineId, lineCompany(lineId)).catch(error => {
           console.error('[WhatsApp][messages.upsert] Falha ao processar mensagem recebida:', error);
         });
       }
@@ -575,7 +593,7 @@ function lineSession(lineId: string): LineSession {
       // A conversa do número com ele mesmo ("Mensagem para mim") não é atendimento: tira do
       // CRM a que tenha entrado antes desta regra. As mensagens continuam no celular.
       for (const id of [...conversations.keys()]) {
-        if (!isOwnChat([id], socket.user)) continue;
+        if (companyOfId(id) !== lineCompany(lineId) || !isOwnChat([jidOf(id)], socket.user)) continue;
         conversations.delete(id);
         if (assignments.delete(id)) { try { saveAssignments(); } catch { console.error('[CRM] Falha ao gravar a fila sem a conversa do próprio número.'); } }
         io.emit('whatsapp:conversation-removed', { chatId: id });
@@ -602,8 +620,9 @@ process.once('exit', () => { for (const session of lineSessions.values()) sessio
 function legacyLineId(): string | null {
   return linesStore.get(DEFAULT_LINE_ID)?.id ?? linesStore.list()[0]?.id ?? null;
 }
-function firstConnectedSession(): LineSession | null {
+function firstConnectedSession(companyId?: string): LineSession | null {
   for (const line of linesStore.list()) {
+    if (companyId !== undefined && line.companyId !== companyId) continue;
     const session = lineSessions.get(line.id);
     if (session?.connected() && session.socket()) return session;
   }
@@ -618,12 +637,15 @@ function anyConnectedSocket() { return firstConnectedSession()?.socket() ?? null
  */
 function lineForConversation(conversationId: string): { socket: any | null; lineId: string | null; offlineName?: string } {
   const conversation = conversations.get(conversationId) ?? conversations.get(conversationAliases.get(conversationId) ?? '');
-  const own = conversation?.lineId ? linesStore.get(conversation.lineId) : undefined;
+  // Multiempresa: só números da empresa da conversa; nunca sai por número de outra empresa.
+  const company = companyOfId(conversation?.id ?? conversationId);
+  const candidate = conversation?.lineId ? linesStore.get(conversation.lineId) : undefined;
+  const own = candidate && candidate.companyId === company ? candidate : undefined;
   if (own) {
     const session = lineSessions.get(own.id);
     return session?.connected() && session.socket() ? { socket: session.socket(), lineId: own.id } : { socket: null, lineId: own.id, offlineName: own.name };
   }
-  const first = firstConnectedSession();
+  const first = firstConnectedSession(company);
   return first ? { socket: first.socket(), lineId: first.id } : { socket: null, lineId: null };
 }
 function lineUnavailableMessage(conversationId: string): string {
@@ -639,12 +661,13 @@ const whatsappAccess = {
   connected: (conversationId?: string) => (conversationId ? lineForConversation(conversationId).socket : anyConnectedSocket()) !== null,
   unavailableMessage: lineUnavailableMessage,
   /** Número escolhido para iniciar uma conversa (ativo): o pedido, se ligado; senão o primeiro ligado. */
-  startLine: (lineId?: string) => {
+  startLine: (lineId?: string, companyId?: string) => {
     if (lineId) {
-      const session = linesStore.get(lineId) ? lineSessions.get(lineId) : undefined;
+      const line = linesStore.get(lineId);
+      const session = line && (companyId === undefined || line.companyId === companyId) ? lineSessions.get(lineId) : undefined;
       return session?.connected() && session.socket() ? { lineId, socket: session.socket() } : null;
     }
-    const first = firstConnectedSession();
+    const first = firstConnectedSession(companyId);
     return first ? { lineId: first.id, socket: first.socket() } : null;
   }
 };
@@ -768,7 +791,8 @@ app.get('/api/whatsapp/lines', (req, res) => {
 // Nomes dos números (sem telefone nem estado), para a tela mostrar por qual número a conversa chegou.
 app.get('/api/whatsapp/line-names', (req, res) => {
   if (!currentUser(req)) return res.status(401).json({ error: 'Não autenticado.' });
-  return res.json({ lines: linesStore.list().map(line => ({ id: line.id, name: line.name })) });
+  const scope = companyScopeOf(currentUser(req));
+  return res.json({ lines: linesStore.list().filter(line => line.companyId === scope).map(line => ({ id: line.id, name: line.name })) });
 });
 app.post('/api/whatsapp/lines', async (req, res) => {
   if (!requireLineAdmin(req, res, 'whatsapp.line_add')) return;
@@ -900,7 +924,7 @@ async function sendAutomatic(conversationId: string, text: string, origin: 'menu
   const sock = whatsappAccess.socket(conversationId);
   if (!sock) return false;
   try {
-    const sent = await sock.sendMessage(conversationId, { text });
+    const sent = await sock.sendMessage(jidOf(conversationId), { text });
     if (sent) cacheMessageForRetry(sent);
     if (sent?.key?.id) storeSentMessage(conversationId, sent.key.id, text);
     console.log(`[CRM][${origin}] Resposta automática enviada.`);
@@ -973,7 +997,7 @@ async function sendWelcome(conversationId: string, at: string, contactName?: str
   try {
     const greeting = welcomeSettings.enabled ? fillWelcome(welcomeSettings.text.trim(), contactName) : '';
     const text = [greeting, menuOn ? menuText(serviceMenu) : ''].filter(Boolean).join('\n\n');
-    const sent = await sock.sendMessage(conversationId, { text });
+    const sent = await sock.sendMessage(jidOf(conversationId), { text });
     if (sent) cacheMessageForRetry(sent);
     if (sent?.key?.id) storeSentMessage(conversationId, sent.key.id, text);
     console.log('[CRM][boas-vindas] Mensagem automática enviada a um novo atendimento.');
@@ -992,7 +1016,7 @@ app.get('/api/conversations/:id/photo', async (req, res) => {
   const sock = whatsappAccess.socket(conversation.id);
   if (!sock) return res.json({ url: cached?.url ?? null });
   let url: string | null = null;
-  try { url = (await Promise.race([sock.profilePictureUrl(conversation.id, 'image'), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 8000))])) || null; }
+  try { url = (await Promise.race([sock.profilePictureUrl(jidOf(conversation.id), 'image'), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 8000))])) || null; }
   catch { url = null; }
   profilePhotoCache.set(conversation.id, { url, at: Date.now() });
   res.set('Cache-Control', 'private, max-age=3600');
@@ -1011,7 +1035,7 @@ app.get('/api/conversations/:id/photo/image', async (req, res) => {
   let url = profilePhotoCache.get(conversation.id)?.url ?? null;
   const sock = whatsappAccess.socket(conversation.id);
   if (!url && sock) {
-    try { url = (await Promise.race([sock.profilePictureUrl(conversation.id, 'image'), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 8000))])) || null; }
+    try { url = (await Promise.race([sock.profilePictureUrl(jidOf(conversation.id), 'image'), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 8000))])) || null; }
     catch { url = null; }
     profilePhotoCache.set(conversation.id, { url, at: Date.now() });
   }
@@ -1102,11 +1126,13 @@ app.use(companyRoutes({
   revokeSessions: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }
 }));
 // Destino de transferência: conta ativa (cadastro lido na hora) ou o administrador geral.
-function assignableUser(id: string): { id: string; name: string } | null {
+/** Conta ativa (ou o administrador geral). Com empresa: só conta dessa empresa. */
+function assignableUser(id: string, companyId?: string): { id: string; name: string } | null {
   const owner = ownerUser();
   if (owner && id === owner.id) return { id: owner.id, name: owner.name };
   try {
     const account = usersStore.get(id);
+    if (companyId !== undefined && account && account.companyId !== companyId) return null;
     return account && account.active ? { id: account.id, name: account.name } : null;
   } catch { return null; }
 }
@@ -1115,7 +1141,7 @@ app.get('/api/users', requireAuth, (req, res) => {
   // só id e nome, nunca e-mail. A gestão completa das contas é /api/admin/users.
   if (!canAssign(actorOf(currentUser(req)))) return res.status(403).json({ error: 'Sua conta não distribui atendimentos.' });
   let accounts: Array<{ id: string; name: string }> = [];
-  try { accounts = usersStore.list().filter(account => account.active).map(account => ({ id: account.id, name: account.name })); } catch { accounts = []; }
+  try { accounts = usersStore.list(companyScopeOf(currentUser(req))).filter(account => account.active).map(account => ({ id: account.id, name: account.name })); } catch { accounts = []; }
   const owner = ownerUser();
   return res.json({ users: owner ? [{ id: owner.id, name: owner.name }, ...accounts] : accounts });
 });

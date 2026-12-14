@@ -29,6 +29,7 @@ import { randomBytes, createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Request, Response, NextFunction } from 'express';
+import { DEFAULT_COMPANY_ID } from './accounts/companies-store.js';
 import { parseOwnerPasswordHash, verifyOwnerPassword, sameText, type OwnerPasswordHash } from './owner-credentials.js';
 import { parseTotpSecret, totpStep as totpStepAt, verifyTotp } from './totp.js';
 import type { UsersStore, PublicUser } from './accounts/users-store.js';
@@ -149,7 +150,8 @@ function auditNote(action: AuditAction, actor: { id: string; kind: 'admin' | 'us
 
 // ---------------------------------------------------------------- sessões em memória
 
-type OwnerSession = { kind: 'owner'; userId: string; expiresAt: number };
+/** companyId: empresa em uso pelo administrador geral (troca pelo seletor do topo). */
+type OwnerSession = { kind: 'owner'; userId: string; expiresAt: number; companyId?: string };
 type UserSession = { kind: 'user'; userId: string; credentialVersion: number; expiresAt: number; lastSeen: number };
 const sessions = new Map<string, OwnerSession | UserSession>();
 /** Passo TOTP do último código aceito: o mesmo código não entra duas vezes. */
@@ -209,7 +211,7 @@ function findSession(token: string, touch = false): CrmUser | null {
   if (!session) return null;
   const now = Date.now();
   if (session.expiresAt <= now) { sessions.delete(hash); return null; }
-  if (session.kind === 'owner') return session.userId === OWNER_ID ? ownerConfig.user : null;
+  if (session.kind === 'owner') return session.userId === OWNER_ID ? { ...ownerConfig.user, companyId: session.companyId ?? DEFAULT_COMPANY_ID } : null;
   if (!accounts || now - session.lastSeen >= accounts.idleMs) { sessions.delete(hash); return null; }
   let account: PublicUser | null = null;
   try { account = accounts.users.get(session.userId); } catch { account = null; } // cadastro ilegível: falha fechada
@@ -225,6 +227,22 @@ function findSession(token: string, touch = false): CrmUser | null {
 function companyAllows(account: PublicUser): boolean {
   if (!accounts?.companyActive) return true;
   try { return accounts.companyActive(account.companyId); } catch { return false; }
+}
+
+/**
+ * Multiempresa: o administrador geral escolhe a empresa em uso; tudo o que ele vê e faz passa a
+ * ser dessa empresa. Só vale para a sessão do proprietário. Devolve false sem sessão dele.
+ */
+export function setOwnerCompany(req: Request, companyId: string): boolean {
+  const session = sessions.get(tokenHash(cookieToken(req.headers.cookie)));
+  if (!session || session.kind !== 'owner') return false;
+  session.companyId = companyId;
+  return true;
+}
+
+/** Empresa cujos dados a pessoa vê (conta: a sua; administrador geral: a em uso). */
+export function companyScopeOf(user: Pick<CrmUser, 'companyId'> | null | undefined): string {
+  return user?.companyId || DEFAULT_COMPANY_ID;
 }
 
 /** Encerra todas as sessões de uma conta. Devolve quantas havia. */
