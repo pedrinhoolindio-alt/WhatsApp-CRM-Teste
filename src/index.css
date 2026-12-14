@@ -1721,3 +1721,98 @@ html[data-contrast="high"] .bi-delta-chip{border:2px solid currentColor}
 .service-menu-preview pre{white-space:pre-wrap;font:inherit;font-size:14px;margin:8px 0 0;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2,#f6f7f9)}
 .service-menu-settings .welcome-actions{flex-wrap:wrap}
 .service-menu-hint{display:block;color:var(--ink-2,var(--muted));font-size:13px;line-height:1.45}
+
+/* Configurações em grupos (abas verticais). Aba escolhida: fundo cheio + barra
+   lateral grossa + texto em negrito, para nunca depender só da cor. */
+.settings-page{gap:16px}
+.settings-layout{display:grid;grid-template-columns:minmax(230px,280px) minmax(0,1fr);gap:18px;align-items:start}
+.settings-tabs{display:flex;flex-direction:column;gap:6px;position:sticky;top:12px}
+.settings-tabs button{display:flex;align-items:flex-start;gap:11px;width:100%;text-align:left;padding:12px 14px;border:2px solid var(--line-strong);border-left-width:6px;border-radius:11px;background:var(--surface);color:var(--ink);font:inherit;cursor:pointer}
+.settings-tabs button svg{flex:0 0 auto;margin-top:2px}
+.settings-tabs button span{display:flex;flex-direction:column;gap:3px;min-width:0}
+.settings-tabs button b{font-size:16px;font-weight:600}
+.settings-tabs button small{font-size:13.5px;line-height:1.35;color:var(--ink-2)}
+.settings-tabs button:hover{border-color:var(--primary)}
+.settings-tabs button.on{background:var(--ink);border-color:var(--ink);border-left-color:var(--primary);color:var(--surface)}
+.settings-tabs button.on b{font-weight:800;text-decoration:underline;text-underline-offset:4px}
+.settings-tabs button.on small{color:var(--surface)}
+.settings-tabs button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.settings-panel{min-width:0}
+.settings-panel:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
+.settings-panel-head h2{margin:0 0 4px;font-size:20px}
+.settings-panel-head p{margin:0;font-size:15px;color:var(--ink-2)}
+.settings-panel .welcome-settings{margin:0}
+.settings-panel small{font-size:13.5px}
+.settings-connection strong{display:inline-flex;align-items:center;gap:6px;font-size:15px}
+.settings-connection strong{color:var(--ink)}
+.settings-connection strong.is-on svg{color:var(--success)}
+.settings-connection strong.is-off svg{color:var(--danger)}
+.settings-connection button{font-size:14px;padding:10px 16px}
+@media (max-width:820px){.settings-layout{grid-template-columns:1fr}.settings-tabs{position:static}}
+
+/* Conteúdo das abas de Configurações: cada assunto num cartão com título (h3),
+   uma frase de explicação, campos com rótulo visível e os botões no rodapé.
+   Botão laranja = ação principal; contorno = secundária; vermelho com texto = perigo. */
+.settings-panel .cfg-stack{display:flex;flex-direction:column;gap:16px}
+.settings-panel .cfg-card,.settings-panel .knowledge-settings.cfg-stack .cfg-card{display:flex;flex-direction:column;gap:12px;margin:0;padding:18px;border:1px solid var(--line-strong);border-radius:12px;background:var(--surface-2)}
+.settings-panel .knowledge-settings.cfg-stack{padding:0;margin:0;border:0;background:none}
+.settings-panel .cfg-attention{border:2px solid var(--primary)}
+.settings-panel .cfg-card-head{display:flex;flex-direction:column;gap:4px}
+.settings-panel .cfg-card-head h3{margin:0;font-size:17px;font-weight:700;color:var(--ink)}
+.settings-panel .cfg-card-head p{margin:0;font-size:14.5px;line-height:1.45;color:var(--ink-2);max-width:72ch}
+.settings-panel .cfg-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px}
+.settings-panel .cfg-row>span,.settings-panel .cfg-row>small{align-self:center}
+.settings-panel .cfg-grow>.cfg-field{flex:1 1 260px}
+.settings-panel .cfg-field{display:flex;flex-direction:column;gap:5px;min-width:0}
+.settings-panel .cfg-field>span{font-size:14px;font-weight:600;color:var(--ink)}
+.settings-panel .cfg-inline{flex-direction:row;align-items:center;gap:8px}
+.settings-panel .cfg-check{display:flex;align-items:center;gap:8px;font-size:15px;color:var(--ink)}
+.settings-panel .cfg-check input{width:18px;height:18px;accent-color:var(--primary)}
+.settings-panel input:not([type=checkbox]),.settings-panel select,.settings-panel textarea{font:inherit;font-size:15px;padding:9px 11px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink)}
+.settings-panel input:disabled{opacity:.55}
+.settings-panel textarea{width:100%;resize:vertical}
+.settings-panel textarea.cfg-narrow{max-width:280px;min-height:90px}
+.settings-panel .cfg-number{width:96px}
+.settings-panel .cfg-fieldset{border:1px solid var(--line-strong);border-radius:10px;padding:12px 14px;margin:0;display:flex;flex-direction:column;gap:10px}
+.settings-panel .cfg-fieldset legend{padding:0 6px;font-size:14px;font-weight:700;color:var(--ink)}
+.settings-panel .cfg-checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px}
+.settings-panel .cfg-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.settings-panel .cfg-actions small,.settings-panel .cfg-row small{font-size:14px;color:var(--ink-2)}
+.settings-panel .cfg-help{font-size:14px;color:var(--ink-2);padding:10px 12px;border-left:4px solid var(--line-strong);background:var(--surface)}
+.settings-panel .cfg-help ul{margin:6px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:4px}
+.settings-panel .cfg-help b{color:var(--ink)}
+.settings-panel code{font-size:14px;padding:1px 5px;border-radius:5px;background:var(--surface-3);color:var(--ink)}
+.settings-panel .cfg-table{border-collapse:collapse;font-size:15px}
+.settings-panel .cfg-table th{text-align:left;font-size:14px;font-weight:700;color:var(--ink);padding:6px 10px 6px 0;border-bottom:2px solid var(--line-strong)}
+.settings-panel .cfg-table td{padding:6px 10px 6px 0;color:var(--ink);vertical-align:middle}
+.settings-panel .cfg-table-wide{width:100%}
+.settings-panel .cfg-table-wide td{border-bottom:1px solid var(--line);padding:8px 10px 8px 0}
+.settings-panel .cfg-scroll{overflow-x:auto}
+.settings-panel .cfg-account{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface)}
+.settings-panel .cfg-account.inactive{border-style:dashed}
+.settings-panel .cfg-account-head{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap}
+.settings-panel .cfg-account-head b{font-size:16px}
+.settings-panel .cfg-account small{font-size:14px;color:var(--ink-2)}
+.settings-panel .cfg-badge{font-size:13.5px;padding:3px 10px;border-radius:999px;border:1.5px solid var(--ink);color:var(--ink)}
+.settings-panel .cfg-account.inactive .cfg-badge{border-style:dashed}
+.settings-panel .cfg-password{font-size:18px;padding:6px 12px;border:2px dashed var(--primary)}
+.settings-panel .cfg-status{margin:0;font-size:14.5px;font-weight:600;padding:8px 12px;border-radius:8px;border:1.5px solid var(--line-strong);color:var(--ink)}
+.settings-panel .cfg-status.ok::before{content:"✓ ";font-weight:800}
+.settings-panel .cfg-status.err{border-color:var(--danger)}
+.settings-panel .cfg-status.err::before{content:"! ";font-weight:800}
+.settings-panel .knowledge-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start}
+.settings-panel .knowledge-form{border:2px solid var(--primary);border-radius:10px;padding:14px;background:var(--surface)}
+.settings-panel .knowledge-form h4{margin:0;font-size:16px}
+.settings-panel .knowledge-item{background:var(--surface);border-color:var(--line-strong)}
+.settings-panel .knowledge-item small{font-size:14px;color:var(--ink-2)}
+.settings-panel .knowledge-item.inactive{opacity:1;border-style:dashed}
+.settings-panel .knowledge-chip{font-size:14.5px;padding:4px 4px 4px 12px;background:var(--surface);border:1px solid var(--line-strong);color:var(--ink)}
+.settings-panel .knowledge-list .cfg-inline{align-self:flex-end}
+.settings-panel .customer-wait-fields .cfg-field{flex:1 1 260px}
+.settings-panel .customer-wait-fields input{max-width:140px}
+/* Botões: precisam vencer as regras !important do tema PULSE para .module-section button. */
+:root .app-shell .settings-panel button.cfg-secondary,:root .app-shell .settings-panel .knowledge-settings button.secondary,:root[data-theme="light"] .app-shell .settings-panel button.cfg-secondary{background:var(--surface)!important;border:1.5px solid var(--line-strong)!important;color:var(--ink)!important;box-shadow:none!important}
+:root .app-shell .settings-panel button.cfg-secondary:hover,:root .app-shell .settings-panel .knowledge-settings button.secondary:hover{background:var(--surface-3)!important;border-color:var(--ink-2)!important}
+:root .app-shell .settings-panel button.cfg-danger,:root .app-shell .settings-panel .knowledge-settings button.secondary.danger,:root[data-theme="light"] .app-shell .settings-panel button.cfg-danger{background:var(--surface)!important;border:1.5px solid var(--danger)!important;color:var(--ink)!important;box-shadow:none!important;text-decoration:underline;text-decoration-color:var(--danger)}
+:root .app-shell .settings-panel button{font-size:14.5px!important;padding:9px 14px!important;min-height:40px}
+:root .app-shell .settings-panel .knowledge-chip button{min-height:0;padding:0 6px!important;background:transparent!important;border:0!important;color:var(--ink)!important;font-size:17px!important}

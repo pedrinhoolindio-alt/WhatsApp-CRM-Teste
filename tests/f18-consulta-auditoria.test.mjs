@@ -113,7 +113,9 @@ describe('textos da tela de auditoria', () => {
   });
 
   test('Configurações mostra a auditoria só para o administrador geral', () => {
-    const app = fs.readFileSync('src/App.tsx', 'utf8');
-    assert.ok(app.includes('{isAdmin && <div className="module-section" style={{marginTop:24}}><h2>Auditoria</h2>'));
+    const tabs = fs.readFileSync('src/ui/settings-tabs.ts', 'utf8');
+    assert.match(tabs, /\{ id: 'audit', label: 'Auditoria'[^}]*adminOnly: true/);
+    const page = fs.readFileSync('src/ui/SettingsPage.tsx', 'utf8');
+    assert.ok(page.includes('<AuditViewer/>'));
   });
 });
