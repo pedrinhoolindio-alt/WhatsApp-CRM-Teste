@@ -212,6 +212,8 @@ describe('transições de status (seção 4)', () => {
     'in_progress>closed': 'close',
     'waiting>closed': 'close',
     'closed>queue': 'reopen',
+    // Reabrir direto com quem reabre: depois de finalizar, só se envia mensagem reabrindo.
+    'closed>in_progress': 'reopen',
     'in_progress>queue': 'return',
     'waiting>queue': 'return'
   };
@@ -223,7 +225,7 @@ describe('transições de status (seção 4)', () => {
   });
 
   test('transição inválida é recusada até para o administrador', () => {
-    for (const [from, to] of [['closed', 'in_progress'], ['queue', 'closed'], ['queue', 'waiting'], ['closed', 'waiting'], ['waiting', 'waiting']]) {
+    for (const [from, to] of [['queue', 'closed'], ['queue', 'waiting'], ['closed', 'waiting'], ['waiting', 'waiting']]) {
       assert.deepEqual(decideTransition(ADMIN, { assignedTo: 'x', status: from }, to), { ok: false, reason: 'invalid_transition' }, `${from} → ${to}`);
     }
   });

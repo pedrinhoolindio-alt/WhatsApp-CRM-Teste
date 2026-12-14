@@ -61,7 +61,7 @@ import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canViewReports, has } from './src/domain/access-contract.js';
 import { canAssign, canViewAllContacts } from './src/domain/access-contract.js';
 import { sameClient } from './src/domain/activities.js';
-import { claimForReply, createQueuedAssignment, needsReopen, reopenClosedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
+import { appendServiceEvent, claimForReply, createQueuedAssignment, needsReopen, reopenClosedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
 import { calculateSlaAlerts, calculateConversationClock, firstReplyOf, tmaSecondsOf } from './src/domain/sla-engine.js';
 import { visibleSlaAlerts } from './src/crm/sla-audience.js';
 import { readAiConfig } from './src/ai/config.js';
@@ -290,8 +290,21 @@ function withAssignment(conversation: StoredConversation): StoredConversation {
 // Na fila (Aquário) ficam só as de receptivo. Conversa que já tem responsável não muda.
 function assignToStarter(conversationId: string, user: { id: string; name: string }) {
   const previous = assignments.get(conversationId);
-  if (previous?.assignedTo) return;
   const at = new Date().toISOString();
+  if (previous?.status === 'closed') {
+    // "Nova conversa" com um cliente de atendimento finalizado: é uma reabertura explícita.
+    // Novo ciclo com quem iniciou (evento claimed); o motivo do encerramento anterior sai.
+    const { closeReason: _reason, closeNote: _note, ...rest } = previous;
+    assignments.set(conversationId, appendServiceEvent({
+      ...rest,
+      assignedTo: user.id, assignedName: user.name, assignedAt: at, status: 'in_progress',
+      statusVersion: (previous.statusVersion ?? 0) + 1, statusChangedAt: at
+    }, { type: 'claimed', at, actorId: user.id, assignedTo: user.id }));
+    saveAssignments();
+    ensureDealForConversation(conversationId, user.id);
+    return;
+  }
+  if (previous?.assignedTo) return;
   assignments.set(conversationId, {
     ...(previous ?? {}),
     assignedTo: user.id, assignedName: user.name, assignedAt: at, status: 'in_progress',
