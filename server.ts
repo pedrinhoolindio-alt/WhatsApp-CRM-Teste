@@ -1244,7 +1244,7 @@ app.use(messageRoutes({ recordReply: (conversationId, at, actorId) => {
   assignments.set(conversationId, withReply(record, at));
   saveAssignments();
   if (claimedNow) ensureDealForConversation(conversationId, actorId);
-}, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog, onSent: storeSentMessage }));
+}, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog, onSent: storeSentMessage, signAgentName: process.env.CRM_AGENT_SIGNATURE !== 'off' }));
 
 io.use(async (socket, next) => {
   try {

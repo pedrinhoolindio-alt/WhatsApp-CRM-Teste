@@ -1748,3 +1748,21 @@ html[data-contrast="high"] .bi-delta-chip{border:2px solid currentColor}
 .settings-connection strong.is-off svg{color:var(--danger)}
 .settings-connection button{font-size:14px;padding:10px 16px}
 @media (max-width:820px){.settings-layout{grid-template-columns:1fr}.settings-tabs{position:static}}
+/* Tempos do atendimento numa faixa própria abaixo do cabeçalho do chat (14/12). O cabeçalho
+   tem altura fixa e cortava o nome do cliente quando os cronômetros ficavam embaixo do telefone. */
+.chat-sla-bar{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;padding:7px 18px;border-bottom:1px solid var(--line);background:var(--surface);flex-shrink:0;font-size:13px}
+.chat-sla-bar .chat-sla-row{display:inline-flex;flex:0 1 auto;margin-top:0;gap:8px}
+.chat-person-agent b{font-weight:700;color:var(--text)}
+.sla-timer-label{font-weight:600}
+.sla-timer-state{font-weight:600;opacity:.95}
+.sla-timer-state::before{content:'·';margin-right:5px}
+:root .app-shell .chat-panel .chat-sla-bar{background:#f0f2f5;border-bottom-color:#d1d7db}
+:root .app-shell .chat-panel .chat-person-agent b{color:#111b21}
+:root[data-theme="dark"] .app-shell .chat-panel .chat-person-agent b,:root:not([data-theme="light"]) .app-shell .chat-panel .chat-person-agent b{color:#e9edef}
+:root[data-theme="dark"] .app-shell .chat-panel .chat-sla-bar,:root:not([data-theme="light"]) .app-shell .chat-panel .chat-sla-bar{background:#202c33;border-bottom-color:#2a3942}
+html[data-contrast="high"] .app-shell .chat-panel .chat-sla-bar{border-bottom-width:2px}
+/* Lista de conversas: o cronômetro não pode ser cortado pela reticência da prévia. */
+.conversation-preview>span:first-child{flex:1;min-width:0}
+.conversation-preview .sla-timer,.conversation-preview .sla-timer span{flex:none;overflow:visible;text-overflow:clip}
+/* Nome do atendente que o cliente vê no WhatsApp, mostrado como rótulo no balão enviado. */
+.message-bubble .message-agent{display:block;font-size:12.5px;font-weight:700;margin-bottom:2px;color:inherit;opacity:.92}
