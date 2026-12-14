@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { decideMenuReply, matchMenuOption, menuText, normalizeMenu } from '../src/crm/service-menu.ts';
 import { SENAC_CE_MENU, SENAC_CE_PRODUCTS, mergeSenacKnowledge } from '../src/crm/senac-ce-modelo.ts';
-import { parseSdrOutput, sdrMessages } from '../src/ai/sdr.ts';
+import { parseSdrOutput, sdrMessages, matchCourses, sdrContext, sdrStateFor, updateSdrState, emptySdrState } from '../src/ai/sdr.ts';
 import { createCopilotService, AiDisabledError } from '../src/ai/service.ts';
 import { normalizeKnowledge } from '../src/crm/knowledge.ts';
 
@@ -71,7 +71,7 @@ describe('modelo Faculdade Senac CE', () => {
 describe('IA de pré-atendimento (SDR)', () => {
   test('lê o JSON do modelo, mesmo com texto em volta', () => {
     const d = parseSdrOutput('```json\n{"resposta":"Você fez o Enem?","passar_para_humano":false,"motivo":null,"ingresso":"indefinido","resumo":"ADS"}\n```');
-    assert.deepEqual(d, { reply: 'Você fez o Enem?', handoff: false, motivo: null, ingresso: 'indefinido', resumo: 'ADS' });
+    assert.deepEqual(d, { reply: 'Você fez o Enem?', handoff: false, motivo: null, ingresso: 'indefinido', resumo: 'ADS', categoria: 'indefinida', curso: '' });
   });
   test('saída fora do contrato vira null (servidor passa para humano)', () => {
     assert.equal(parseSdrOutput('Claro! Posso ajudar.'), null);
@@ -94,5 +94,38 @@ describe('IA de pré-atendimento (SDR)', () => {
     assert.match(await service.sdr([{ role: 'user', content: 'oi' }]), /Oi/);
     assert.match(seen.systemInstruction, /PRODUTO: ADS/);
     assert.match(seen.systemInstruction, /redação 400/);
+  });
+  test('"gestão" depois do menu Pós casa só com a pós (caso do Pedro)', () => {
+    assert.deepEqual(matchCourses('gestão', SENAC_CE_PRODUCTS, 'pos').map(c => c.name), ['MBA em Gestão e Saúde Digital']);
+    const ctx = sdrContext(sdrStateFor(undefined, 'Pós-graduação'), [{ fromMe: false, text: 'gestão' }], SENAC_CE_PRODUCTS);
+    assert.equal(ctx.categoria, 'pos');
+    assert.match(ctx.text, /combina com UM curso: MBA em Gestão e Saúde Digital/);
+    assert.match(ctx.text, /Não fale de Enem nem de vestibular/);
+  });
+  test('palavra que existe nas duas categorias, sem menu: pede para escolher', () => {
+    const ctx = sdrContext(emptySdrState(), [{ fromMe: false, text: 'quero fazer marketing' }], SENAC_CE_PRODUCTS);
+    assert.match(ctx.text, /mais de um curso: Marketing \(Graduação\); Especialização em Marketing Digital/);
+  });
+  test('saúde pedida na graduação aponta a pós como outra categoria', () => {
+    const ctx = sdrContext(sdrStateFor(undefined, 'Cursos de graduação'), [{ fromMe: false, text: 'tem curso de saúde?' }], SENAC_CE_PRODUCTS);
+    assert.match(ctx.text, /não combina com nenhum curso de Graduação/);
+  });
+  test('siglas: ads, ia, rh', () => {
+    assert.equal(matchCourses('ads', SENAC_CE_PRODUCTS, 'graduacao')[0].name, 'Análise e Desenvolvimento de Sistemas');
+    assert.equal(matchCourses('ia', SENAC_CE_PRODUCTS, 'indefinida')[0].name, 'Inteligência Artificial');
+    assert.equal(matchCourses('rh', SENAC_CE_PRODUCTS, 'graduacao')[0].name, 'Gestão de Recursos Humanos');
+  });
+  test('menu manda na categoria; trocar pós por graduação recomeça o curso; Descontos não troca', () => {
+    let state = updateSdrState(sdrStateFor(undefined, 'Pós-graduação'), { categoria: 'graduacao', curso: 'MBA em Gestão e Saúde Digital', resumo: 'formado em ADM' });
+    assert.equal(state.categoria, 'pos', 'IA não troca a categoria escolhida no menu');
+    assert.equal(sdrStateFor(state, 'Descontos e bolsas').curso, 'MBA em Gestão e Saúde Digital');
+    const grad = sdrStateFor(state, 'Cursos de graduação');
+    assert.equal(grad.curso, '');
+    assert.equal(sdrContext(grad, [{ fromMe: false, text: 'administração' }], SENAC_CE_PRODUCTS).categoria, 'graduacao');
+  });
+  test('prompt manda citar o vestibular na graduação', async () => {
+    const { SDR_SYSTEM_INSTRUCTION } = await import('../src/ai/sdr.ts');
+    assert.match(SDR_SYSTEM_INSTRUCTION, /sempre as três/);
+    assert.match(SDR_SYSTEM_INSTRUCTION, /Vestibular: prova de redação on-line/);
   });
 });

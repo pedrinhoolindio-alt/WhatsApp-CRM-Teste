@@ -24,7 +24,8 @@
     "homolog:iniciar": "node scripts/homolog.mjs iniciar",
     "homolog:tunel": "node scripts/homolog.mjs tunel",
     "homolog:totp": "node scripts/homolog.mjs totp",
-    "homolog:usuario": "node scripts/homolog.mjs usuario"
+    "homolog:usuario": "node scripts/homolog.mjs usuario",
+    "sdr:cenarios": "node --import tsx scripts/sdr-cenarios.mjs"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.1",
