@@ -70,7 +70,7 @@ export function createCopilotService(input: {
       const parts = [COPILOT_SYSTEM_INSTRUCTION];
       if (base) parts.push(`BASE DE CONHECIMENTO DO NEGÓCIO (informações oficiais e confiáveis, cadastradas pelo gestor; use-as para responder):\n${base}`);
       // A leitura vem por último: é o que o modelo deve ter mais "fresco" ao escrever.
-      parts.push(readingForPrompt(readConversation(messages)));
+      parts.push(readingForPrompt(readConversation(messages), { hasKnowledge: Boolean(base) }));
       const request: AiCompletionRequest = {
         systemInstruction: parts.join('\n\n'),
         messages,

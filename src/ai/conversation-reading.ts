@@ -96,6 +96,8 @@ const SCHEDULE = [/\b(horario|turno|noite|manha|tarde|sabado|endereco|onde fica|
 const INTEREST = [/\b(curso|graduacao|pos|tecnico|extensao|faculdade|quero estudar|tenho interesse)\b/];
 
 const matches = (text: string, patterns: RegExp[]) => patterns.some(pattern => pattern.test(text));
+// "boa noite" é cumprimento, não pergunta de turno.
+const GREETINGS = /\b(bom dia|boa tarde|boa noite|ola|oi|oie|opa|tudo bem|tudo bom|e ai)\b[!,.?]*/g;
 
 export function detectObjection(text: string): ObjectionKind | null {
   const folded = fold(text);
@@ -118,12 +120,13 @@ export function readConversation(messages: AiMessage[]): ConversationReading {
 
   const objection = detectObjection(lastCustomerMessage);
   const folded = fold(lastCustomerMessage);
+  const content = folded.replace(GREETINGS, ' ').trim();
   let stage: ConversationStage;
   if (objection) stage = 'objeção';
-  else if (matches(folded, CLOSING)) stage = 'fechamento';
-  else if (matches(folded, PRICE)) stage = 'preço e condições';
-  else if (matches(folded, SCHEDULE)) stage = 'horário e local';
-  else if (customer.length <= 1 && attendant.length === 0) stage = matches(folded, INTEREST) ? 'entendendo interesse' : 'primeiro contato';
+  else if (matches(content, CLOSING)) stage = 'fechamento';
+  else if (matches(content, PRICE)) stage = 'preço e condições';
+  else if (matches(content, SCHEDULE)) stage = 'horário e local';
+  else if (customer.length <= 1 && attendant.length === 0) stage = matches(content, INTEREST) ? 'entendendo interesse' : 'primeiro contato';
   else stage = 'entendendo interesse';
 
   const attendantQuestions = attendant
@@ -149,7 +152,7 @@ const OBJECTION_PLAYBOOK: Record<ObjectionKind, string> = {
 };
 
 const STAGE_HINT: Record<ConversationStage, string> = {
-  'primeiro contato': 'Cliente acabou de chegar. Cumprimente de forma breve e faça UMA pergunta aberta para entender o que ele procura.',
+  'primeiro contato': 'Cliente acabou de chegar. Responda ao cumprimento de forma breve e faça UMA pergunta aberta para entender o que ele procura. Não apresente curso, horário nem formato ainda.',
   'entendendo interesse': 'Ainda conhecendo o cliente. Responda o que ele disse e aprofunde com UMA pergunta sobre objetivo, momento de vida ou rotina.',
   'preço e condições': 'Cliente perguntou de valores. Responda com o valor exato da base (ou diga que vai confirmar, se não houver) junto com o que está incluso, e faça UMA pergunta que ajude a escolher a melhor condição.',
   'horário e local': 'Cliente perguntou de horário, local ou formato. Responda só com o que está na base e pergunte se isso encaixa na rotina dele.',
@@ -158,7 +161,7 @@ const STAGE_HINT: Record<ConversationStage, string> = {
 };
 
 /** Bloco de contexto para o prompt. Nunca contém dados do cliente além da última mensagem. */
-export function readingForPrompt(reading: ConversationReading): string {
+export function readingForPrompt(reading: ConversationReading, options: { hasKnowledge?: boolean } = {}): string {
   const lines = [
     'LEITURA DA CONVERSA (feita pelo CRM, use para decidir a resposta):',
     `- Momento atual: ${reading.stage}.`,
@@ -170,6 +173,10 @@ export function readingForPrompt(reading: ConversationReading): string {
   }
   if (reading.attendantOpeners.length) {
     lines.push(`- Começos que o atendente já usou (comece de outro jeito): ${reading.attendantOpeners.map(o => `"${o}"`).join(' | ')}`);
+  }
+  if (!options.hasKnowledge) {
+    // Sem base, o Gemini preenchia com "laboratórios de ponta", "aulas das 19h às 22h"... (teste real de 14/12).
+    lines.push('- ATENÇÃO: não há BASE DE CONHECIMENTO cadastrada. Não cite preço, horário, turno, formato, estrutura, laboratório, estágio, parceria, bolsa nem qualquer diferencial que o atendente não tenha escrito nesta conversa. Responda com o que já foi dito e faça uma pergunta; se o cliente pedir uma informação, diga que vai confirmar.');
   }
   return lines.join('\n');
 }

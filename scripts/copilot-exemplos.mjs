@@ -5,6 +5,8 @@
 //   npm run copilot:exemplos                 → usa o código deste diretório
 //   npm run copilot:exemplos -- --codigo=../outra-pasta   → usa o src/ai de outra cópia (ex.: versão anterior)
 //   --saida=arquivo.md                       → grava o resultado em Markdown
+//   --base=ficticia                          → usa uma base de exemplo (Gastronomia) em vez de data/knowledge.json
+//   --base=vazia                             → roda sem base nenhuma
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -23,7 +25,24 @@ const { knowledgeForPrompt, normalizeKnowledge } = await load('src/crm/knowledge
 
 const config = { ...readAiConfig(process.env), enabled: true, demoMode: false };
 const knowledgeFile = resolve(dataDir, 'knowledge.json');
-const knowledge = normalizeKnowledge(existsSync(knowledgeFile) ? JSON.parse(readFileSync(knowledgeFile, 'utf8')) : {});
+const BASE_FICTICIA = {
+  notes: 'Instituição fictícia usada só para teste do Copiloto.',
+  products: [{
+    name: 'Gastronomia', type: 'Curso',
+    description: 'Graduação tecnológica em Gastronomia, presencial.',
+    price: 'R$ 899 por mês',
+    conditions: 'Matrícula de R$ 99. Mensalidade no boleto ou cartão. 15% de desconto para pagamento até o dia 5.',
+    details: '2 anos (4 semestres). Turno noite, segunda a quinta, 19h às 22h.',
+    audience: 'Quem quer trabalhar em cozinha profissional ou abrir o próprio negócio de alimentação.',
+    differentials: 'Aulas práticas em cozinha profissional desde o 1º semestre. Disciplina de gestão de negócios de alimentação. Feira gastronômica semestral aberta ao público.',
+    objections: 'Caro: com o desconto até o dia 5 fica cerca de R$ 764; comparar com o custo de cursos livres avulsos. Sem tempo: turno noite, 4 dias por semana.'
+  }]
+};
+const knowledge = normalizeKnowledge(
+  args.base === 'ficticia' ? BASE_FICTICIA
+    : args.base === 'vazia' ? {}
+      : existsSync(knowledgeFile) ? JSON.parse(readFileSync(knowledgeFile, 'utf8')) : {}
+);
 const product = knowledge.products.find(item => item.active) ?? { name: 'Gastronomia', price: 'R$ 899 por mês' };
 const curso = product.name;
 const preco = product.price || 'o valor que está no site';

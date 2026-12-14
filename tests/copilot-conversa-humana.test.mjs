@@ -38,6 +38,19 @@ describe('leitura da conversa: momento e histórico', () => {
     assert.equal(readConversation([u('Oi, tenho interesse no curso de Enfermagem')]).stage, 'entendendo interesse');
   });
 
+  test('"boa noite" é cumprimento, não pergunta de turno', () => {
+    assert.equal(readConversation([u('boa noite')]).stage, 'primeiro contato');
+    assert.equal(readConversation([u('Boa tarde!')]).stage, 'primeiro contato');
+    assert.equal(readConversation([u('Oi'), a('Oi! Qual curso?'), u('boa noite, as aulas são à noite?')]).stage, 'horário e local');
+  });
+
+  test('sem base de conhecimento, proíbe citar horário, estrutura e diferenciais', () => {
+    const leitura = readConversation([u('achei caro')]);
+    assert.match(readingForPrompt(leitura), /não há BASE DE CONHECIMENTO/);
+    assert.match(readingForPrompt(leitura), /laboratório, estágio, parceria/);
+    assert.doesNotMatch(readingForPrompt(leitura, { hasKnowledge: true }), /não há BASE/);
+  });
+
   test('preço, horário, fechamento e objeção pela última fala do cliente', () => {
     const base = [u('Oi'), a('Olá! Qual curso você procura?')];
     assert.equal(readConversation([...base, u('Quanto custa Gastronomia?')]).stage, 'preço e condições');
@@ -115,12 +128,13 @@ describe('serviço do Copiloto', () => {
     assert.ok(seen.systemInstruction.startsWith(COPILOT_SYSTEM_INSTRUCTION));
     assert.ok(seen.systemInstruction.indexOf('BASE DE CONHECIMENTO') < seen.systemInstruction.indexOf('LEITURA DA CONVERSA'));
     assert.match(seen.systemInstruction, /Momento atual: objeção/);
+    assert.doesNotMatch(seen.systemInstruction, /não há BASE/, 'com base cadastrada não aparece o aviso de base vazia');
     assert.equal(seen.temperature, 0.5);
     assert.equal(result.text, 'SUGESTÃO DE RESPOSTA: Dá para parcelar em 12x. Quanto fica confortável por mês para você?');
   });
 
   test('instrução proíbe muletas, pede uma pergunta só e mantém os cinco blocos da tela', () => {
-    for (const trecho of ['"entendo"', '"compreendo"', 'UMA pergunta só', 'Nunca pergunte de novo', 'TEMPERATURA:', 'ETAPA:', 'RESUMO:', 'COMO CONDUZIR:', 'SUGESTÃO DE RESPOSTA:', 'não invente cursos, preços']) {
+    for (const trecho of ['"entendo"', '"compreendo"', 'UMA pergunta só', 'Nunca pergunte de novo', 'TEMPERATURA:', 'ETAPA:', 'RESUMO:', 'COMO CONDUZIR:', 'SUGESTÃO DE RESPOSTA:', 'não invente cursos, preços', 'elogio genérico']) {
       assert.ok(COPILOT_SYSTEM_INSTRUCTION.includes(trecho), trecho);
     }
   });
