@@ -150,3 +150,35 @@ export function appendServiceEvent(
   }
   return { ...record, serviceEvents: [...(record.serviceEvents ?? []), event] };
 }
+
+/** Um atendimento do cliente: da entrada na fila (ou do primeiro evento) até o encerramento. */
+export type ServiceCycle = {
+  openedAt: string;
+  /** Quem atendeu, na ordem (assumiu, recebeu transferência). Ids internos. */
+  attendantIds: string[];
+  closedAt: string | null;
+  /** Motivo do encerramento: só o do último ciclo fica guardado no atendimento. */
+  closeReason: string | null;
+};
+
+/**
+ * Histórico de atendimentos do cliente para a ficha (DNA do cliente, só leitura): agrupa os
+ * eventos em ciclos. Não lê nem devolve texto de mensagem. O mais recente vem primeiro.
+ */
+export function serviceCycles(events: readonly ServiceTimelineEvent[] | undefined, lastCloseReason?: string | null): ServiceCycle[] {
+  const sorted = [...(events ?? [])].filter(event => Number.isFinite(Date.parse(event.at)) && EVENT_TYPES.has(event.type))
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const cycles: ServiceCycle[] = [];
+  let current: ServiceCycle | null = null;
+  for (const event of sorted) {
+    if (!current || current.closedAt) {
+      current = { openedAt: event.at, attendantIds: [], closedAt: null, closeReason: null };
+      cycles.push(current);
+    }
+    if (event.assignedTo && !current.attendantIds.includes(event.assignedTo)) current.attendantIds.push(event.assignedTo);
+    if (event.type === 'closed') current.closedAt = event.at;
+  }
+  const last = cycles[cycles.length - 1];
+  if (last?.closedAt && lastCloseReason) last.closeReason = lastCloseReason;
+  return cycles.reverse();
+}

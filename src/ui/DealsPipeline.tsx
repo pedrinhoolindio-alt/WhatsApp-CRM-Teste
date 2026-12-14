@@ -2,13 +2,19 @@
 // quadro ou lista, cadastro, edição e troca de etapa (arrastar ou escolher). O servidor confere
 // permissão e versão em cada mudança; a tela só mostra o que ele devolve.
 import { useEffect, useMemo, useState } from 'react';
-import { Filter, LayoutGrid, List, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Filter, History, LayoutGrid, List, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { ContactAvatar } from './ContactAvatar';
+import { SaleDialog } from './SaleDialog';
+import { formatBRL } from './finish-dialog';
 import {
   changedFields, courseOptions, EMPTY_DEAL_FORM, EMPTY_FILTERS, fieldsOf, filterDeals, formOf, groupByStage,
-  labelOf, nextStepText, ownerLabel, type DealFilters, type DealForm, type UiDeal, type UiDealOrigin, type UiDealStage
+  labelOf, nextStepText, ownerLabel, revenueOf, type DealFilters, type DealForm, type UiDeal, type UiDealOrigin, type UiDealStage
 } from './deals-view';
 
-type Props = { user: { id: string }; onOpenConversation?: (deal: UiDeal) => boolean };
+type Props = {
+  user: { id: string };
+  onOpenConversation?: (deal: UiDeal) => boolean;
+};
 type Editing = { mode: 'new' } | { mode: 'edit'; deal: UiDeal };
 
 async function api(input: string, init: RequestInit = {}) {
@@ -16,6 +22,11 @@ async function api(input: string, init: RequestInit = {}) {
   if (response.status === 401) window.dispatchEvent(new Event('crm:session-expired'));
   const data = await response.json().catch(() => ({}));
   return { response, data };
+}
+
+/** Abre a ficha do cliente (histórico de atendimentos, negócios e compras); o App escuta o evento. */
+function openClient(deal: UiDeal) {
+  window.dispatchEvent(new CustomEvent('crm:open-client', { detail: { conversationId: deal.conversationId, phone: deal.phone, name: deal.name } }));
 }
 
 export function DealsPipeline({ user, onOpenConversation }: Props) {
@@ -32,6 +43,7 @@ export function DealsPipeline({ user, onOpenConversation }: Props) {
   const [editing, setEditing] = useState<Editing | null>(null);
   const [form, setForm] = useState<DealForm>(EMPTY_DEAL_FORM);
   const [formError, setFormError] = useState('');
+  const [selling, setSelling] = useState<UiDeal | null>(null);
 
   async function load() {
     setLoading(true);
@@ -48,6 +60,7 @@ export function DealsPipeline({ user, onOpenConversation }: Props) {
   const visible = useMemo(() => filterDeals(deals, filters, user.id), [deals, filters, user.id]);
   const columns = useMemo(() => groupByStage(visible, stages), [visible, stages]);
   const courses = useMemo(() => courseOptions(deals), [deals]);
+  const revenue = useMemo(() => revenueOf(visible), [visible]);
   const filtered = filters.text || filters.owner !== 'all' || filters.origin || filters.course;
 
   function replace(deal: UiDeal) {
@@ -101,6 +114,7 @@ export function DealsPipeline({ user, onOpenConversation }: Props) {
         <label className="deals-filter"><span>Origem</span><select value={filters.origin} onChange={e => setFilters({ ...filters, origin: e.target.value })}><option value="">Todas</option>{origins.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}</select></label>
         <label className="deals-filter"><span>Curso</span><select value={filters.course} onChange={e => setFilters({ ...filters, course: e.target.value })}><option value="">Todos</option>{courses.map(c => <option key={c} value={c}>{c}</option>)}</select></label>
         {filtered && <button type="button" className="deals-clear" onClick={() => setFilters(EMPTY_FILTERS)}><Filter size={14}/> Limpar</button>}
+        <p className="deals-revenue" aria-live="polite"><b>Faturamento</b> {formatBRL(revenue.cents)} <small>({revenue.count} venda{revenue.count === 1 ? '' : 's'}{filtered ? ', com os filtros' : ''})</small></p>
         <div className="deals-actions">
           <div className="deals-view-toggle" role="group" aria-label="Modo de exibição">
             <button type="button" className={view === 'board' ? 'active' : ''} aria-pressed={view === 'board'} onClick={() => setView('board')}><LayoutGrid size={15}/> Quadro</button>
@@ -125,11 +139,16 @@ export function DealsPipeline({ user, onOpenConversation }: Props) {
                     onDragStart={e => { setDragged(deal.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', deal.id); }}
                     onDragEnd={() => { setDragged(''); setDropTarget(''); }}>
                     <button type="button" className="deal-card-open" onClick={() => { if (!onOpenConversation?.(deal)) openEdit(deal); }} aria-label={'Abrir conversa de ' + deal.name} title="Abrir a conversa">
-                      <span className="deal-card-top"><span className="avatar deal-avatar">{deal.name.slice(0, 1).toUpperCase()}</span><span><b>{deal.name}</b><small>{deal.course || 'Curso não informado'}</small></span></span>
+                      <span className="deal-card-top"><ContactAvatar id={deal.conversationId ?? undefined} name={deal.name} size={34} className="deal-avatar"/><span><b>{deal.name}</b><small>{deal.course || 'Curso não informado'}</small></span></span>
                       <span className="deal-card-tags"><i>{labelOf(origins, deal.origin)}</i><i className="owner">{ownerLabel(deal.ownerId, user.id)}</i></span>
                       {next && <span className={'deal-card-next' + (next.late ? ' late' : '')}>{next.late ? 'Atrasado: ' : 'Próximo: '}{next.text}</span>}
+                      {deal.sale && <span className="deal-card-sale">Venda: {deal.sale.product} · {formatBRL(deal.sale.priceCents)}</span>}
                     </button>
-                    <button type="button" className="deal-card-edit" onClick={() => openEdit(deal)}>Editar negócio</button>
+                    <span className="deal-card-buttons">
+                      <button type="button" className="deal-card-edit" onClick={() => openClient(deal)} aria-label={'Ver ficha e histórico de ' + deal.name}><History size={13}/> Ficha do cliente</button>
+                      <button type="button" className="deal-card-edit" onClick={() => openEdit(deal)}>Editar negócio</button>
+                      <button type="button" className="deal-card-edit deal-card-sell" onClick={() => setSelling(deal)} aria-label={(deal.sale ? 'Corrigir venda de ' : 'Registrar venda de ') + deal.name}>{deal.sale ? 'Corrigir venda' : 'Registrar venda'}</button>
+                    </span>
                     <label className="deal-card-stage">Etapa
                       <select value={deal.stage} disabled={busy} onChange={e => void moveTo(deal, e.target.value)} aria-label={'Etapa de ' + deal.name}>
                         {stages.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
@@ -144,7 +163,7 @@ export function DealsPipeline({ user, onOpenConversation }: Props) {
         </div>
         : <div className="deals-list">
           <table>
-            <thead><tr><th>Interessado</th><th>Curso</th><th>Etapa</th><th>Origem</th><th>Responsável</th><th>Próximo passo</th></tr></thead>
+            <thead><tr><th>Interessado</th><th>Curso</th><th>Etapa</th><th>Origem</th><th>Responsável</th><th>Próximo passo</th><th>Venda</th></tr></thead>
             <tbody>{visible.map(deal => { const next = nextStepText(deal); return (
               <tr key={deal.id} onClick={() => openEdit(deal)} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') openEdit(deal); }}>
                 <td><b>{deal.name}</b><small>{deal.phone || deal.email || ''}</small></td>
@@ -153,12 +172,14 @@ export function DealsPipeline({ user, onOpenConversation }: Props) {
                 <td>{labelOf(origins, deal.origin)}</td>
                 <td>{ownerLabel(deal.ownerId, user.id)}</td>
                 <td className={next?.late ? 'late' : ''}>{next?.text || '—'}</td>
+                <td>{deal.sale ? `${deal.sale.product} · ${formatBRL(deal.sale.priceCents)}` : '—'}</td>
               </tr>); })}</tbody>
           </table>
           {visible.length === 0 && <div className="deals-empty">{deals.length ? 'Nenhum negócio com esses filtros.' : 'Nenhum negócio cadastrado ainda.'}</div>}
         </div>}
       {!loading && deals.length === 0 && view === 'board' && <p className="deals-hint">Cadastre o primeiro interessado em <b>Novo negócio</b>. Ele entra em "Lead recebido".</p>}
 
+      {selling && <SaleDialog deal={selling} onClose={() => setSelling(null)} onSaved={deal => { replace(deal); setSelling(null); }}/>}
       {editing && <div className="modal-backdrop" role="presentation"><form className="qr-modal deal-modal" role="dialog" aria-modal="true" aria-label={editing.mode === 'new' ? 'Novo negócio' : 'Editar negócio'} onSubmit={e => { e.preventDefault(); void save(); }}>
         <div className="deal-modal-head"><h2>{editing.mode === 'new' ? 'Novo negócio' : editing.deal.name}</h2><button type="button" onClick={() => setEditing(null)} aria-label="Fechar"><X size={18}/></button></div>
         {editing.mode === 'edit' && <p className="deal-modal-sub">{labelOf(stages, editing.deal.stage)} · {ownerLabel(editing.deal.ownerId, user.id)} · {editing.deal.stageHistory.length} registro(s) de etapa</p>}

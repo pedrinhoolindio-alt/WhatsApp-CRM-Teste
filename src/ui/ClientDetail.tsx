@@ -2,7 +2,9 @@
 // passo e linha do tempo das etapas. Só leitura: os negócios vêm de /api/deals, que já devolve
 // apenas o que o atendente pode ver; edição continua no Pipeline.
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowLeft, BriefcaseBusiness, CalendarClock, History, MessageCircle, Phone, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BriefcaseBusiness, CalendarClock, Headset, History, MessageCircle, Phone, RefreshCw } from 'lucide-react';
+import { ContactAvatar } from './ContactAvatar';
+import { formatBRL } from './finish-dialog';
 import { labelOf, nextStepText, ownerLabel, type UiDeal, type UiDealOrigin, type UiDealStage } from './deals-view';
 import { activityTimeline, clientName, clientTimeline, dealsOfClient, formatWhen, furthestStage, mergeTimeline, nextClientStep, type UiClient } from './client-view';
 import { ActivitiesPanel, type Activity } from './ActivitiesPanel';
@@ -15,9 +17,25 @@ type Props = {
   onChat?: () => void;
   chatDisabled?: boolean;
   onOpenPipeline: () => void;
+  /** Conversa do WhatsApp deste cliente: atendimentos anteriores e foto. */
+  conversationId?: string;
+  onOpenConversation?: (id: string) => void;
 };
 
-export function ClientDetail({ client, user, members = [], onBack, onChat, chatDisabled, onOpenPipeline }: Props) {
+type ServiceCycle = { openedAt: string; closedAt: string | null; attendants: string[]; closeReason: string | null };
+
+export function ClientDetail({ client, user, members = [], onBack, onChat, chatDisabled, onOpenPipeline, conversationId, onOpenConversation }: Props) {
+  const [cycles, setCycles] = useState<ServiceCycle[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setCycles(null);
+    if (!conversationId) { setCycles([]); return; }
+    fetch('/api/conversations/' + encodeURIComponent(conversationId) + '/service-history', { credentials: 'same-origin' })
+      .then(r => r.ok ? r.json() : { cycles: [] })
+      .then(data => { if (alive) setCycles(Array.isArray(data.cycles) ? data.cycles : []); })
+      .catch(() => { if (alive) setCycles([]); });
+    return () => { alive = false; };
+  }, [conversationId]);
   const [deals, setDeals] = useState<UiDeal[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [stages, setStages] = useState<UiDealStage[]>([]);
@@ -64,18 +82,21 @@ export function ClientDetail({ client, user, members = [], onBack, onChat, chatD
     </div>
 
     <div className="client-hero">
-      <div className="client-avatar">{name.slice(0, 1).toUpperCase()}</div>
+      <ContactAvatar id={conversationId} name={name} size={56} className="client-avatar"/>
       <div className="client-hero-main">
         <h2>{name}</h2>
         <p><Phone size={13}/> {client.phone || 'Telefone não identificado'}{client.whatsappName && client.whatsappName !== name ? ` · WhatsApp: ${client.whatsappName}` : ''}{email ? ` · ${email}` : ''}</p>
       </div>
+      {conversationId && onOpenConversation && <button type="button" className="client-chat client-history-btn" onClick={() => onOpenConversation(conversationId)} title="Ver todas as mensagens trocadas com este cliente"><History size={15}/> Ver mensagens</button>}
       {onChat && <button type="button" className="client-chat" onClick={onChat} disabled={chatDisabled} title={chatDisabled ? 'Conecte o WhatsApp para conversar' : 'Abrir conversa com este cliente'}><MessageCircle size={15}/> Conversar</button>}
     </div>
 
     {error && <p className="client-error">{error}</p>}
 
     <div className="client-kpis">
+      <div className="client-kpi"><small>Atendimentos</small><strong>{cycles === null ? '…' : cycles.length}</strong></div>
       <div className="client-kpi"><small>Negócios</small><strong>{loading ? '…' : mine.length}</strong></div>
+      <div className="client-kpi"><small>Compras</small><strong>{loading ? '…' : (() => { const sold = mine.filter(deal => deal.sale); return sold.length ? `${sold.length} · ${formatBRL(sold.reduce((sum, deal) => sum + (deal.sale?.priceCents ?? 0), 0))}` : 'Nenhuma'; })()}</strong></div>
       <div className="client-kpi"><small>Etapa mais avançada</small><strong>{stage ? stage.label : '—'}</strong></div>
       <div className={`client-kpi${nextText?.late ? ' late' : ''}`}><small><CalendarClock size={13}/> Próximo passo</small><strong>{nextText ? nextText.text : 'Nenhum agendado'}</strong></div>
       <div className={`client-kpi${overdue.length ? ' late' : ''}`}><small><AlertTriangle size={13}/> Atividades pendentes</small><strong>{loading ? '…' : overdue.length ? `${pending.length} (${overdue.length} atrasada${overdue.length > 1 ? 's' : ''})` : pending.length}</strong></div>
@@ -92,8 +113,20 @@ export function ClientDetail({ client, user, members = [], onBack, onChat, chatD
               <small>{labelOf(origins, deal.origin)}{deal.campaign ? ` · ${deal.campaign}` : ''} · {ownerLabel(deal.ownerId, user.id)}</small>
               {deal.objective && <small>Objetivo: {deal.objective}</small>}
               {step && <small className={step.late ? 'late' : ''}>Próximo passo: {step.text}</small>}
+              {deal.sale && <small className="client-sale">Venda: {deal.sale.product} · {formatBRL(deal.sale.priceCents)} · {formatWhen(deal.sale.at)}</small>}
             </li>;
           })}</ul>}
+      </div>
+
+      <div className="client-card">
+        <div className="client-card-head"><h3><Headset size={16}/> Atendimentos</h3>{conversationId && onOpenConversation && <button type="button" onClick={() => onOpenConversation(conversationId)}>Ver mensagens</button>}</div>
+        {cycles === null ? <p className="client-empty">Carregando…</p> : cycles.length === 0 ? <p className="client-empty">{conversationId ? 'Nenhum atendimento registrado ainda.' : 'Este cliente ainda não conversou pelo WhatsApp do CRM.'}</p> :
+          <ol className="client-cycles">{cycles.map((cycle, index) => <li key={cycle.openedAt + index}>
+            <div><b>{index === 0 && !cycle.closedAt ? 'Atendimento em aberto' : `Atendimento ${cycles.length - index}`}</b><span className={'cycle-state ' + (cycle.closedAt ? 'closed' : 'open')}>{cycle.closedAt ? 'Encerrado' : 'Em aberto'}</span></div>
+            <small>Início: {formatWhen(cycle.openedAt)}{cycle.closedAt ? ` · Fim: ${formatWhen(cycle.closedAt)}` : ''}</small>
+            <small>Atendido por: {cycle.attendants.length ? cycle.attendants.join(', ') : 'ninguém assumiu'}</small>
+            {cycle.closeReason && <small>Motivo do encerramento: {cycle.closeReason}</small>}
+          </li>)}</ol>}
       </div>
 
       <div className="client-card">

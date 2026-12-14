@@ -84,6 +84,10 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/deals | sessão; `canCreateDeal`; responsável = quem cria, outra conta só com `deals.manage`; auditada `deals.create` | src/crm/routes/deals.ts |
 | PUT | /api/deals/:id | sessão; `canEditDeal` + `expectedVersion` (409); fora do alcance = 404; auditada `deals.update` | src/crm/routes/deals.ts |
 | POST | /api/deals/:id/stage | sessão; `canEditDeal` + `expectedVersion` (409); 7 etapas do Senac; auditada `deals.stage` | src/crm/routes/deals.ts |
+| POST | /api/deals/:id/sale | sessão; `canEditDeal` + `expectedVersion` (409); produto + preço (centavos); leva à última etapa; auditada `deals.sale` | src/crm/routes/deals.ts |
+| GET | /api/products | sessão; só nome, tipo e preço de referência dos produtos ativos (para escolher na venda) | server.ts |
+| GET | /api/conversations/:id/photo/image | sessão; `conversationAccess` full, senão 404; servidor busca a foto do WhatsApp e devolve os bytes | server.ts |
+| GET | /api/conversations/:id/service-history | sessão; `conversationAccess` full, senão 404 (recusa auditada); ciclos de atendimento sem texto de mensagem | src/crm/routes/conversations.ts |
 | GET | /api/activities | sessão; só de clientes visíveis (contato/conversa visível ou negócio visível do mesmo telefone); `?client` fora do alcance = 404 | src/crm/routes/activities.ts |
 | POST | /api/clients/:key/activities | sessão; cliente visível; negócio opcional visível e do mesmo cliente; responsável = conta ativa; auditada `activities.create` | src/crm/routes/activities.ts |
 | POST | /api/clients/:key/cadence | sessão; cliente visível; 5 tarefas T0 a D+7; uma em andamento por cliente e negócio (409); auditada `activities.cadence` | src/crm/routes/activities.ts |
