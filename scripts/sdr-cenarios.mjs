@@ -71,6 +71,7 @@ for (const [index, cenario] of CENARIOS.entries()) {
     try { ({ decision: parsed, raw } = await sdr.askSdr(service, sdr.sdrMessages(history), context.text)); }
     catch (e) { erro = e?.message || String(e); }
     await sleep(pause);
+    if (parsed) parsed = sdr.applyIntent(parsed, context.intent);
     if (!parsed) { log(`_(IA falhou${erro ? ': ' + erro : ''} → passa para humano)_`); if (raw) log('```\n' + raw.slice(0, 600) + '\n```'); break; }
     state = sdr.updateSdrState({ ...state, categoria: context.categoria }, parsed);
     crm(parsed.reply || sdr.SDR_HANDOFF_TEXT);

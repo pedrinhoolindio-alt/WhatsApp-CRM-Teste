@@ -105,7 +105,8 @@ export function createCopilotService(input: {
       const request: AiCompletionRequest = {
         systemInstruction: `${SDR_SYSTEM_INSTRUCTION}\n\nBASE DE CONHECIMENTO (única fonte permitida):\n${base || '(vazia: passe para humano)'}${context ? `\n\n${context}` : ''}`,
         messages: normalizeMessages(messages),
-        maxOutputTokens: 600
+        maxOutputTokens: 600,
+        json: true
       };
       for (const provider of candidates()) {
         try {

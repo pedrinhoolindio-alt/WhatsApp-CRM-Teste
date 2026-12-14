@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { decideMenuReply, matchMenuOption, menuText, normalizeMenu } from '../src/crm/service-menu.ts';
 import { SENAC_CE_MENU, SENAC_CE_PRODUCTS, mergeSenacKnowledge } from '../src/crm/senac-ce-modelo.ts';
-import { parseSdrOutput, cleanReply, askSdr, sdrMessages, matchCourses, sdrContext, sdrStateFor, updateSdrState, emptySdrState } from '../src/ai/sdr.ts';
+import { parseSdrOutput, cleanReply, askSdr, customerIntent, applyIntent, closeForHandoff, sdrMessages, matchCourses, sdrContext, sdrStateFor, updateSdrState, emptySdrState } from '../src/ai/sdr.ts';
 import { createCopilotService, AiDisabledError } from '../src/ai/service.ts';
 import { normalizeKnowledge } from '../src/crm/knowledge.ts';
 
@@ -74,7 +74,7 @@ describe('IA de pré-atendimento (SDR)', () => {
     assert.deepEqual(d, { reply: 'Você fez o Enem?', handoff: false, motivo: null, ingresso: 'indefinido', resumo: 'ADS', categoria: 'indefinida', curso: '' });
   });
   test('saída fora do contrato vira null (servidor passa para humano)', () => {
-    assert.equal(parseSdrOutput('Claro! Posso ajudar.'), null);
+    assert.equal(parseSdrOutput('texto com { chave solta'), null);
     assert.equal(parseSdrOutput('{"resposta":"","passar_para_humano":false}'), null);
     assert.equal(parseSdrOutput('{"resposta":"ok","passar_para_humano":true,"motivo":"inventado"}').motivo, 'sem_informacao');
   });
@@ -133,6 +133,35 @@ describe('IA de pré-atendimento (SDR)', () => {
     assert.equal(d.handoff, true);
     assert.equal(d.motivo, 'sem_informacao');
   });
+  test('texto puro sem JSON vale como resposta', () => {
+    const d = parseSdrOutput('O valor é de 6 parcelas de R$ 700,00 por semestre. Você trabalha no comércio?');
+    assert.equal(d.reply, 'O valor é de 6 parcelas de R$ 700,00 por semestre. Você trabalha no comércio?');
+    assert.equal(d.handoff, false);
+    assert.equal(parseSdrOutput('{"resposta": "quebrado'), null);
+  });
+  test('"vou confirmar com um consultor" e "aguardar a conclusão do ensino médio" passam para humano sem pergunta no fim', () => {
+    const d = parseSdrOutput('{"resposta":"Essa eu prefiro confirmar com um de nossos consultores. Qual o seu objetivo com a pós?","passar_para_humano":false}');
+    assert.equal(d.handoff, true);
+    assert.equal(d.reply, 'Essa eu prefiro confirmar com um de nossos consultores.');
+    const e = parseSdrOutput('{"resposta":"Como você está no 2º ano, precisaremos aguardar a conclusão do ensino médio. Posso ajudar em algo mais?","passar_para_humano":false}');
+    assert.equal(e.handoff, true);
+    assert.match(e.reply, /aguardar a conclusão do ensino médio\. Um consultor/);
+  });
+  test('pedido de inscrição ou de atendente sempre passa para humano', () => {
+    assert.equal(customerIntent('quero me inscrever'), 'fechamento');
+    assert.equal(customerIntent('como entrar?'), null);
+    assert.equal(customerIntent('quero falar com uma pessoa'), 'pedido_do_cliente');
+    const d = applyIntent({ reply: 'Link: x. Você fez o Enem?', handoff: false, motivo: null, ingresso: 'indefinido', resumo: '', categoria: 'graduacao', curso: '' }, 'fechamento');
+    assert.equal(d.handoff, true);
+    assert.equal(d.motivo, 'fechamento');
+    assert.equal(d.reply, 'Link: x. Um consultor da nossa equipe continua com você em instantes.');
+    assert.equal(closeForHandoff('Quer saber mais?'), 'Vou chamar um consultor da nossa equipe para continuar com você. Ele já vai ver tudo o que conversamos aqui.');
+  });
+  test('erro passageiro do provedor: espera e tenta de novo', async () => {
+    let calls = 0;
+    const service = { sdr: async () => { if (++calls === 1) throw new Error('429'); return '{"resposta":"Oi","passar_para_humano":false}'; } };
+    assert.equal((await askSdr(service, [{ role: 'user', content: 'oi' }], '', 0)).decision.reply, 'Oi');
+  });
   test('tira muletas do começo da resposta', () => {
     assert.equal(cleanReply('Entendo que o valor é importante, mas temos 50% de desconto.'), 'Temos 50% de desconto.');
     assert.equal(cleanReply('Entendi. Você trabalha no comércio?'), 'Você trabalha no comércio?');
@@ -140,7 +169,7 @@ describe('IA de pré-atendimento (SDR)', () => {
   });
   test('resposta fora do formato: tenta mais uma vez', async () => {
     let calls = 0;
-    const service = { sdr: async () => (++calls === 1 ? 'texto solto' : '{"resposta":"Oi","passar_para_humano":false}') };
+    const service = { sdr: async () => (++calls === 1 ? '{"resposta": "quebrado' : '{"resposta":"Oi","passar_para_humano":false}') };
     const { decision } = await askSdr(service, [{ role: 'user', content: 'oi' }], '');
     assert.equal(calls, 2);
     assert.equal(decision.reply, 'Oi');

@@ -40,6 +40,7 @@ export function createOllamaProvider(config: OllamaConfig, fetcher: FetchLike = 
           model: config.model,
           messages,
           stream: false,
+          ...(request.json ? { format: 'json' } : {}),
           options: { temperature: 0.2, num_predict: request.maxOutputTokens ?? 300 }
         }),
         signal: requestSignal(signal, config.timeoutMs)

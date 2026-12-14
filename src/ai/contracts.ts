@@ -9,6 +9,8 @@ export type AiCompletionRequest = {
   systemInstruction: string;
   messages: AiMessage[];
   maxOutputTokens?: number;
+  /** Pede ao provedor saída em JSON (Gemini: responseMimeType; Ollama: format). */
+  json?: boolean;
 };
 
 export interface AiProvider {

@@ -33,7 +33,7 @@ export const SDR_SYSTEM_INSTRUCTION = [
   '- Primeiro responda o que o cliente disse ou perguntou; só depois faça a próxima pergunta.',
   '- Não cumprimente de novo, não repita informação que já foi enviada na conversa, não refaça pergunta já respondida.',
   '- Não comece com "Entendo", "Entendi", "Compreendo", "Claro" ou "Ótima pergunta". Sem listas longas. Não use quebras de linha dentro da resposta.',
-  '- Antes de perguntar, confira a conversa e o resumo: nunca pergunte o que o cliente já disse ou deixou implícito. Quem informou nota do Enem não precisa ser perguntado se concluiu o ensino médio (isso é conferido na matrícula).',
+  '- Antes de perguntar, confira a conversa e o resumo: nunca pergunte o que o cliente já disse ou deixou implícito. Quem informou nota do Enem não precisa ser perguntado se concluiu o ensino médio (isso é conferido na matrícula). Quem disse que é formado já tem diploma: não pergunte de novo.',
   '',
   'CONTEXTO É LEI',
   '- Leia o bloco CONTEXTO DO ATENDIMENTO: ele diz o assunto que o cliente escolheu no menu e os cursos que combinam com o que ele escreveu, calculados pelo CRM.',
@@ -58,7 +58,8 @@ export const SDR_SYSTEM_INSTRUCTION = [
   'QUANDO PASSAR PARA HUMANO (passar_para_humano = true)',
   '- "fechamento": quer se inscrever, matricular, pagar ou negociar, ou a qualificação terminou (aí faça um resumo curto para o cliente e diga a forma de ingresso dele).',
   '- "pedido_do_cliente": pediu para falar com uma pessoa. "sem_informacao": a resposta não está na base. "fora_do_assunto": não é sobre estudar na instituição.',
-  '- Ao passar, avise com naturalidade que um consultor continua a conversa em instantes.',
+  '- Ao passar, avise com naturalidade que um consultor continua a conversa em instantes e NÃO termine com pergunta.',
+  '- Sempre que disser que vai confirmar algo com um consultor, passar_para_humano é true.',
   '',
   'SAÍDA: SOMENTE um objeto JSON, sem texto antes ou depois:',
   '{"resposta":"mensagem para o cliente","passar_para_humano":false,"motivo":null,"categoria":"graduacao|pos|indefinida","curso":"nome completo do curso ou vazio","ingresso":"vestibular|enem|graduado_transferido|diploma_pos|indefinido","resumo":"uma frase para o consultor com tudo o que já se sabe do cliente"}'
@@ -68,7 +69,7 @@ const MOTIVOS: SdrMotivo[] = ['fechamento', 'sem_informacao', 'pedido_do_cliente
 const INGRESSOS: SdrIngresso[] = ['enem', 'vestibular', 'graduado_transferido', 'diploma_pos', 'indefinido'];
 const CATEGORIAS: SdrCategoria[] = ['graduacao', 'pos', 'indefinida'];
 
-const FORCE_HANDOFF = /nao (temos|tenho|ha|possuimos) (essa |esta |a )?informac|nao consta (na|no|em)|nao (pode|podera|conseguira) (se )?matricul|nao e possivel (se )?matricul/;
+const FORCE_HANDOFF = /nao (temos|tenho|ha|possuimos) (essa |esta |a )?informac|nao consta (na|no|em)|nao (pode|podera|conseguira) (se )?matricul|nao e possivel (se )?matricul|aguardar a conclusao do ensino medio|(precisa|precisara|precisaria) concluir o ensino medio|quando (concluir|terminar) o ensino medio|(prefiro|vou|vamos|preciso) confirmar com (um|uma|o|a)? ?(de nossos |nossos )?(consultor|atendente|equipe|secretaria)|consultor (confirma|vai confirmar|pode confirmar)/;
 /** Tira muletas do começo ("Entendo que...", "Entendi.", "Claro!") e espaços sobrando. */
 export function cleanReply(text: string): string {
   let out = text.replace(/\s+/g, ' ').trim();
@@ -85,7 +86,13 @@ export function cleanReply(text: string): string {
 export function parseSdrOutput(raw: string): SdrDecision | null {
   const start = raw.indexOf('{');
   const end = raw.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
+  if (start < 0 || end <= start) {
+    // Às vezes o modelo devolve só o texto para o cliente, sem o JSON. Se for texto limpo e curto,
+    // vale como resposta (as mesmas redes de segurança abaixo continuam valendo).
+    const plain = cleanReply(raw.replace(/```[a-z]*|```/gi, ''));
+    if (!plain || plain.length > 700 || /[{}<>]|"resposta"|passar_para_humano/.test(plain)) return null;
+    return finishDecision({ resposta: plain });
+  }
   let data: any;
   const body = raw.slice(start, end + 1);
   try { data = JSON.parse(body); }
@@ -93,12 +100,16 @@ export function parseSdrOutput(raw: string): SdrDecision | null {
     // Modelos pequenos às vezes põem quebra de linha crua dentro do texto: troca por espaço e tenta de novo.
     try { data = JSON.parse(body.replace(/[\r\n\t]+/g, ' ')); } catch { return null; }
   }
-  const reply = typeof data?.resposta === 'string' ? cleanReply(data.resposta).slice(0, 1200) : '';
+  return finishDecision(data);
+}
+
+function finishDecision(data: any): SdrDecision | null {
+  let reply = typeof data?.resposta === 'string' ? cleanReply(data.resposta).slice(0, 1200) : '';
   let handoff = data?.passar_para_humano === true;
   // Rede de segurança: se a própria resposta admite que não sabe ou que o cliente não pode se
   // matricular, quem continua é uma pessoa, mesmo que o modelo tenha esquecido de marcar.
   const forced = !handoff && FORCE_HANDOFF.test(fold(reply));
-  if (forced) handoff = true;
+  if (forced) { handoff = true; reply = closeForHandoff(reply); }
   if (!reply && !handoff) return null;
   const motivo = forced ? 'sem_informacao' : MOTIVOS.includes(data?.motivo) ? data.motivo as SdrMotivo : (handoff ? 'sem_informacao' : null);
   const ingresso = data?.ingresso === 'prova_redacao' ? 'vestibular' : INGRESSOS.includes(data?.ingresso) ? data.ingresso as SdrIngresso : 'indefinido';
@@ -173,8 +184,30 @@ export function matchCourses(text: string, courses: CourseLike[], categoria: Sdr
 
 const CAT_LABEL: Record<SdrCategoria, string> = { graduacao: 'Graduação', pos: 'Pós-graduação', indefinida: 'ainda não definida' };
 
+/** Resposta que passa para humano não termina em pergunta e avisa que um consultor continua. */
+export function closeForHandoff(reply: string): string {
+  const sentences = reply.match(/[^.!?]+[.!?]*/g)?.map(x => x.trim()).filter(Boolean) ?? [];
+  while (sentences.length && sentences[sentences.length - 1].endsWith('?')) sentences.pop();
+  const kept = sentences.join(' ').trim();
+  if (!kept) return SDR_HANDOFF_TEXT;
+  return /consultor|atendente|equipe/i.test(fold(kept)) ? kept : `${kept} Um consultor da nossa equipe continua com você em instantes.`;
+}
+
+/** Pedidos que sempre vão para uma pessoa: fechar a inscrição/matrícula ou falar com alguém. */
+export function customerIntent(text: string): 'fechamento' | 'pedido_do_cliente' | null {
+  const t = fold(text);
+  if (/(falar|conversar|atendimento) com (um |uma |o |a )?(atendente|pessoa|humano|consultor|consultora|alguem)/.test(t)) return 'pedido_do_cliente';
+  if (/\b(quero|vou|bora|pode|posso|desejo|gostaria de|como (eu )?(faco|fazer) (pra|para)) (me |a )?(inscrever|matricular|fazer (a |minha )?(inscricao|matricula))|\bme (inscrever|matricular)\b|\b(fechar|boleto|pix)\b|\bpagar\b/.test(t)) return 'fechamento';
+  return null;
+}
+/** Se o cliente pediu para fechar ou falar com alguém, passa para humano mesmo que a IA esqueça. */
+export function applyIntent(decision: SdrDecision, intent: SdrMotivo | null): SdrDecision {
+  if (!intent || decision.handoff) return decision;
+  return { ...decision, handoff: true, motivo: intent, reply: closeForHandoff(decision.reply) };
+}
+
 /** Bloco que o CRM monta antes de chamar a IA. */
-export function sdrContext(state: SdrState, history: Array<{ fromMe: boolean; text?: string }>, courses: CourseLike[]): { text: string; categoria: SdrCategoria } {
+export function sdrContext(state: SdrState, history: Array<{ fromMe: boolean; text?: string }>, courses: CourseLike[]): { text: string; categoria: SdrCategoria; intent: SdrMotivo | null } {
   // A opção do menu manda; sem opção, vale o que a conversa já definiu.
   const fromTopic = categoryOfTopic(state.menuTopic);
   const categoria = fromTopic !== 'indefinida' ? fromTopic : state.categoria;
@@ -191,7 +224,10 @@ export function sdrContext(state: SdrState, history: Array<{ fromMe: boolean; te
   const sameCat = courses.filter(c => c.active !== false && (categoria === 'indefinida' || categoryOfType(c.type) === categoria));
   if (sameCat.length) lines.push(`- Cursos desta categoria: ${sameCat.map(c => c.name).join('; ')}.`);
   if (state.resumo) lines.push(`- O que já se sabe do cliente: ${state.resumo}`);
-  return { text: lines.join('\n'), categoria };
+  const intent = customerIntent(lastCustomer);
+  if (intent === 'fechamento') lines.push('- O CLIENTE QUER SE INSCREVER/FECHAR: envie o link de inscrição da base, diga a forma de ingresso se já souber (sem perguntar mais nada) e passe para humano com motivo "fechamento".');
+  if (intent === 'pedido_do_cliente') lines.push('- O CLIENTE PEDIU UMA PESSOA: avise que um consultor continua em instantes e passe para humano com motivo "pedido_do_cliente".');
+  return { text: lines.join('\n'), categoria, intent };
 }
 
 /** Guarda o que a IA descobriu para a próxima rodada. Com assunto do menu, a categoria é a do menu. */
@@ -218,10 +254,16 @@ export const INGRESSO_LABEL: Record<SdrIngresso, string> = {
 };
 
 /** Chama a IA e lê a resposta; se vier fora do formato, tenta mais uma vez antes de desistir. */
-export async function askSdr(service: { sdr(messages: AiMessage[], context?: string): Promise<string> }, messages: AiMessage[], context: string): Promise<{ decision: SdrDecision | null; raw: string }> {
+export async function askSdr(service: { sdr(messages: AiMessage[], context?: string): Promise<string> }, messages: AiMessage[], context: string, retryDelayMs = 3000): Promise<{ decision: SdrDecision | null; raw: string }> {
   let raw = '';
   for (let attempt = 0; attempt < 2; attempt++) {
-    raw = await service.sdr(messages, context);
+    try { raw = await service.sdr(messages, context); }
+    catch (error) {
+      // Instabilidade ou limite por minuto do provedor: espera um pouco e tenta uma vez mais.
+      if (attempt === 1) throw error;
+      await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+      continue;
+    }
     const decision = parseSdrOutput(raw);
     if (decision) return { decision, raw };
   }
