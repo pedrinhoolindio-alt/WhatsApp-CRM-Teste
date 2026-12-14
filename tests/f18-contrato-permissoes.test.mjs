@@ -26,8 +26,9 @@ const mine = actor => ({ assignedTo: actor.id, status: 'in_progress' });
 const OTHERS = { assignedTo: 'u-outro', status: 'in_progress' };
 
 describe('catálogo e cadastro de permissões', () => {
-  test('o catálogo tem as 10 caixas do ADR-002, todas com texto', () => {
-    assert.equal(PERMISSIONS.length, 12);
+  test('o catálogo tem as caixas do ADR-002, todas com texto (sem relatórios: só admin, revisão 6)', () => {
+    assert.equal(PERMISSIONS.length, 11);
+    assert.ok(!PERMISSIONS.includes('reports.view'));
     for (const p of PERMISSIONS) assert.ok(PERMISSION_LABELS[p], p);
     assert.deepEqual(Object.keys(PERMISSION_LABELS).sort(), [...PERMISSIONS].sort());
   });
@@ -39,12 +40,12 @@ describe('catálogo e cadastro de permissões', () => {
   });
 
   test('normaliza: remove repetição e segue a ordem do catálogo', () => {
-    assert.deepEqual(normalizePermissions(['reports.view', 'queue.view', 'reports.view']), ['queue.view', 'reports.view']);
+    assert.deepEqual(normalizePermissions(['alerts.view_all', 'queue.view', 'alerts.view_all']), ['queue.view', 'alerts.view_all']);
     assert.deepEqual(normalizePermissions([]), []);
   });
 
   test('recusa código desconhecido, valor que não é texto e lista inválida', () => {
-    for (const bad of [['admin'], ['queue.*'], [1], [null], ['QUEUE.VIEW']]) {
+    for (const bad of [['admin'], ['queue.*'], [1], [null], ['QUEUE.VIEW'], ['reports.view']]) {
       assert.throws(() => normalizePermissions(bad), InvalidPermissionsError, JSON.stringify(bad));
     }
     for (const bad of [undefined, null, 'queue.view', { 'queue.view': true }]) {
@@ -69,7 +70,7 @@ describe('catálogo e cadastro de permissões', () => {
   test('userActor valida as caixas da conta', () => {
     assert.throws(() => userActor('x', ['queue.claim']), InvalidPermissionsError);
     assert.ok(has(atendente, 'queue.view'));
-    assert.ok(!has(atendente, 'reports.view'));
+    assert.throws(() => userActor('x', ['reports.view']), InvalidPermissionsError);
   });
 });
 
@@ -192,7 +193,10 @@ describe('ações sobre conversas', () => {
     assert.equal(canEditContact(atendente), false);
     assert.ok(canEditContact(supervisor));
     assert.equal(canViewReports(atendente), false);
-    assert.ok(canViewReports(userActor('r', ['reports.view'])));
+    // Revisão 6 (14/12/2026): relatórios só do administrador geral, nem o Supervisor com todas as caixas.
+    assert.equal(canViewReports(supervisor), false);
+    assert.equal(canViewReports(userActor('s', [...PERMISSIONS])), false);
+    assert.ok(canViewReports({ kind: 'admin', id: 'owner' }));
   });
 
   test('alertas: os das próprias conversas; todos só com alerts.view_all', () => {

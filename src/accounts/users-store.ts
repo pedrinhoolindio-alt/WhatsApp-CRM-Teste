@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import { randomBytes, randomInt } from 'node:crypto';
 import { hashOwnerPassword, parseOwnerPasswordHash, verifyOwnerPassword } from '../owner-credentials.js';
-import { normalizePermissions, type Permission } from '../domain/access-contract.js';
+import { normalizePermissions, RETIRED_PERMISSIONS, type Permission } from '../domain/access-contract.js';
 import { readJsonStore, writeJsonAtomically, LocalStoreReadError } from '../crm/stores.js';
 import { assertStrongPassword } from './password-policy.js';
 
@@ -97,8 +97,12 @@ function validStoredUser(value: any): StoredUser | null {
   try {
     if (normalizeEmail(value.email) !== value.email) return null;
     if (normalizeName(value.name) !== value.name) return null;
-    const permissions = normalizePermissions(value.permissions);
-    if (permissions.join(',') !== value.permissions.join(',')) return null;
+    if (!Array.isArray(value.permissions)) return null;
+    // Caixa retirada do catálogo (ex.: reports.view) é descartada, não invalida o arquivo.
+    const kept = value.permissions.filter((code: unknown) => !RETIRED_PERMISSIONS.includes(code as string));
+    const permissions = normalizePermissions(kept);
+    if (permissions.join(',') !== kept.join(',')) return null;
+    value = { ...value, permissions };
   } catch {
     return null;
   }

@@ -75,7 +75,7 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | GET | /api/conversations/:id/photo | sessão; foto só com acesso completo à conversa, senão `url: null` | server.ts |
 | GET | /api/admin/welcome | admin (mensagem automática fora do expediente) | server.ts |
 | PUT | /api/admin/welcome | admin; texto limitado no servidor; auditada | server.ts |
-| GET | /api/reports/heatmap | sessão; `reports.view`, senão 403 | server.ts |
+| GET | /api/reports/heatmap | sessão; só o administrador geral, senão 403 (ADR-002 revisão 6) | server.ts |
 | GET | /api/sla/clocks | sessão; todos com `alerts.view_all` ou admin, demais só conversas com acesso completo | server.ts |
 | POST | /api/conversations/:id/read | sessão; `canViewConversation`, senão 404 | src/crm/routes/contacts.ts |
 | GET | /api/deals | sessão; só os negócios visíveis (`canViewDeal`: os próprios, todos com `deals.view_all`) | src/crm/routes/deals.ts |
