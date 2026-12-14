@@ -1,7 +1,7 @@
 // F1.8 (ADR-002, PR 6a): tela de contas do administrador geral, em Configurações.
 // Cadastrar atendente, marcar caixas, redefinir senha, desativar/reativar, encerrar sessões e
 // zerar a espera de tentativas, sem terminal. Tudo passa por /api/admin/users (auditado).
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ACCOUNT_STATE_LABELS, ACTIONS_NEEDING_CONFIRMATION, accountRequest, accountState, successMessage, templateOf, togglePermission,
   type AccountAction, type AccountsCatalog, type AdminAccount
@@ -53,6 +53,16 @@ export function AccountsAdmin() {
   const [confirmCode, setConfirmCode] = useState('');
   const [temporary, setTemporary] = useState<{ name: string; email: string; password: string; hours: number } | null>(null);
   const [armedDeactivate, setArmedDeactivate] = useState('');
+  const confirmPanel = useRef<HTMLFormElement>(null);
+  const confirmInput = useRef<HTMLInputElement>(null);
+
+  // O painel de confirmação fica no topo da tela de contas; quem clicou em "Cadastrar" lá embaixo
+  // não o via e achava que nada tinha acontecido. Ao abrir, rola até ele e foca a senha.
+  useEffect(() => {
+    if (!pending) return;
+    confirmPanel.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    confirmInput.current?.focus({ preventScroll: true });
+  }, [pending]);
 
   async function load() {
     const result = await request('GET', '/api/admin/users');
@@ -117,11 +127,11 @@ export function AccountsAdmin() {
       </div>
     </div>}
 
-    {pending && <form style={{ ...box, borderColor: '#3b82f6' }} data-testid="confirm-panel" onSubmit={event => { event.preventDefault(); run(pending, { password: confirmPassword, code: confirmCode }); }}>
+    {pending && <form ref={confirmPanel} style={{ ...box, borderColor: '#3b82f6' }} data-testid="confirm-panel" onSubmit={event => { event.preventDefault(); run(pending, { password: confirmPassword, code: confirmCode }); }}>
       <b>Confirme que é você</b>
       <p>Para {pending.action === 'create' ? 'criar a conta' : pending.action === 'permissions' ? 'mudar as permissões' : pending.action === 'reactivate' ? 'reativar a conta' : pending.action === 'reset_password' ? 'gerar nova senha' : 'zerar a espera'}{pending.account ? ` de ${pending.account.name}` : pending.name ? ` de ${pending.name}` : ''}, digite a sua senha de administrador{codeRequired ? ' e o código do autenticador' : ''}.</p>
       <div style={row}>
-        <input style={{ ...input, maxWidth: 260 }} type="password" autoComplete="current-password" placeholder="Sua senha" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} required />
+        <input ref={confirmInput} style={{ ...input, maxWidth: 260 }} type="password" autoComplete="current-password" placeholder="Sua senha" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} required />
         {codeRequired && <input style={{ ...input, maxWidth: 160 }} inputMode="numeric" autoComplete="one-time-code" placeholder="Código" value={confirmCode} onChange={e => setConfirmCode(e.target.value)} required />}
         <button type="submit" className="tag-add" disabled={busy}>Confirmar</button>
         <button type="button" className="tag-add" disabled={busy} onClick={() => { setPending(null); setConfirmPassword(''); setConfirmCode(''); setError(''); }}>Cancelar</button>
