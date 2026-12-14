@@ -1,6 +1,7 @@
 import type { AiConfig } from './config.js';
 import type { AiCompletionRequest, AiMessage, AiProvider, CopilotInput, CopilotSuggestion } from './contracts.js';
 import { COPILOT_SYSTEM_INSTRUCTION, REPORT_ANALYST_INSTRUCTION } from './prompt.js';
+import { polishCopilotText, readConversation, readingForPrompt } from './conversation-reading.js';
 
 export class AiDisabledError extends Error {
   constructor() {
@@ -65,15 +66,17 @@ export function createCopilotService(input: {
       }
 
       const messages = normalizeMessages(conversation.messages);
+      const base = input.knowledge?.().trim();
+      const parts = [COPILOT_SYSTEM_INSTRUCTION];
+      if (base) parts.push(`BASE DE CONHECIMENTO DO NEGÓCIO (informações oficiais e confiáveis, cadastradas pelo gestor; use-as para responder):\n${base}`);
+      // A leitura vem por último: é o que o modelo deve ter mais "fresco" ao escrever.
+      parts.push(readingForPrompt(readConversation(messages), { hasKnowledge: Boolean(base) }));
       const request: AiCompletionRequest = {
-        systemInstruction: (() => {
-          const base = input.knowledge?.().trim();
-          return base
-            ? `${COPILOT_SYSTEM_INSTRUCTION}\n\nBASE DE CONHECIMENTO DO NEGÓCIO (informações oficiais e confiáveis, cadastradas pelo gestor; use-as para responder):\n${base}`
-            : COPILOT_SYSTEM_INSTRUCTION;
-        })(),
+        systemInstruction: parts.join('\n\n'),
         messages,
-        maxOutputTokens: 800
+        maxOutputTokens: 800,
+        // Um pouco mais solto que o padrão para variar o jeito de escrever entre sugestões.
+        temperature: 0.5
       };
 
       for (const provider of candidates()) {
@@ -82,7 +85,7 @@ export function createCopilotService(input: {
           const text = await provider.generate(request, signal);
           if (!text.trim()) continue;
           return {
-            text: text.trim().slice(0, 4000),
+            text: polishCopilotText(text.trim()).slice(0, 4000),
             provider: provider.name,
             model: provider.model,
             createdAt: now().toISOString()
