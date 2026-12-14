@@ -36,8 +36,10 @@ import { readyHandler, healthDetailsHandler } from './src/ops/health.js';
 import { auditMediaStore, describeMediaAudit, unreferencedMedia, ensureMediaDirPrivate, type MediaAuditReport } from './src/crm/media-integrity.js';
 import { createOutgoingMediaRegistry } from './src/crm/outgoing-media.js';
 import { createConversationAliases } from './src/whatsapp/conversation-identity.js';
-import { acquireSessionLock, SessionLockedError, SESSION_LOCK_HEARTBEAT_MS, type SessionLock } from './src/whatsapp/session-lock.js';
-import { readReconnectDelays, decideAfterClose, type ReconnectStopReason } from './src/whatsapp/reconnect.js';
+import { SessionLockedError, SESSION_LOCK_HEARTBEAT_MS } from './src/whatsapp/session-lock.js';
+import { readReconnectDelays } from './src/whatsapp/reconnect.js';
+import { createLineSession, type LineSession } from './src/whatsapp/line-session.js';
+import { LinesStore, lineAuthDir, cleanLineName, DEFAULT_LINE_ID, MAX_LINES, type WhatsAppLine } from './src/whatsapp/lines.js';
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import { formatTime, isOwnChat, toPublicMediaAttachment } from './src/whatsapp/messages.js';
@@ -170,105 +172,12 @@ const AUTH_DIR = process.env.WHATSAPP_AUTH_DIR || path.join(__dirname, '.baileys
   for (const dir of [dataDir, process.env.CRM_MEDIA_DIR || path.join(dataDir, 'media'), AUTH_DIR]) restrictTree(dir);
 }
 
-let sock: ReturnType<typeof makeWASocket> | null = null;
-let isConnected = false;
-let isStarting = false;
-let latestQr = '';
-let reconnecting = false;
-
-// F1.7: trava da sessão do WhatsApp (src/whatsapp/session-lock.ts): um processo por sessão.
-let sessionLock: SessionLock | null = null;
-let sessionLockHeartbeat: ReturnType<typeof setInterval> | null = null;
-
+// Sessões do WhatsApp: uma por número (src/whatsapp/line-session.ts), criadas mais abaixo.
+const RECONNECT_DELAYS_MS = readReconnectDelays(process.env.WHATSAPP_RECONNECT_DELAYS_MS);
 const SESSION_LOCK_RENEW_MS = (() => {
   const value = Number(process.env.WHATSAPP_SESSION_LOCK_HEARTBEAT_MS);
   return Number.isInteger(value) && value >= 50 && value <= SESSION_LOCK_HEARTBEAT_MS ? value : SESSION_LOCK_HEARTBEAT_MS;
 })();
-
-function holdSessionLock() {
-  // Reentrante pela própria aquisição (token), não pelo pid: socket recriado após 515 reaproveita.
-  if (sessionLock?.heartbeat()) return;
-  if (sessionLock) {
-    // Perdeu a trava (outra instância assumiu): encerra o que restou e não segue sem trava.
-    onSessionLockLost();
-    throw new SessionLockedError({});
-  }
-  sessionLock = acquireSessionLock({ lockFile: path.resolve(AUTH_DIR) + '.lock' });
-  sessionLockHeartbeat = setInterval(() => {
-    // Renovação conferida pelo token: se a trava passou para outra instância, não a renova.
-    if (sessionLock && !sessionLock.heartbeat()) onSessionLockLost();
-  }, SESSION_LOCK_RENEW_MS);
-  sessionLockHeartbeat.unref();
-}
-
-/**
- * A trava passou para outra instância (ex.: este processo ficou suspenso mais que o prazo de
- * renovação). Estado terminal para a conexão atual: invalida inicializações e eventos antigos,
- * cancela reconexões, fecha o socket sem logout (credenciais ficam) e não tenta de novo sozinho.
- * Só "Conectar" pelo administrador volta a tentar, e precisa adquirir a trava outra vez.
- */
-function onSessionLockLost() {
-  dropSessionLock('lost');
-  manualStop = true;
-  startGeneration++;
-  cancelReconnect();
-  reconnectAttempts = 0;
-  reconnectInfo = { stopped: 'lock_lost' };
-  const current = sock;
-  sock = null;
-  isConnected = false;
-  isStarting = false;
-  latestQr = '';
-  if (current) {
-    for (const event of ['connection.update', 'creds.update', 'messages.upsert', 'contacts.upsert', 'contacts.update'] as const) {
-      try { current.ev.removeAllListeners(event); } catch { /* segue para o end */ }
-    }
-    try { current.end(undefined); } catch (error) { console.error('[Baileys][trava] Falha ao encerrar o socket antigo:', error); }
-  }
-  lastConnectionDiagnosis = { timestamp: new Date().toISOString(), connection: 'close', error: 'session_lock_lost' };
-  emitStatus();
-}
-
-function dropSessionLock(reason: 'lost' | 'released') {
-  if (sessionLockHeartbeat) clearInterval(sessionLockHeartbeat);
-  sessionLockHeartbeat = null;
-  if (reason === 'lost') console.error('[Baileys][trava] A trava da sessão passou para outra instância; a próxima conexão precisa adquiri-la de novo.');
-  sessionLock = null;
-}
-
-function releaseSessionLock() {
-  // Só libera se esta aquisição (token) ainda for a dona: nunca apaga a trava de outra instância.
-  sessionLock?.release();
-  dropSessionLock('released');
-}
-process.once('exit', releaseSessionLock);
-// F1.7: reconexão automática depois de uma queda de uma sessão já pareada (src/whatsapp/reconnect.ts).
-const RECONNECT_DELAYS_MS = readReconnectDelays(process.env.WHATSAPP_RECONNECT_DELAYS_MS);
-let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-let reconnectAttempts = 0;
-let manualStop = false;
-// F1.7: cada "Desconectar" invalida as inicializações em andamento. Um startWhatsApp que
-// começou antes confere a geração depois de cada espera e desiste sem publicar socket.
-let startGeneration = 0;
-
-class StartCancelledError extends Error {
-  constructor() { super('Inicialização do WhatsApp cancelada pelo administrador.'); this.name = 'StartCancelledError'; }
-}
-let reconnectInfo: { attempt: number; nextAt: string } | { stopped: ReconnectStopReason } | null = null;
-
-// Recriação única do socket após o 515 (restartRequired), também cancelável.
-let restartTimer: ReturnType<typeof setTimeout> | null = null;
-
-/** Cancela qualquer nova tentativa agendada: reconexão automática e recriação após 515. */
-function cancelReconnect() {
-  if (reconnectTimer) clearTimeout(reconnectTimer);
-  reconnectTimer = null;
-  if (restartTimer) clearTimeout(restartTimer);
-  restartTimer = null;
-  reconnecting = false;
-}
-let lastConnectionDiagnosis: Record<string, any> | null = null;
-let saveCredsQueue: Promise<void> = Promise.resolve();
 
 const conversations = new Map<string, StoredConversation>();
 const ASSIGNMENTS_FILE = path.join(process.env.CRM_DATA_DIR || path.join(__dirname, 'data'), 'conversation-assignments.json');
@@ -546,15 +455,18 @@ function applyRestoredHistory(result: RestoreResult) {
   return applied;
 }
 
+function whatsappSummary() {
+  const states = [...lineSessions.values()].map(session => session.state());
+  const connected = states.some(state => state.connected);
+  const connecting = !connected && states.some(state => state.connecting);
+  return { connected, connecting, status: connected ? 'connected' : connecting ? 'connecting' : 'disconnected' };
+}
 function emitStatus() {
-  io.emit('whatsapp:status', {
-    connected: isConnected,
-    connecting: isStarting,
-    status: isConnected ? 'connected' : isStarting ? 'connecting' : 'disconnected'
-  });
+  io.emit('whatsapp:status', whatsappSummary());
+  emitAdminEvent('whatsapp:lines', publicLines());
 }
 
-const resolveRecipientJidFromPhone = createRecipientResolver({ socket: () => sock, connected: () => isConnected });
+const resolveRecipientJidFromPhone = createRecipientResolver({ socket: () => anyConnectedSocket(), connected: () => anyConnectedSocket() !== null });
 
 let liveCopilot: ReturnType<typeof createLiveCopilot> | null = null;
 const { processIncomingMessage } = createIncomingHandlers({
@@ -599,100 +511,24 @@ async function getBaileysVersion(): Promise<[number, number, number]> {
   }
 }
 
-function cleanupSocket(target: ReturnType<typeof makeWASocket> | null) {
-  if (!target) return;
-  try {
-    target.ev.removeAllListeners('connection.update');
-    target.ev.removeAllListeners('creds.update');
-    target.ev.removeAllListeners('messages.upsert');
-    target.ev.removeAllListeners('contacts.upsert');
-    target.ev.removeAllListeners('contacts.update');
-    target.end(undefined);
-  } catch {}
-}
+// Vários números de WhatsApp (src/whatsapp/lines.ts): cada número tem a própria sessão, liga e
+// desliga sozinho. Sem data/whatsapp-lines.json existe só o "principal", com a pasta de sempre.
+const linesStore = new LinesStore(path.join(DATA_DIR, 'whatsapp-lines.json'));
+const lineSessions = new Map<string, LineSession>();
 
-/** Decide e agenda (ou não) uma nova tentativa depois que a conexão fechou. */
-function handleCloseForReconnect(statusCode: number | undefined, paired: boolean) {
-  const decision = decideAfterClose({ statusCode, paired, manualStop, attemptsSoFar: reconnectAttempts, delays: RECONNECT_DELAYS_MS });
-  if (decision.action === 'stop') {
-    reconnectInfo = { stopped: decision.reason };
-    if (decision.reason !== 'manual') console.warn('[Baileys][reconexão] Sem nova tentativa automática:', decision.reason);
-    return;
-  }
-  reconnectAttempts = decision.attempt;
-  reconnectInfo = { attempt: decision.attempt, nextAt: new Date(Date.now() + decision.delayMs).toISOString() };
-  console.log('[Baileys][reconexão] Nova tentativa agendada:', { attempt: decision.attempt, delayMs: decision.delayMs });
-  cancelReconnect();
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null;
-    if (manualStop || sock || isStarting) return;
-    startWhatsApp().catch(error => {
-      console.error('[Baileys][reconexão] Falha ao reconectar:', sanitizeExternalError(error instanceof Error ? error.message : String(error)));
-      handleCloseForReconnect(undefined, true);
-    });
-  }, decision.delayMs);
-}
-
-async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean }> {
-  // Homologação isolada: não adquire sessão, não lê credenciais e nunca conecta ao WhatsApp.
-  if (!canStartWhatsApp(process.env)) {
-    return { status: 'WhatsApp bloqueado no modo de homologação.' };
-  }
-  if (sock || isStarting) {
-    if (latestQr) {
-      emitAdminEvent('whatsapp:qr', latestQr);
-      return { status: 'Leia o QR Code', qrGenerated: true };
-    }
-    return { status: isConnected ? 'Conectado' : 'Conexão já iniciada.' };
-  }
-
-  isStarting = true;
-  emitStatus();
-  const generation = startGeneration;
-  const ensureCurrent = () => { if (generation !== startGeneration) throw new StartCancelledError(); };
-
-  try {
-    // F1.7: antes de tocar nas credenciais, garante que nenhum outro processo usa a sessão.
-    holdSessionLock();
-    await saveCredsQueue;
-    ensureCurrent();
-    fs.mkdirSync(AUTH_DIR, { recursive: true });
-    const credsFilePath = path.join(AUTH_DIR, 'creds.json');
-    const hadCredsFile = fs.existsSync(credsFilePath);
-
-    const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-    ensureCurrent();
-
-    // Persiste imediatamente creds.json quando gerado pela primeira vez para garantir que
-    // advSecretKey e signedIdentityKey nunca mudem ou se percam durante o fluxo de QR Code.
-    if (!hadCredsFile) {
-      saveCredsQueue = saveCredsQueue.then(() => saveCreds()).catch((err) => {
-        console.error('[Baileys][initCreds] Erro ao persistir creds.json inicial:', err);
-      });
-      await saveCredsQueue;
-    }
-
-    const version = await getBaileysVersion();
-    // Última espera antes de criar e publicar o socket.
-    ensureCurrent();
-
-    if (typeof makeWASocket !== 'function') {
-      throw new TypeError(
-        'A importação de @whiskeysockets/baileys não retornou makeWASocket como função. Confira a instalação das dependências.'
-      );
-    }
-
-    console.log('[Baileys] Iniciando makeWASocket:', {
-      version,
-      authDir: AUTH_DIR,
-      hadCredsFile,
-      registered: Boolean(state.creds.registered),
-      paired: Boolean(state.creds.me?.id)
-    });
-
-    const currentSocket = makeWASocket({
-      version,
-      auth: state,
+function lineSession(lineId: string): LineSession {
+  const existing = lineSessions.get(lineId);
+  if (existing) return existing;
+  const authDir = lineAuthDir(AUTH_DIR, lineId);
+  const session = createLineSession({
+    lineId,
+    authDir,
+    makeWASocket,
+    useMultiFileAuthState,
+    DisconnectReason: DisconnectReason as any,
+    getBaileysVersion,
+    qrToDataUrl: qr => QRCode.toDataURL(qr),
+    socketConfig: {
       logger: baileysLogger,
       printQRInTerminal: false,
       browser: ['Conversa CRM', 'Chrome', '1.0.0'],
@@ -703,225 +539,128 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       enableRecentMessageCache: true,
       enableAutoSessionRecreation: true,
       getMessage: async (key: any) => getCachedMessageForRetry(key)
-    });
-
-    sock = currentSocket;
-
-    // Tratamento de eventos de erro no WebSocket subjacente do Baileys
-    const rawWs = (currentSocket as any)?.ws;
-    if (rawWs && typeof rawWs.on === 'function') {
-      rawWs.on('error', (wsErr: Error) => {
-        console.warn('[Baileys][ws] Evento no WebSocket:', wsErr?.message || String(wsErr));
-      });
-    }
-
-    // F1.6: falha ao gravar contatos não pode derrubar o tratamento de eventos do Baileys;
-    // a memória já volta ao estado do disco em persistContacts.
-    const syncWhatsAppContacts = (items: any[]) => {
-      try {
-        syncContacts(items, { contacts, conversations, persistContacts, emitConversationEvent });
-      } catch (error) {
-        console.error('[CRM][contacts] Falha ao gravar contatos sincronizados do WhatsApp:', publicErrorMessage(error, 'erro de gravação'));
-      }
-    };
-
-    try {
-      clearOwnWhatsAppName(state.creds.me, { contacts, conversations, persistContacts, emitConversationEvent });
-    } catch (error) {
-      console.error('[CRM][contacts] Falha ao gravar limpeza do nome da própria conta:', publicErrorMessage(error, 'erro de gravação'));
-    }
-
-    currentSocket.ev.on('contacts.upsert', (items: any[]) => syncWhatsAppContacts(items));
-    currentSocket.ev.on('contacts.update', (items: any[]) => syncWhatsAppContacts(items));
-
-    currentSocket.ev.on('creds.update', () => {
-      saveCredsQueue = saveCredsQueue
-        .then(async () => {
-          await saveCreds();
-          console.log('[Baileys][creds.update] Credenciais salvas.');
-        })
-        .catch((credErr) => {
-          console.error('[Baileys][creds.update] Erro ao salvar credenciais:', credErr);
-        });
-    });
-
-    currentSocket.ev.on('connection.update', async (update) => {
-      const { connection, lastDisconnect, qr } = update;
-      const errObj = lastDisconnect?.error as any;
-      const statusCode = errObj?.output?.statusCode ?? errObj?.data?.statusCode ?? errObj?.statusCode;
-      const errorMessage = errObj?.message || errObj?.output?.payload?.message || '';
-
-      // F1.7: socket de uma geração anterior a um "Desconectar": não muda status nem agenda
-      // nada; no fechamento só limpa (e apaga a sessão se foi logout).
-      if (generation !== startGeneration) {
-        if (connection === 'close') {
-          cleanupSocket(currentSocket);
-          if (sock === currentSocket) sock = null;
-          if (statusCode === DisconnectReason.loggedOut) {
-            try { fs.rmSync(AUTH_DIR, { recursive: true, force: true }); } catch (error) { console.error('[Baileys] Não foi possível limpar as credenciais locais:', error); }
-          }
-        } else if (connection === 'open' || qr) {
-          // Abriu depois do "Desconectar": encerra sem publicar.
-          cleanupSocket(currentSocket);
-          if (sock === currentSocket) sock = null;
-        }
-        return;
-      }
-
-      const diag: Record<string, any> = {
-        timestamp: new Date().toISOString(),
-        connection: connection ?? null,
-        qrGenerated: Boolean(qr),
-        // S7: sem prefixos de chaves nem número do WhatsApp no diagnóstico e nos logs.
-        statusCode: statusCode ?? null,
-        disconnectReasonName: statusCode !== undefined ? DisconnectReason[statusCode] || 'UNKNOWN' : null
+    },
+    canStart: () => canStartWhatsApp(process.env),
+    reconnectDelays: RECONNECT_DELAYS_MS,
+    lockRenewMs: SESSION_LOCK_RENEW_MS,
+    onSocketCreated: (socket, state) => {
+      // F1.6: falha ao gravar contatos não pode derrubar o tratamento de eventos do Baileys.
+      const syncWhatsAppContacts = (items: any[]) => {
+        try { syncContacts(items, { contacts, conversations, persistContacts, emitConversationEvent }); }
+        catch (error) { console.error('[CRM][contacts] Falha ao gravar contatos sincronizados do WhatsApp:', publicErrorMessage(error, 'erro de gravação')); }
       };
-
-      if (errObj && statusCode !== DisconnectReason.restartRequired) {
-        diag.disconnectReason = sanitizeExternalError(errorMessage);
-        diag.lastDisconnectDate = lastDisconnect?.date ?? null;
-      }
-
-      lastConnectionDiagnosis = diag;
-      console.log('[Baileys][connection.update]', JSON.stringify(diag));
-
-      if (qr) {
-        try {
-          latestQr = await QRCode.toDataURL(qr);
-          isStarting = false;
-          console.log('[Baileys][QR] QR Code gerado com sucesso (DataURL length:', latestQr.length, ')');
-          emitAdminEvent('whatsapp:qr', latestQr); // o QR permite parear o número: só administradores
-          emitStatus();
-        } catch (qrErr) {
-          console.error('[Baileys][QR] Erro ao converter QR Code para DataURL:', qrErr);
-          emitAdminEvent('whatsapp:error', WHATSAPP_PUBLIC_ERRORS.qr);
-        }
-      }
-
-      if (connection === 'connecting') {
-        isStarting = true;
-        emitStatus();
-      }
-
-      if (connection === 'open') {
-        isConnected = true;
-        isStarting = false;
-        reconnecting = false;
-        latestQr = '';
-        // F1.7: conexão de volta zera a contagem de tentativas.
-        cancelReconnect();
-        reconnectAttempts = 0;
-        reconnectInfo = null;
-        console.log('[Baileys][connection.update] Conexão ABERTA com sucesso!');
-        // A conversa do número com ele mesmo ("Mensagem para mim") não é atendimento: tira do
-        // CRM a que tenha entrado antes desta regra. As mensagens continuam no celular.
-        for (const id of [...conversations.keys()]) {
-          if (!isOwnChat([id], currentSocket.user)) continue;
-          conversations.delete(id);
-          if (assignments.delete(id)) { try { saveAssignments(); } catch { console.error('[CRM] Falha ao gravar a fila sem a conversa do próprio número.'); } }
-          io.emit('whatsapp:conversation-removed', { chatId: id });
-          console.log('[CRM] Conversa do próprio número retirada dos atendimentos.');
-        }
-        io.emit('whatsapp:connected');
-        emitStatus();
-      }
-
-      if (connection === 'close') {
-        await saveCredsQueue;
-
-        // Baileys exige recriar o socket uma única vez após o pareamento inicial (código 515).
-        if (statusCode === DisconnectReason.restartRequired && !reconnecting) {
-          console.log('[Baileys][connection.update] Código 515 (restartRequired) recebido após pareamento. Aguardando escrita de credenciais e reiniciando socket...');
-          cleanupSocket(currentSocket);
-          if (sock === currentSocket) sock = null;
-          isConnected = false;
-          isStarting = false;
-          reconnecting = true;
-          if (restartTimer) clearTimeout(restartTimer);
-          restartTimer = setTimeout(() => {
-            restartTimer = null;
-            reconnecting = false;
-            // Desistência se, nesse meio-tempo, houve "Desconectar" ou perda da trava.
-            if (manualStop || generation !== startGeneration) return;
-            startWhatsApp().catch((err) => {
-              console.error('[Baileys] Falha ao reiniciar sessão Baileys após pareamento:', err);
-              io.emit('whatsapp:error', publicWhatsAppError(err, WHATSAPP_PUBLIC_ERRORS.restart));
-            });
-          }, 500);
-          return;
-        }
-
-        cleanupSocket(currentSocket);
-        if (sock === currentSocket) sock = null;
-        isConnected = false;
-        isStarting = false;
-        latestQr = '';
-
-        if (statusCode === DisconnectReason.loggedOut) {
-          try {
-            fs.rmSync(AUTH_DIR, { recursive: true, force: true });
-            console.log('[Baileys] Sessão encerrada (loggedOut). Diretório .baileys_auth limpo.');
-          } catch (error) {
-            console.error('[Baileys] Não foi possível limpar as credenciais locais:', error);
-          }
-        }
-
-        const reasonDetail = [
-          statusCode !== undefined ? `statusCode=${statusCode} (${DisconnectReason[statusCode] || 'unknown'})` : null,
-          errorMessage ? `detalhe="${sanitizeExternalError(errorMessage)}"` : null
-        ]
-          .filter(Boolean)
-          .join(' | ');
-
-        const reason = reasonDetail
-          ? `Conexão fechada [${reasonDetail}]`
-          : 'Conexão fechada sem código de encerramento adicional.';
-
-        console.warn('[Baileys][connection.close] Encerrado:', reason);
-        // F1.7: queda recuperável de sessão pareada → nova tentativa com espera crescente.
-        handleCloseForReconnect(statusCode, Boolean(state.creds.me?.id));
-        io.emit('whatsapp:disconnected', reason);
-        emitStatus();
-      }
-    });
-
-    currentSocket.ev.on('messages.upsert', ({ messages, type }) => {
+      try { clearOwnWhatsAppName(state.creds.me, { contacts, conversations, persistContacts, emitConversationEvent }); }
+      catch (error) { console.error('[CRM][contacts] Falha ao gravar limpeza do nome da própria conta:', publicErrorMessage(error, 'erro de gravação')); }
+      socket.ev.on('contacts.upsert', (items: any[]) => syncWhatsAppContacts(items));
+      socket.ev.on('contacts.update', (items: any[]) => syncWhatsAppContacts(items));
+    },
+    onMessagesUpsert: (socket, { messages, type }) => {
       console.log('[WhatsApp][messages.upsert]', { type, count: messages?.length || 0 });
       // Preservar payloads originais antes dos filtros para permitir retry de descriptografia.
       for (const item of messages || []) cacheMessageForRetry(item);
       if (type !== 'notify' && type !== 'append') return;
-
       for (const item of messages || []) {
-        void processIncomingMessage(item, type, currentSocket).catch(error => {
+        void processIncomingMessage(item, type, socket, lineId).catch(error => {
           console.error('[WhatsApp][messages.upsert] Falha ao processar mensagem recebida:', error);
         });
       }
-    });
+    },
+    onMessagesUpdate: updates => handleMessageStatusUpdates(updates, { conversations, emitConversationEvent }),
+    onOpen: socket => {
+      // A conversa do número com ele mesmo ("Mensagem para mim") não é atendimento: tira do
+      // CRM a que tenha entrado antes desta regra. As mensagens continuam no celular.
+      for (const id of [...conversations.keys()]) {
+        if (!isOwnChat([id], socket.user)) continue;
+        conversations.delete(id);
+        if (assignments.delete(id)) { try { saveAssignments(); } catch { console.error('[CRM] Falha ao gravar a fila sem a conversa do próprio número.'); } }
+        io.emit('whatsapp:conversation-removed', { chatId: id });
+        console.log('[CRM] Conversa do próprio número retirada dos atendimentos.');
+      }
+      io.emit('whatsapp:connected');
+    },
+    onChange: () => emitStatus(),
+    onQr: qr => {
+      // O QR permite parear o número: só administradores.
+      emitAdminEvent('whatsapp:line-qr', { lineId, qr });
+      if (legacyLineId() === lineId) emitAdminEvent('whatsapp:qr', qr);
+    },
+    onError: text => emitAdminEvent('whatsapp:error', text),
+    onDisconnected: reason => { if (!whatsappSummary().connected) io.emit('whatsapp:disconnected', reason); }
+  });
+  lineSessions.set(lineId, session);
+  return session;
+}
+for (const line of linesStore.list()) lineSession(line.id);
+process.once('exit', () => { for (const session of lineSessions.values()) session.releaseLock(); });
 
-    currentSocket.ev.on('messages.update', (updates) => {
-      handleMessageStatusUpdates(updates, { conversations, emitConversationEvent });
-    });
-
-    return { status: 'Aguardando QR Code ou confirmação de sessão...' };
-  } catch (error) {
-    // Cancelada por "Desconectar": o estado já foi redefinido pela rota (e pode haver uma
-    // inicialização nova em andamento), então não mexe em nada.
-    if (error instanceof StartCancelledError) {
-      console.log('[Baileys][startWhatsApp]', error.message);
-      return { status: 'Conexão cancelada.' };
-    }
-    sock = null;
-    isStarting = false;
-    if (error instanceof SessionLockedError) {
-      // Diagnóstico para o administrador, sem pid nem nome do computador da outra instância.
-      lastConnectionDiagnosis = { timestamp: new Date().toISOString(), connection: null, error: 'session_locked' };
-      console.error('[Baileys][startWhatsApp]', error.message);
-    } else {
-      console.error('[Baileys][startWhatsApp] Erro fatal ao iniciar:', error);
-    }
-    emitStatus();
-    throw error;
+/** Número das rotas antigas (/api/whatsapp/connect etc.): o principal, ou o primeiro da lista. */
+function legacyLineId(): string | null {
+  return linesStore.get(DEFAULT_LINE_ID)?.id ?? linesStore.list()[0]?.id ?? null;
+}
+function firstConnectedSession(): LineSession | null {
+  for (const line of linesStore.list()) {
+    const session = lineSessions.get(line.id);
+    if (session?.connected() && session.socket()) return session;
   }
+  return null;
+}
+function anyConnectedSocket() { return firstConnectedSession()?.socket() ?? null; }
+
+/**
+ * Por qual número sai a resposta de uma conversa: o número em que o cliente falou por último.
+ * Conversa de antes dos vários números (ou cujo número foi removido) usa o primeiro ligado.
+ * Se o número da conversa está desligado, nada sai por outro número (o cliente estranharia).
+ */
+function lineForConversation(conversationId: string): { socket: any | null; lineId: string | null; offlineName?: string } {
+  const conversation = conversations.get(conversationId) ?? conversations.get(conversationAliases.get(conversationId) ?? '');
+  const own = conversation?.lineId ? linesStore.get(conversation.lineId) : undefined;
+  if (own) {
+    const session = lineSessions.get(own.id);
+    return session?.connected() && session.socket() ? { socket: session.socket(), lineId: own.id } : { socket: null, lineId: own.id, offlineName: own.name };
+  }
+  const first = firstConnectedSession();
+  return first ? { socket: first.socket(), lineId: first.id } : { socket: null, lineId: null };
+}
+function lineUnavailableMessage(conversationId: string): string {
+  const target = lineForConversation(conversationId);
+  return target.offlineName
+    ? `O número "${target.offlineName}", por onde esta conversa chegou, está desligado. Ligue-o em Configurações > WhatsApp.`
+    : 'WhatsApp não está conectado.';
+}
+
+/** Acesso ao WhatsApp para as rotas: sem conversa, qualquer número ligado; com conversa, o dela. */
+const whatsappAccess = {
+  socket: (conversationId?: string) => conversationId ? lineForConversation(conversationId).socket : anyConnectedSocket(),
+  connected: (conversationId?: string) => (conversationId ? lineForConversation(conversationId).socket : anyConnectedSocket()) !== null,
+  unavailableMessage: lineUnavailableMessage,
+  /** Número escolhido para iniciar uma conversa (ativo): o pedido, se ligado; senão o primeiro ligado. */
+  startLine: (lineId?: string) => {
+    if (lineId) {
+      const session = linesStore.get(lineId) ? lineSessions.get(lineId) : undefined;
+      return session?.connected() && session.socket() ? { lineId, socket: session.socket() } : null;
+    }
+    const first = firstConnectedSession();
+    return first ? { lineId: first.id, socket: first.socket() } : null;
+  }
+};
+
+function lineStatusText(state: ReturnType<LineSession['state']>, enabled: boolean) {
+  if (state.connected) return 'connected';
+  if (state.hasQr) return 'qr';
+  if (state.connecting) return 'connecting';
+  if (!enabled) return 'off';
+  return 'disconnected';
+}
+/** Lista para o administrador: nome, número, estado e QR pendente. */
+function publicLines() {
+  return linesStore.list().map(line => {
+    const state = lineSession(line.id).state();
+    return {
+      id: line.id, name: line.name, companyId: line.companyId, enabled: line.enabled,
+      phone: state.phone, status: lineStatusText(state, line.enabled), qr: state.qr || null,
+      reconnect: state.reconnect, diagnosisError: state.lastConnectionDiagnosis?.error ?? null
+    };
+  });
 }
 
 app.get('/api/storage/status', storageStatusHandler(storage, currentUser, () => restoreStatus, () => mediaAudit));
@@ -933,40 +672,43 @@ app.get('/api/health', (_req, res) => {
 });
 // F1.7 (src/ops/health.ts): prontidão pública só com { ready }; detalhe por parte só para admin.
 app.get('/api/health/ready', readyHandler(() => restoreStatus));
-app.get('/api/health/details', healthDetailsHandler(() => ({
-  uptimeMs: process.uptime() * 1000,
-  memoryRssBytes: process.memoryUsage().rss,
-  restore: restoreStatus,
-  mirror: storage.mirror ? storage.mirror.status() : null,
-  media: mediaAudit,
-  whatsapp: { connected: isConnected, connecting: isStarting, hasQr: Boolean(latestQr), reconnect: reconnectInfo, diagnosisError: lastConnectionDiagnosis?.error ?? null },
-  audit: auditLog.status()
-}), currentUser));
+app.get('/api/health/details', healthDetailsHandler(() => {
+  const legacy = legacyLineId();
+  const state = legacy ? lineSession(legacy).state() : null;
+  return {
+    uptimeMs: process.uptime() * 1000,
+    memoryRssBytes: process.memoryUsage().rss,
+    restore: restoreStatus,
+    mirror: storage.mirror ? storage.mirror.status() : null,
+    media: mediaAudit,
+    whatsapp: { connected: Boolean(state?.connected), connecting: Boolean(state?.connecting), hasQr: Boolean(state?.hasQr), reconnect: state?.reconnect ?? null, diagnosisError: state?.lastConnectionDiagnosis?.error ?? null,
+      lines: publicLines().map(({ qr: _qr, phone: _phone, ...rest }) => rest) },
+    audit: auditLog.status()
+  };
+}, currentUser));
 
-app.get('/api/whatsapp/status', whatsappStatusHandler(() => ({
-  connected: isConnected,
-  connecting: isStarting,
-  hasQr: Boolean(latestQr),
-  socketAvailable: typeof makeWASocket === 'function',
-  lastConnectionDiagnosis,
-  reconnect: reconnectInfo
-}), currentUser));
+app.get('/api/whatsapp/status', whatsappStatusHandler(() => {
+  const legacy = legacyLineId();
+  const state = legacy ? lineSession(legacy).state() : null;
+  return {
+    connected: Boolean(state?.connected),
+    connecting: Boolean(state?.connecting),
+    hasQr: Boolean(state?.hasQr),
+    socketAvailable: typeof makeWASocket === 'function',
+    lastConnectionDiagnosis: state?.lastConnectionDiagnosis ?? null,
+    reconnect: state?.reconnect ?? null
+  };
+}, currentUser));
 
-app.post('/api/whatsapp/connect', async (req, res) => {
-  if (currentUser(req).role !== 'admin') {
-    auditDenied(auditLog, currentUser(req), 'whatsapp.connect', { type: 'whatsapp', id: 'session' });
-    return res.status(403).json({ error: 'Somente o administrador pode conectar o WhatsApp.' });
-  }
-  // F1.8 (PR 5): intenção gravada antes de mexer na sessão; sem ela, 503 e nada muda.
-  const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.connect', target: { type: 'whatsapp', id: 'session' } });
+/** Liga (conecta) um número; responde como a rota antiga de conectar. */
+async function connectLine(req: express.Request, res: express.Response, lineId: string, action: 'whatsapp.connect' | 'whatsapp.line_on') {
+  const step = beginAudit(auditLog, res, currentUser(req), { action, target: { type: 'whatsapp', id: action === 'whatsapp.connect' ? 'session' : lineId } });
   if (!step) return;
-  // F1.7: pedido do administrador cancela a espera e zera as tentativas automáticas.
-  manualStop = false;
-  cancelReconnect();
-  reconnectAttempts = 0;
   try {
-    const result = await startWhatsApp();
+    if (linesStore.get(lineId)?.enabled === false) linesStore.update(lineId, { enabled: true });
+    const result = await lineSession(lineId).connect();
     step.ok();
+    emitStatus();
     res.json(result);
   } catch (error) {
     step.error(error instanceof SessionLockedError ? 'session_locked' : 'start_failed');
@@ -976,6 +718,16 @@ app.post('/api/whatsapp/connect', async (req, res) => {
     // F1.7: sessão em uso por outra instância é conflito, não falha do servidor.
     res.status(error instanceof SessionLockedError ? 409 : 500).json({ error: message });
   }
+}
+
+app.post('/api/whatsapp/connect', async (req, res) => {
+  if (currentUser(req).role !== 'admin') {
+    auditDenied(auditLog, currentUser(req), 'whatsapp.connect', { type: 'whatsapp', id: 'session' });
+    return res.status(403).json({ error: 'Somente o administrador pode conectar o WhatsApp.' });
+  }
+  const lineId = legacyLineId();
+  if (!lineId) return res.status(409).json({ error: 'Cadastre um número em Configurações > WhatsApp.' });
+  return connectLine(req, res, lineId, 'whatsapp.connect');
 });
 
 app.post('/api/whatsapp/disconnect', async (req, res) => {
@@ -985,37 +737,107 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
   }
   const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.disconnect', target: { type: 'whatsapp', id: 'session' } });
   if (!step) return;
-  const current = sock;
-  sock = null;
-  isConnected = false;
-  isStarting = false;
-  latestQr = '';
-  // F1.7: desconexão pedida pelo administrador nunca é seguida de reconexão automática e
-  // invalida qualquer inicialização em andamento.
-  manualStop = true;
-  startGeneration++;
-  cancelReconnect();
-  reconnectAttempts = 0;
-  reconnectInfo = { stopped: 'manual' };
-
-  let logoutFailed = false;
-  try {
-    if (current) {
-      await current.logout();
-      current.end(undefined);
-    }
-  } catch (error) {
-    console.error('Erro ao desconectar:', error);
-    logoutFailed = true;
-  }
-
-  // F1.7: sessão encerrada pelo administrador libera a trava para outra instância.
-  releaseSessionLock();
-  io.emit('whatsapp:disconnected', '');
+  const lineId = legacyLineId();
+  // F1.7: desconexão pedida pelo administrador nunca é seguida de reconexão automática,
+  // invalida qualquer inicialização em andamento e libera a trava para outra instância.
+  const { logoutFailed } = lineId ? await lineSession(lineId).logout() : { logoutFailed: false };
+  if (!whatsappSummary().connected) io.emit('whatsapp:disconnected', '');
   emitStatus();
   // A sessão local é encerrada de qualquer jeito; o resultado registra se o logout no WhatsApp falhou.
   if (logoutFailed) step.error('logout_failed'); else step.ok();
   res.json({ ok: true });
+});
+
+// Gestão dos números (Configurações > WhatsApp), só do administrador.
+function requireLineAdmin(req: express.Request, res: express.Response, action: string): boolean {
+  if (currentUser(req)?.role === 'admin') return true;
+  auditDenied(auditLog, currentUser(req), action as any, { type: 'whatsapp', id: String(req.params.id ?? 'lines') });
+  res.status(403).json({ error: 'Somente o administrador gerencia os números de WhatsApp.' });
+  return false;
+}
+app.get('/api/whatsapp/lines', (req, res) => {
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Somente o administrador vê os números de WhatsApp.' });
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ lines: publicLines(), max: MAX_LINES });
+});
+// Nomes dos números (sem telefone nem estado), para a tela mostrar por qual número a conversa chegou.
+app.get('/api/whatsapp/line-names', (req, res) => {
+  if (!currentUser(req)) return res.status(401).json({ error: 'Não autenticado.' });
+  return res.json({ lines: linesStore.list().map(line => ({ id: line.id, name: line.name })) });
+});
+app.post('/api/whatsapp/lines', async (req, res) => {
+  if (!requireLineAdmin(req, res, 'whatsapp.line_add')) return;
+  const name = cleanLineName(req.body?.name);
+  if (!name) return res.status(400).json({ error: 'Dê um nome ao número (ex.: Vendas, Suporte).' });
+  if (linesStore.list().length >= MAX_LINES) return res.status(409).json({ error: `O CRM aceita até ${MAX_LINES} números.` });
+  const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.line_add', target: { type: 'whatsapp', id: 'lines' } });
+  if (!step) return;
+  let line: WhatsAppLine;
+  try { line = linesStore.add(name); }
+  catch (error) { step.error('save_failed'); console.error('[WhatsApp][números] Falha ao gravar número novo:', error); return res.status(500).json({ error: 'Não foi possível salvar o número.' }); }
+  step.ok({ lineId: line.id });
+  // Número novo já começa a conexão: o QR aparece na tela para parear.
+  lineSession(line.id).connect().catch(error => console.error('[WhatsApp][números] Falha ao iniciar número novo:', publicErrorMessage(error, 'erro ao iniciar')));
+  emitStatus();
+  return res.status(201).json({ line: publicLines().find(item => item.id === line.id) });
+});
+app.patch('/api/whatsapp/lines/:id', (req, res) => {
+  if (!requireLineAdmin(req, res, 'whatsapp.line_update')) return;
+  const line = linesStore.get(String(req.params.id));
+  if (!line) return res.status(404).json({ error: 'Número não encontrado.' });
+  const name = cleanLineName(req.body?.name);
+  if (!name) return res.status(400).json({ error: 'Dê um nome ao número.' });
+  const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.line_update', target: { type: 'whatsapp', id: line.id } });
+  if (!step) return;
+  try { linesStore.update(line.id, { name }); }
+  catch (error) { step.error('save_failed'); console.error('[WhatsApp][números] Falha ao renomear:', error); return res.status(500).json({ error: 'Não foi possível salvar.' }); }
+  step.ok();
+  emitStatus();
+  return res.json({ line: publicLines().find(item => item.id === line.id) });
+});
+app.post('/api/whatsapp/lines/:id/on', async (req, res) => {
+  if (!requireLineAdmin(req, res, 'whatsapp.line_on')) return;
+  const line = linesStore.get(String(req.params.id));
+  if (!line) return res.status(404).json({ error: 'Número não encontrado.' });
+  return connectLine(req, res, line.id, 'whatsapp.line_on');
+});
+app.post('/api/whatsapp/lines/:id/off', (req, res) => {
+  if (!requireLineAdmin(req, res, 'whatsapp.line_off')) return;
+  const line = linesStore.get(String(req.params.id));
+  if (!line) return res.status(404).json({ error: 'Número não encontrado.' });
+  const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.line_off', target: { type: 'whatsapp', id: line.id } });
+  if (!step) return;
+  try { linesStore.update(line.id, { enabled: false }); }
+  catch (error) { step.error('save_failed'); console.error('[WhatsApp][números] Falha ao gravar desligamento:', error); return res.status(500).json({ error: 'Não foi possível salvar.' }); }
+  // Desligar não sai do WhatsApp: as credenciais ficam e "Ligar" volta sem QR.
+  lineSession(line.id).pause();
+  if (!whatsappSummary().connected) io.emit('whatsapp:disconnected', '');
+  step.ok();
+  emitStatus();
+  return res.json({ line: publicLines().find(item => item.id === line.id) });
+});
+app.delete('/api/whatsapp/lines/:id', async (req, res) => {
+  if (!requireLineAdmin(req, res, 'whatsapp.line_remove')) return;
+  const line = linesStore.get(String(req.params.id));
+  if (!line) return res.status(404).json({ error: 'Número não encontrado.' });
+  const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.line_remove', target: { type: 'whatsapp', id: line.id } });
+  if (!step) return;
+  const session = lineSession(line.id);
+  const { logoutFailed } = await session.logout();
+  try {
+    linesStore.remove(line.id);
+    lineSessions.delete(line.id);
+    // As credenciais saem do disco (o principal usa a pasta de sempre, que também é limpa).
+    fs.rmSync(session.authDir, { recursive: true, force: true });
+  } catch (error) {
+    step.error('save_failed');
+    console.error('[WhatsApp][números] Falha ao remover:', error);
+    return res.status(500).json({ error: 'Não foi possível remover o número.' });
+  }
+  if (!whatsappSummary().connected) io.emit('whatsapp:disconnected', '');
+  if (logoutFailed) step.error('logout_failed'); else step.ok();
+  emitStatus();
+  return res.json({ ok: true });
 });
 
 // F1.8 (ADR-002, PR 2b/3): contas dos usuários, geridas só pelo administrador geral. O
@@ -1067,7 +889,8 @@ async function answerMenu(conversationId: string, text: string) {
   if (decision.send) await sendAutomatic(conversationId, decision.send, 'menu');
 }
 async function sendAutomatic(conversationId: string, text: string, origin: 'menu' | 'ia-sdr') {
-  if (!sock || !isConnected) return false;
+  const sock = whatsappAccess.socket(conversationId);
+  if (!sock) return false;
   try {
     const sent = await sock.sendMessage(conversationId, { text });
     if (sent) cacheMessageForRetry(sent);
@@ -1135,7 +958,8 @@ async function runSdr(conversationId: string) {
 async function sendWelcome(conversationId: string, at: string, contactName?: string) {
   const menuOn = serviceMenu.enabled && menuSessions.has(conversationId);
   if ((!welcomeSettings.enabled || !welcomeSettings.text.trim()) && !menuOn) return;
-  if (!sock || !isConnected) return;
+  const sock = whatsappAccess.socket(conversationId);
+  if (!sock) return;
   // Só para conversa que acabou de chegar: histórico antigo sincronizado não recebe boas-vindas.
   if (Date.now() - Date.parse(at) > 10 * 60 * 1000) return;
   try {
@@ -1157,7 +981,8 @@ app.get('/api/conversations/:id/photo', async (req, res) => {
   if (!conversation || conversationAccess.access(user, conversation) !== 'full') return res.json({ url: null });
   const cached = profilePhotoCache.get(conversation.id);
   if (cached && Date.now() - cached.at < (cached.url ? 6 : 1) * 60 * 60 * 1000) return res.json({ url: cached.url });
-  if (!sock || !isConnected) return res.json({ url: cached?.url ?? null });
+  const sock = whatsappAccess.socket(conversation.id);
+  if (!sock) return res.json({ url: cached?.url ?? null });
   let url: string | null = null;
   try { url = (await Promise.race([sock.profilePictureUrl(conversation.id, 'image'), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 8000))])) || null; }
   catch { url = null; }
@@ -1176,7 +1001,8 @@ app.get('/api/conversations/:id/photo/image', async (req, res) => {
   const conversation = conversations.get(req.params.id) ?? conversations.get(conversationAliases.get(req.params.id) ?? '');
   if (!conversation || conversationAccess.access(user, conversation) !== 'full') return res.status(404).end();
   let url = profilePhotoCache.get(conversation.id)?.url ?? null;
-  if (!url && sock && isConnected) {
+  const sock = whatsappAccess.socket(conversation.id);
+  if (!url && sock) {
     try { url = (await Promise.race([sock.profilePictureUrl(conversation.id, 'image'), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 8000))])) || null; }
     catch { url = null; }
     profilePhotoCache.set(conversation.id, { url, at: Date.now() });
@@ -1373,7 +1199,6 @@ liveCopilot = createLiveCopilot({
 
 app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation, audit: auditLog }));
 
-const whatsappAccess = { socket: () => sock, connected: () => isConnected };
 app.use(contactRoutes({ whatsapp: whatsappAccess, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases, audit: auditLog, assignToStarter }));
 app.use(messageRoutes({ recordReply: (conversationId, at, actorId) => {
   const current = assignments.get(conversationId);
@@ -1500,13 +1325,14 @@ function broadcastSlaAlerts() {
   for (const client of io.sockets.sockets.values()) emitSlaAlerts(client);
 }
 io.on('connection', (socket) => {
-  socket.emit('whatsapp:status', {
-    connected: isConnected,
-    connecting: isStarting,
-    status: isConnected ? 'connected' : isStarting ? 'connecting' : 'disconnected'
-  });
+  socket.emit('whatsapp:status', whatsappSummary());
 
-  if (latestQr && socket.data.crmUser?.role === 'admin') socket.emit('whatsapp:qr', latestQr);
+  if (socket.data.crmUser?.role === 'admin') {
+    socket.emit('whatsapp:lines', publicLines());
+    const legacy = legacyLineId();
+    const legacyQr = legacy ? lineSession(legacy).state().qr : '';
+    if (legacyQr) socket.emit('whatsapp:qr', legacyQr);
+  }
   socket.emit('whatsapp:history', visibleConversations(socket.data.crmUser as CrmUser));
   emitSlaAlerts(socket);
   socket.on('disconnect', () => {
@@ -1562,18 +1388,17 @@ async function startServer() {
       liveCopilot?.dispose();
       storage.mirror?.stop();
     });
-    try {
-      const credsFile = path.join(AUTH_DIR, 'creds.json');
-      if (canResumeWhatsAppSession(process.env) && fs.existsSync(credsFile)) {
-        const saved = JSON.parse(fs.readFileSync(credsFile, 'utf-8'));
-        if (saved?.me?.id) {
-          console.log('[Baileys] Sessão pareada encontrada em .baileys_auth. Reconectando automaticamente...');
-          startWhatsApp().catch((err) => {
-            console.warn('[Baileys] Não foi possível retomar sessão automaticamente:', err?.message || err);
-          });
-        }
+    // Cada número ligado e já pareado volta sozinho; desligado fica parado até "Ligar".
+    if (canResumeWhatsAppSession(process.env)) {
+      for (const line of linesStore.list()) {
+        const session = lineSession(line.id);
+        if (!line.enabled || !session.hasPairedSession()) continue;
+        console.log(`[Baileys][${line.id}] Sessão pareada encontrada. Reconectando automaticamente...`);
+        session.start().catch((err) => {
+          console.warn(`[Baileys][${line.id}] Não foi possível retomar sessão automaticamente:`, err?.message || err);
+        });
       }
-    } catch {}
+    }
   });
 }
 

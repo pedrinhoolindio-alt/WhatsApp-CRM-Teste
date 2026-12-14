@@ -130,7 +130,8 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
     }
   }
 
-  async function processIncomingMessage(item: any, type: string, currentSocket: any): Promise<void> {
+  /** lineId: número do CRM que recebeu o evento (vários números); a conversa passa a responder por ele. */
+  async function processIncomingMessage(item: any, type: string, currentSocket: any, lineId?: string): Promise<void> {
     // F1.6: null só quando o horário falta ou é inválido; 0 é um horário válido.
     const timestampMs = messageTimestampMs(item?.messageTimestamp);
     const arrivedAt = Date.now();
@@ -244,7 +245,14 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
         conversation.lastMessage = mediaDescriptor ? '[' + mediaLabel + ']' : text;
         conversation.time = time;
         if (!message.fromMe) conversation.unread += 1;
+        if (lineId) {
+          message.lineId = lineId;
+          conversation.lineId = lineId;
+        }
         conversation.messages.push(message);
+        // Com vários números, a conversa já fica no mapa com o número antes das boas-vindas,
+        // para a mensagem automática sair pelo mesmo número em que o cliente escreveu.
+        if (lineId) conversations.set(chatId, conversation);
         // A primeira mensagem recebida inicia o relógio de espera. Mensagens seguintes não
         // reiniciam o TME; usamos o horário real do WhatsApp já normalizado.
         // Conversa nova entra na fila; conversa existente só volta para a fila se o atendimento

@@ -44,6 +44,12 @@ export const AUDIT_ACTIONS = [
   'messages.send_media',
   'whatsapp.connect',
   'whatsapp.disconnect',
+  // Vários números: cadastrar, renomear, ligar, desligar e remover (Configurações > WhatsApp).
+  'whatsapp.line_add',
+  'whatsapp.line_update',
+  'whatsapp.line_on',
+  'whatsapp.line_off',
+  'whatsapp.line_remove',
   'access.denied',
   // Consulta da auditoria por quem não é o administrador geral (só recusa).
   'audit.view',

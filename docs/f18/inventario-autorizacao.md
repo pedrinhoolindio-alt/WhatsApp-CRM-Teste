@@ -41,6 +41,13 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | GET | /api/whatsapp/status | sessão + admin | src/whatsapp/hardening.ts |
 | POST | /api/whatsapp/connect | sessão + admin | server.ts |
 | POST | /api/whatsapp/disconnect | sessão + admin | server.ts |
+| GET | /api/whatsapp/lines | sessão + admin | server.ts (vários números) |
+| POST | /api/whatsapp/lines | sessão + admin | server.ts |
+| PATCH | /api/whatsapp/lines/:id | sessão + admin | server.ts |
+| POST | /api/whatsapp/lines/:id/on | sessão + admin | server.ts |
+| POST | /api/whatsapp/lines/:id/off | sessão + admin | server.ts |
+| DELETE | /api/whatsapp/lines/:id | sessão + admin | server.ts |
+| GET | /api/whatsapp/line-names | sessão | server.ts (só id e nome dos números) |
 | GET | /api/users | sessão + `conversations.assign` (403 sem a caixa); id e nome do administrador geral e das contas ativas (PR 4) | server.ts |
 | POST | /api/users | sessão; sempre 410 | createUser |
 | GET | /api/conversations | sessão; filtra por `canViewConversation` | routes/conversations.ts |
@@ -101,6 +108,8 @@ O servidor **não recebe** eventos do cliente: só emite.
 | whatsapp:disconnected | todos | motivo (texto) |
 | whatsapp:error | todos (QR: só admin) | texto fixo, sem detalhe técnico (D5 corrigida) |
 | whatsapp:qr | só admin | QR de pareamento (sensível) |
+| whatsapp:line-qr | só admin | QR de pareamento de um número `{lineId, qr}` |
+| whatsapp:lines | só admin | números, telefone e estado de cada um |
 | whatsapp:history | cada socket, filtrado por usuário | conversas visíveis; na conexão e a cada mudança |
 | whatsapp:message | sockets que podem ver a conversa | mensagem |
 | whatsapp:message-updated | idem | atualização de mensagem |

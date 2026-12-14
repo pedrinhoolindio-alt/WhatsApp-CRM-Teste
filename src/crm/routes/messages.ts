@@ -110,6 +110,9 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
         auditDenied(audit, actor, 'messages.send_media', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
         return res.status(403).json({ error: 'Sua conta não pode responder nesta conversa.' });
       }
+      // Vários números: a resposta sai pelo número da conversa. Desligado = nada sai por outro.
+      const lineSocket = whatsapp.socket(linkedConversation.id);
+      if (!lineSocket) return res.status(409).json({ error: whatsapp.unavailableMessage?.(linkedConversation.id) ?? 'WhatsApp não está conectado.' });
       // F1.8 (PR 5): intenção gravada antes de tocar no disco ou no WhatsApp. Sem ela, 503.
       step = beginAudit(audit, res, actor, { action: 'messages.send_media', target: { type: 'conversation', id: linkedConversation.id }, conversationId: linkedConversation.id, details: { kind } });
       if (!step) return;
@@ -130,7 +133,7 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
       try {
         mediaFiles.set(id, stored);
         persistMediaIndex();
-        const sent = await whatsapp.socket()!.sendMessage(recipientJid, payload as any, { messageId });
+        const sent = await lineSocket.sendMessage(recipientJid, payload as any, { messageId });
         if (sent) cacheMessageForRetry(sent);
         if (!sent?.key?.id) throw new Error('O WhatsApp não confirmou o envio do arquivo.');
         step.ok({ messageId: sent.key.id, kind });
@@ -196,6 +199,9 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
         auditDenied(audit, actor, 'messages.send', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
         return res.status(403).json({ error: 'Sua conta não pode responder nesta conversa.' });
       }
+      // Vários números: a resposta sai pelo número da conversa. Desligado = nada sai por outro.
+      const lineSocket = whatsapp.socket(linkedConversation.id);
+      if (!lineSocket) return res.status(409).json({ error: whatsapp.unavailableMessage?.(linkedConversation.id) ?? 'WhatsApp não está conectado.' });
       // F1.8 (PR 5): intenção gravada antes do envio (nunca o texto). Sem ela, 503 e nada sai.
       step = beginAudit(audit, res, actor, { action: 'messages.send', target: { type: 'conversation', id: linkedConversation.id }, conversationId: linkedConversation.id });
       if (!step) return;
@@ -208,7 +214,7 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
         hasPhone: digits.length > 0
       });
       const outgoing = signAgentName ? signWithAgentName(text.trim(), actor?.name) : text.trim();
-      const sent = await whatsapp.socket()!.sendMessage(recipientJid, { text: outgoing });
+      const sent = await lineSocket.sendMessage(recipientJid, { text: outgoing });
       if (sent) cacheMessageForRetry(sent); // Disponibiliza a mensagem enviada para retries de outros dispositivos.
       if (!sent?.key?.id) {
         step.error('not_confirmed');

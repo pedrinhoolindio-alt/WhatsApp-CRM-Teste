@@ -21,6 +21,7 @@ import { ConversationSale } from './ui/ConversationSale';
 import { boardStages } from './ui/kanban';
 import { ActivitiesPanel } from './ui/ActivitiesPanel';
 import { LoginShowcase, PulseLogo } from './ui/LoginShowcase';
+import { conversationLineName } from './ui/whatsapp-lines-view';
 import { can as canDo, canEditContacts, isGeneralAdmin, moduleAllowed, statusChoices, type UiModule } from './ui/permissions';
 import {
   MessageCircle, Search, Send, Paperclip, MoreVertical, Phone, Video,
@@ -84,6 +85,8 @@ type Contact = {
 type Conversation = {
   id: string; name: string; phone: string; whatsappName?: string; lastMessage: string;
   time: string; unread: number; online?: boolean; messages: Message[];
+  /** Número do CRM em que o cliente falou por último (vários números). */
+  lineId?: string;
   assignedTo?: string | null; assignedName?: string | null; assignedAt?: string | null;
   status?: 'queue' | 'in_progress' | 'waiting' | 'closed';
   heat?: 'quente' | 'morna' | 'fria' | null; heatReason?: string; stagePoint?: string;
@@ -186,6 +189,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const sendKeysRef = useRef(createSendKeys({ storage: typeof sessionStorage === 'undefined' ? null : sessionStorage }));
   const [search, setSearch] = useState('');
   const [qr, setQr] = useState('');
+  // Nomes dos números de WhatsApp: com mais de um, a conversa mostra por qual número chegou.
+  const [lineNames, setLineNames] = useState<Array<{ id: string; name: string }>>([]);
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [status, setStatus] = useState('Desconectado');
@@ -337,6 +342,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   ];
   const slaAlertCount = Object.values(slaAlertsByConversation).reduce((sum, list) => sum + list.length, 0);
   const active = conversations.find(c => c.id === activeId);
+  const activeLineName = conversationLineName(active?.lineId, lineNames);
   const activeAgentName = active?.assignedTo ? (active.assignedTo === user.id ? user.name : teamMembers.find(member => member.id === active.assignedTo)?.name) : undefined;
 
   useEffect(() => { setObservationDraft(active?.observations || ''); }, [activeId, active?.observations]);
@@ -448,6 +454,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     };
     socket.on('connect_error', handleSocketConnectError);
     socket.on('whatsapp:status', (state: { connected: boolean; connecting: boolean }) => {
+      void loadLineNames();
       setConnected(Boolean(state.connected));
       setConnecting(Boolean(state.connecting));
       if (state.connected) {
@@ -504,6 +511,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
               : msg.text,
             time: msg.time,
             unread: incoming.fromMe ? old.unread : old.unread + 1,
+            lineId: incoming.lineId || old.lineId,
             messages: [...old.messages, msg]
           };
           return copy;
@@ -516,6 +524,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
           lastMessage: incoming.attachment ? `[${incoming.attachment.kind}]` : msg.text,
           time: msg.time,
           unread: incoming.fromMe ? 0 : 1,
+          lineId: incoming.lineId,
           messages: [msg]
         }, ...prev];
       });
@@ -584,6 +593,15 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
       socket.off('whatsapp:connecting'); socket.off('whatsapp:error'); socket.off('whatsapp:message'); socket.off('whatsapp:message-updated'); socket.off('whatsapp:conversation-removed'); socket.off('whatsapp:contact-updated'); socket.off('whatsapp:message-status'); socket.off('whatsapp:history'); socket.off('crm:sla-alerts');
     };
   }, [hostedDemoPreview]);
+
+  async function loadLineNames() {
+    try {
+      const response = await apiFetch('/api/whatsapp/line-names');
+      if (!response.ok) return;
+      const data = await response.json();
+      if (Array.isArray(data?.lines)) setLineNames(data.lines);
+    } catch { /* sem nomes, a tela só não mostra o número da conversa */ }
+  }
 
   async function connect() {
     setError(''); setQr(''); setConnecting(true); setStatus('Solicitando conexão...');
@@ -1003,7 +1021,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
             <div className="filter-tabs"><button className="active">Todas</button><button onClick={() => setError('Filtro de não lidas será incluído na próxima etapa.')}>Não lidas</button></div>
             <div className="conversation-items">
               {filtered.map(c => <button key={c.id} className={'conversation-item ' + (activeId === c.id ? 'active' : '')} onClick={() => openConversation(c.id)}>
-                <ContactAvatar id={c.id} name={c.name} size={44}/><div className="conversation-copy"><div className="conversation-title"><b>{c.name}{c.heat && <span className={"heat-chip heat-" + c.heat} title={c.stagePoint ? "Etapa: " + c.stagePoint : undefined}>{c.heat === "quente" ? "🔥" : c.heat === "morna" ? "🌤️" : "❄️"}</span>}</b><time>{c.time}</time></div><div className="conversation-preview"><span>{splitAgentSignature(c.lastMessage || '').body}</span>{c.unread > 0 && <i>{c.unread}</i>}<ListClock clock={slaClocks.clocks[c.id]} fetchedAt={slaClocks.fetchedAt} limits={slaClocks.customerWait}/></div>{isQueuedLead(c) && <div className="list-claim-row"><span className="new-lead-tag">Novo lead na fila</span>{can('queue.claim') && <span role="button" tabIndex={0} className={'list-claim-button' + (assignmentBusy ? ' busy' : '')} onClick={event => { event.stopPropagation(); if (!assignmentBusy) void claimActiveConversation(c.id); }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); if (!assignmentBusy) void claimActiveConversation(c.id); } }}>{assignmentBusy ? 'Aguarde...' : 'Pegar'}</span>}</div>}</div>
+                <ContactAvatar id={c.id} name={c.name} size={44}/><div className="conversation-copy"><div className="conversation-title"><b>{c.name}{c.heat && <span className={"heat-chip heat-" + c.heat} title={c.stagePoint ? "Etapa: " + c.stagePoint : undefined}>{c.heat === "quente" ? "🔥" : c.heat === "morna" ? "🌤️" : "❄️"}</span>}</b><time>{c.time}</time></div><div className="conversation-preview"><span>{conversationLineName(c.lineId, lineNames) && <span className="chat-line-tag">{conversationLineName(c.lineId, lineNames)}</span>} {splitAgentSignature(c.lastMessage || '').body}</span>{c.unread > 0 && <i>{c.unread}</i>}<ListClock clock={slaClocks.clocks[c.id]} fetchedAt={slaClocks.fetchedAt} limits={slaClocks.customerWait}/></div>{isQueuedLead(c) && <div className="list-claim-row"><span className="new-lead-tag">Novo lead na fila</span>{can('queue.claim') && <span role="button" tabIndex={0} className={'list-claim-button' + (assignmentBusy ? ' busy' : '')} onClick={event => { event.stopPropagation(); if (!assignmentBusy) void claimActiveConversation(c.id); }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); if (!assignmentBusy) void claimActiveConversation(c.id); } }}>{assignmentBusy ? 'Aguarde...' : 'Pegar'}</span>}</div>}</div>
               </button>)}
               {filtered.length === 0 && <div className="empty-list">Nenhuma conversa encontrada.</div>}
             </div>
@@ -1026,7 +1044,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
                 </label>
                 <div className="close-dialog-actions"><button type="button" onClick={() => setCloseDialog(null)}>Cancelar</button><button type="submit" className="danger" disabled={!closeDialog.reason || assignmentBusy}>{assignmentBusy ? 'Encerrando...' : 'Encerrar'}</button></div>
               </form></div>}
-              <div className="chat-header"><ContactAvatar id={active.id} name={active.name} size={42}/><div className="chat-person"><b>{active.name}{active.heat && <span className={"heat-chip heat-" + active.heat} title={(active.stagePoint ? "Etapa: " + active.stagePoint + ". " : "") + (active.heatReason || "")}>{active.heat === "quente" ? "🔥 Quente" : active.heat === "morna" ? "🌤️ Morna" : "❄️ Fria"}</span>}</b><small>{active.phone}{active.stagePoint ? " · " + active.stagePoint : ""}{activeAgentName && <span className="chat-person-agent"> · Atendente: <b>{activeAgentName}</b></span>}</small></div><div className="chat-actions">{active.status !== 'closed' && statusChoices(user, active).includes('closed') && <button type="button" className="chat-close-button" title="Encerrar este atendimento" disabled={assignmentBusy} onClick={() => setCloseDialog({ reason: '', note: '' })}>Encerrar</button>}<button type="button" className={"chat-copilot-button" + (copilotOpen ? " active" : "")} title={copilotOpen ? 'Fechar Copiloto' : 'Abrir Copiloto do atendente'} aria-label="Copiloto do atendente" aria-expanded={copilotOpen} onClick={() => setCopilotOpen(value => !value)}><Zap size={17}/> Copiloto</button><button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
+              <div className="chat-header"><ContactAvatar id={active.id} name={active.name} size={42}/><div className="chat-person"><b>{active.name}{active.heat && <span className={"heat-chip heat-" + active.heat} title={(active.stagePoint ? "Etapa: " + active.stagePoint + ". " : "") + (active.heatReason || "")}>{active.heat === "quente" ? "🔥 Quente" : active.heat === "morna" ? "🌤️ Morna" : "❄️ Fria"}</span>}</b><small>{active.phone}{active.stagePoint ? " · " + active.stagePoint : ""}{activeAgentName && <span className="chat-person-agent"> · Atendente: <b>{activeAgentName}</b></span>}{activeLineName && <> · <span className="chat-line-tag">Número: {activeLineName}</span></>}</small></div><div className="chat-actions">{active.status !== 'closed' && statusChoices(user, active).includes('closed') && <button type="button" className="chat-close-button" title="Encerrar este atendimento" disabled={assignmentBusy} onClick={() => setCloseDialog({ reason: '', note: '' })}>Encerrar</button>}<button type="button" className={"chat-copilot-button" + (copilotOpen ? " active" : "")} title={copilotOpen ? 'Fechar Copiloto' : 'Abrir Copiloto do atendente'} aria-label="Copiloto do atendente" aria-expanded={copilotOpen} onClick={() => setCopilotOpen(value => !value)}><Zap size={17}/> Copiloto</button><button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
               <ChatClocks clock={slaClocks.clocks[active.id]} fetchedAt={slaClocks.fetchedAt} limits={slaClocks.customerWait}/>
               {copilotOpen && <div className="copilot-popover"><div className="copilot-popover-head"><b>Copiloto do atendente</b><button type="button" onClick={() => setCopilotOpen(false)} aria-label="Fechar copiloto">×</button></div><CopilotPanel conversationId={active?.id} disabled={!active || Boolean(active.preview)} hasTextMessages={Boolean(active?.messages.some(item => item.text.trim()))} socket={socket} embedded onUseSuggestion={value => { setMessage(value); setCopilotOpen(false); }}/></div>}
               <div className="messages-area">

@@ -7,6 +7,7 @@ import { CustomerWaitSettings } from './SlaClocks';
 import { ServiceMenuSettings } from './ServiceMenuSettings';
 import { SlaSettings } from './SlaSettings';
 import { WelcomeSettings } from './WelcomeSettings';
+import { WhatsAppLines } from './WhatsAppLines';
 import { nextSettingsTab, resolveSettingsTab, visibleSettingsTabs, type SettingsTab } from './settings-tabs';
 
 type ApiFetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -44,10 +45,10 @@ export function SettingsPage({ isAdmin, demo, connected, onConnect, onDisconnect
   if (demo && current.realData) {
     body = <div className="module-empty"><b>Indisponível na demonstração</b><span>Este preview apresenta somente o layout e dados fictícios. Contas, auditoria e integrações reais permanecem protegidas.</span></div>;
   } else if (current.id === 'whatsapp') {
-    body = <div className="module-setting-row settings-connection cfg-card">
-      <span><b>Conexão WhatsApp</b><small>Estado atual da sessão do número de atendimento.</small></span>
+    // Administrador: vários números, cada um com Ligar/Desligar. Demais: só o estado geral.
+    body = isAdmin ? <WhatsAppLines apiFetch={apiFetch}/> : <div className="module-setting-row settings-connection cfg-card">
+      <span><b>Conexão WhatsApp</b><small>Estado atual dos números de atendimento.</small></span>
       <strong className={connected ? 'is-on' : 'is-off'}>{connected ? <CheckCircle2 size={18} aria-hidden/> : <XCircle size={18} aria-hidden/>} {connected ? 'Conectado' : 'Desconectado'}</strong>
-      {isAdmin && <button type="button" onClick={connected ? onDisconnect : onConnect}>{connected ? 'Desconectar' : 'Conectar'}</button>}
     </div>;
   } else if (current.id === 'team') {
     body = <AccountsAdmin/>;

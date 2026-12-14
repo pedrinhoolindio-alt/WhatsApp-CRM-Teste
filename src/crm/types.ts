@@ -33,6 +33,8 @@ export type StoredMessage = {
   deliveryErrorCode?: string;
   /** Reações do WhatsApp sobre esta mensagem: uma do cliente e uma da equipe, no máximo. */
   reactions?: Array<{ fromMe: boolean; emoji: string }>;
+  /** Número do CRM (src/whatsapp/lines.ts) por onde a mensagem entrou ou saiu. */
+  lineId?: string;
 };
 
 export type DeliveryStatusName = 'failed' | 'pending' | 'sent' | 'delivered' | 'read' | 'played';
@@ -45,6 +47,8 @@ export type StoredConversation = {
   time: string;
   unread: number;
   messages: StoredMessage[];
+  /** Número do CRM em que o cliente falou por último; as respostas saem por ele. */
+  lineId?: string;
   assignedTo?: string | null;
   assignedName?: string | null;
   assignedAt?: string | null;

@@ -10,9 +10,13 @@ import { phoneFromJid, formatTime, validRecipientJid } from '../../whatsapp/mess
 import type { StoredContact, StoredConversation } from '../types.js';
 
 export type WhatsAppAccess = {
-  /** Socket atual do Baileys (lido a cada uso, como a variável global fazia). */
-  socket: () => any | null;
-  connected: () => boolean;
+  /** Socket do Baileys lido a cada uso. Com conversa: o do número dela; sem: qualquer número ligado. */
+  socket: (conversationId?: string) => any | null;
+  connected: (conversationId?: string) => boolean;
+  /** Texto para quando o número da conversa está desligado. */
+  unavailableMessage?: (conversationId: string) => string;
+  /** Número para iniciar conversa (ativo): o pedido, se ligado; senão o primeiro ligado. */
+  startLine?: (lineId?: string) => { lineId: string; socket: any } | null;
 };
 
 import { createConversationAliases, conversationByPhone, type ConversationAliases } from '../../whatsapp/conversation-identity.js';
@@ -54,6 +58,9 @@ export function contactRoutes({ whatsapp, contacts, conversations, upsertContact
 
   router.post('/api/contacts/start', async (req, res) => {
     if (!whatsapp.socket() || !whatsapp.connected()) return res.status(409).json({ error: 'WhatsApp não está conectado.' });
+    const requestedLine = typeof req.body?.lineId === 'string' && req.body.lineId ? req.body.lineId : undefined;
+    const startLine = whatsapp.startLine ? whatsapp.startLine(requestedLine) : null;
+    if (whatsapp.startLine && !startLine) return res.status(409).json({ error: 'O número escolhido está desligado. Ligue-o em Configurações > WhatsApp ou escolha outro.' });
     const phone = typeof req.body?.phone === 'string' ? req.body.phone.replace(/\D/g, '') : '';
     const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
     if (phone.length < 10 || phone.length > 15) {
@@ -81,13 +88,15 @@ export function contactRoutes({ whatsapp, contacts, conversations, upsertContact
       const existing = conversations.get(jid) ?? conversations.get(conversationAliases.get(jid) ?? '') ?? conversationByPhone(conversations, phone);
       let chatId = jid;
       if (!existing) {
-        const conversation: StoredConversation = { id: jid, name: displayName, phone, lastMessage: 'Conversa iniciada pelo CRM', time: formatTime(), unread: 0, messages: [] };
+        const conversation: StoredConversation = { id: jid, name: displayName, phone, lastMessage: 'Conversa iniciada pelo CRM', time: formatTime(), unread: 0, messages: [], ...(startLine ? { lineId: startLine.lineId } : {}) };
         conversations.set(jid, conversation);
       } else {
         chatId = existing.id;
         conversationAliases.link(jid, chatId);
         existing.phone = phone;
         existing.name = displayName;
+        // Quem escolheu o número ao iniciar passa a conversar por ele.
+        if (startLine && requestedLine) existing.lineId = startLine.lineId;
         conversations.set(chatId, existing);
       }
       assignToStarter?.(chatId, currentUser(req));
