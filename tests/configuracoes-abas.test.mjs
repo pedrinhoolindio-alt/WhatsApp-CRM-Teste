@@ -31,7 +31,8 @@ describe('Configurações em grupos', () => {
     assert.match(page, /<SlaSettings\/>\s*<CustomerWaitSettings/);
     assert.ok(page.includes('role="tablist"') && page.includes('aria-selected={selected}'));
     const app = fs.readFileSync('src/App.tsx', 'utf8');
-    assert.ok(app.includes("activeModule === 'settings' ? <SettingsPage isAdmin={isAdmin}"));
+    // Com o PR 167, Configurações também exige isAdmin na condição do módulo.
+    assert.match(app, /activeModule === 'settings'( && isAdmin)? \? <SettingsPage isAdmin=\{isAdmin\}/);
     for (const name of ['<AccountsAdmin', '<SlaSettings', '<AuditViewer', '<WelcomeSettings', '<KnowledgeSettings', '<CustomerWaitSettings']) assert.ok(!app.includes(name), name);
   });
 });
