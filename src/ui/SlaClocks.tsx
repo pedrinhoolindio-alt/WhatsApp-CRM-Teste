@@ -132,7 +132,10 @@ export function ListClock({ clock, fetchedAt, limits }: { clock?: SlaClock; fetc
   return <span className={`sla-timer compact sla-${level}`} title={`${CLOCK_LABELS[clock.indicator]}: ${formatDuration(seconds)} · ${LEVEL_LABELS[level]}`}><span className="sla-timer-dot"/><b>{formatDuration(seconds)}</b></span>;
 }
 
-/** Linha de cronômetros no topo do chat, cada um com o nome do que mede. */
+/** Faixa própria logo abaixo do cabeçalho do chat (pedido do Pedro, 14/12): antes os
+ * cronômetros ficavam espremidos embaixo do telefone e o cabeçalho de altura fixa cortava o
+ * nome do cliente e parte das pílulas. Cada pílula diz o que mede, o tempo e o estado em
+ * texto (no prazo / atenção / demora crítica), nunca só pela cor. */
 export function ChatClocks({ clock, fetchedAt, limits }: { clock?: SlaClock; fetchedAt: number; limits: CustomerWaitLimits }) {
   const now = useNow();
   if (!clock) return null;
@@ -141,27 +144,29 @@ export function ChatClocks({ clock, fetchedAt, limits }: { clock?: SlaClock; fet
   const reply = liveFirstReply(clock, fetchedAt, now);
   const tma = liveTma(clock, fetchedAt, now);
   return (
-    <span className="chat-sla-row">
-      {wait ? (
-        <span className={`sla-timer ${WAIT_CLASS[wait.stage]}`} title={`O cliente não respondeu à sua última mensagem. Follow-up em ${minutesText(limits.followUpMinutes)}, sugestão de encerrar em ${minutesText(limits.closeMinutes)}. Esse tempo não conta contra o atendente.`}>
-          ⏳ <b>{formatDuration(wait.seconds)}</b><span>{WAIT_TEXT[wait.stage]}</span>
-        </span>
-      ) : clock.indicator !== 'tma' && (
-        <span className={`sla-timer sla-${main.level}`} title={`Atenção em ${Math.round(clock.attentionSeconds / 60)} min, crítico em ${Math.round(clock.breachSeconds / 60)} min`}>
-          <span className="sla-timer-dot"/><b>{formatDuration(main.seconds)}</b><span>{CLOCK_LABELS[clock.indicator]} · {LEVEL_LABELS[main.level]}</span>
-        </span>
-      )}
-      {reply && clock.indicator !== 'tme' && (
-        <span className={`sla-timer sla-${reply.level}`} title="Primeira resposta humana pelo CRM, desde a entrada na fila. A boas-vindas automática não conta.">
-          <b>{formatDuration(reply.seconds)}</b><span>{reply.done ? '1ª resposta' : 'Sem 1ª resposta'}</span>
-        </span>
-      )}
-      {tma && (
-        <span className={`sla-timer sla-${tma.level}`} title={`Tempo de atendimento desde que foi pego. Atenção em ${Math.round(clock.tmaAttentionSeconds / 60)} min, crítico em ${Math.round(clock.tmaBreachSeconds / 60)} min.`}>
-          <b>{formatDuration(tma.seconds)}</b><span>Atendimento</span>
-        </span>
-      )}
-    </span>
+    <div className="chat-sla-bar" role="group" aria-label="Tempos deste atendimento">
+      <span className="chat-sla-row">
+        {wait ? (
+          <span className={`sla-timer ${WAIT_CLASS[wait.stage]}`} title={`O cliente não respondeu à sua última mensagem. Follow-up em ${minutesText(limits.followUpMinutes)}, sugestão de encerrar em ${minutesText(limits.closeMinutes)}. Esse tempo não conta contra o atendente.`}>
+            <span aria-hidden="true">⏳</span><span className="sla-timer-label">{WAIT_TEXT[wait.stage]}</span><b>{formatDuration(wait.seconds)}</b>
+          </span>
+        ) : clock.indicator !== 'tma' && (
+          <span className={`sla-timer sla-${main.level}`} title={`Atenção em ${Math.round(clock.attentionSeconds / 60)} min, crítico em ${Math.round(clock.breachSeconds / 60)} min`}>
+            <span className="sla-timer-dot"/><span className="sla-timer-label">{CLOCK_LABELS[clock.indicator]}</span><b>{formatDuration(main.seconds)}</b><span className="sla-timer-state">{LEVEL_LABELS[main.level]}</span>
+          </span>
+        )}
+        {reply && clock.indicator !== 'tme' && (
+          <span className={`sla-timer sla-${reply.level}`} title="Primeira resposta humana pelo CRM, desde que o atendimento foi assumido. A boas-vindas automática não conta.">
+            <span className="sla-timer-dot"/><span className="sla-timer-label">{reply.done ? '1ª resposta' : 'Sem 1ª resposta'}</span><b>{formatDuration(reply.seconds)}</b><span className="sla-timer-state">{LEVEL_LABELS[reply.level]}</span>
+          </span>
+        )}
+        {tma && (
+          <span className={`sla-timer sla-${tma.level}`} title={`Tempo de atendimento desde que foi pego. Atenção em ${Math.round(clock.tmaAttentionSeconds / 60)} min, crítico em ${Math.round(clock.tmaBreachSeconds / 60)} min.`}>
+            <span className="sla-timer-dot"/><span className="sla-timer-label">Atendimento</span><b>{formatDuration(tma.seconds)}</b><span className="sla-timer-state">{LEVEL_LABELS[tma.level]}</span>
+          </span>
+        )}
+      </span>
+    </div>
   );
 }
 

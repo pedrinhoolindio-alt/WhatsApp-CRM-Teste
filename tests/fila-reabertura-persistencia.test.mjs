@@ -121,7 +121,7 @@ describe('servidor real: queda logo após mensagem e reabertura no mesmo segundo
     await fetch(control + '/shutdown', { method: 'POST', headers }).catch(() => {});
     await srv.crash();
     await boot();
-    assert.ok((await conv(PN(PHONE_A))).messages.some(m => m.fromMe && m.text === 'Resposta antes da queda'));
+    assert.ok((await conv(PN(PHONE_A))).messages.some(m => m.fromMe && /^\*[^*\n]+:\*\nResposta antes da queda$/.test(m.text)));
   });
 
   test('cliente escreve no mesmo segundo do encerramento: volta para a Sala de Espera', async () => {
