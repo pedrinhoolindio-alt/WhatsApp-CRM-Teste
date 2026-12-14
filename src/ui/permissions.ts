@@ -20,9 +20,15 @@ export function can(user: UiUser, permission: string): boolean {
   return isGeneralAdmin(user) || Boolean(user.permissions?.includes(permission));
 }
 
-/** Módulos que dependem de caixa. Relatórios exige reports.view. */
+/**
+ * Módulos só do administrador geral (decisão do Pedro, 14/12/2026): o atendente fica com o
+ * atendimento e os próprios resultados de vendas. Relatórios/Visão 360/BI, automações e
+ * configurações não aparecem para ele, e o servidor recusa as rotas correspondentes.
+ */
+export const ADMIN_ONLY_MODULES: readonly UiModule[] = ['reports', 'automation', 'settings'];
+
 export function moduleAllowed(user: UiUser, module: UiModule): boolean {
-  if (module === 'reports') return can(user, 'reports.view');
+  if (ADMIN_ONLY_MODULES.includes(module)) return isGeneralAdmin(user);
   return true;
 }
 

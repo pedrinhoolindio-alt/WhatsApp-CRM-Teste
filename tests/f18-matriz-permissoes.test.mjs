@@ -118,7 +118,7 @@ describe('F1.8 PR 4 — caixas de permissão aplicadas (servidor real)', () => {
 
     await account('ana', 'Ana Atendente', ['queue.view', 'queue.claim']);
     await account('bia', 'Bia Atendente', ['queue.view', 'queue.claim']);
-    await account('sol', 'Sol Supervisora', ['queue.view', 'queue.claim', 'conversations.view_all', 'conversations.reply_any', 'conversations.assign', 'conversations.reopen', 'contacts.view_all', 'contacts.edit', 'reports.view', 'alerts.view_all']);
+    await account('sol', 'Sol Supervisora', ['queue.view', 'queue.claim', 'conversations.view_all', 'conversations.reply_any', 'conversations.assign', 'conversations.reopen', 'contacts.view_all', 'contacts.edit', 'alerts.view_all']);
     await account('rui', 'Rui Sem Caixas', []);
   });
   after(async () => {
@@ -219,6 +219,16 @@ describe('F1.8 PR 4 — caixas de permissão aplicadas (servidor real)', () => {
     }
   });
 
+  test('relatórios só do administrador geral (revisão 6): supervisora e atendente recebem 403', async () => {
+    for (const who of ['sol', 'ana']) {
+      assert.equal((await call(people[who], 'GET', '/api/reports/heatmap')).status, 403, who + ' heatmap');
+      assert.equal((await call(people[who], 'POST', '/api/ai/report-analysis', { purpose: 'screen', report: {} })).status, 403, who + ' análise');
+    }
+    assert.equal((await call(people.owner, 'GET', '/api/reports/heatmap')).status, 200);
+    const created = await call(people.owner, 'POST', '/api/admin/users', { email: 'rel@exemplo.test', name: 'Rel', permissions: ['reports.view'], ...CONFIRM });
+    assert.equal(created.status, 400, 'a caixa Ver relatórios não existe mais');
+  });
+
   test('Socket.IO: histórico por usuário, eventos só para quem vê por completo, prévia atualizada sem texto', async () => {
     const bia = openSocket(people.bia);
     const ana = openSocket(people.ana);
@@ -291,9 +301,31 @@ describe('tela: controles conforme as caixas (revisão do #94)', () => {
     assert.equal(canEditContacts(user(['contacts.edit'])), true);
     assert.equal(canEditContacts(ADMIN), true);
     assert.equal(moduleAllowed(user([]), 'reports'), false);
-    assert.equal(moduleAllowed(user(['reports.view']), 'reports'), true);
     assert.equal(moduleAllowed(ADMIN, 'reports'), true);
     assert.equal(moduleAllowed(user([]), 'conversations'), true);
+  });
+
+  test('atendente (qualquer conta que não seja o admin) fica com atendimento e os próprios resultados', () => {
+    const todas = user([...PERMISSIONS]);
+    for (const conta of [user([]), user(['queue.view', 'queue.claim']), todas]) {
+      for (const module of ['dashboard', 'inbox', 'conversations', 'kanban', 'businesses', 'contacts', 'tasks']) {
+        assert.equal(moduleAllowed(conta, module), true, module);
+      }
+      for (const module of ['reports', 'automation', 'settings']) assert.equal(moduleAllowed(conta, module), false, module);
+    }
+    for (const module of ['reports', 'automation', 'settings']) assert.equal(moduleAllowed(ADMIN, module), true, module);
+  });
+
+  test('App.tsx: Meus resultados do atendente e telas só do admin', () => {
+    const source = fs.readFileSync('src/App.tsx', 'utf8');
+    assert.match(source, /label: isAdmin \? 'Visão geral' : 'Meus resultados'/);
+    assert.match(source, /<CommercialDashboard members=\{teamMembers\} personal=\{!isAdmin\} currentUserId=\{user\.id\}\/>/);
+    assert.match(source, /activeModule === 'automation' && isAdmin \?/);
+    assert.match(source, /activeModule === 'settings' && isAdmin \?/);
+    const dashboard = fs.readFileSync('src/ui/CommercialDashboard.tsx', 'utf8');
+    assert.match(dashboard, /personal \? allDeals\.filter\(deal => deal\.ownerId === currentUserId\)/);
+    assert.match(dashboard, /personal \? allActivities\.filter\(item => item\.assigneeId === currentUserId\)/);
+    assert.match(dashboard, /\{!personal && <section className="commercial-card">\s*<div className="commercial-card-title"><div><h3>Negócios por atendente/);
   });
 
   test('App.tsx usa essas regras nos controles', () => {
@@ -301,7 +333,7 @@ describe('tela: controles conforme as caixas (revisão do #94)', () => {
     assert.equal(source.split('{editContacts && <button').length - 1, 2, 'os dois botões "Editar contato"');
     assert.equal(source.split('beginEditContact(').length - 1, 3, 'definição + os dois botões');
     assert.match(source, /function beginEditContact[^{]*\{\s*if \(!editContacts\) return;/);
-    // Menu lateral: os itens passam por moduleAllowed (Relatórios some sem reports.view);
+    // Menu lateral: os itens passam por moduleAllowed (Relatórios, Automação e Configurações só para o admin);
     // atalho da Visão geral: botão condicionado a showReports.
     assert.match(source, /navItems\.filter\(item => moduleAllowed\(user, item\.id\)\)/, 'menu lateral filtrado pelas caixas');
     assert.match(source, /\{ id: 'reports', label: 'Visão 360'/, 'Relatórios (Visão 360 com BI) é um item do menu');

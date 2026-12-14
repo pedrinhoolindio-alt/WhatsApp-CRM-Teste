@@ -22,7 +22,6 @@ export const PERMISSIONS = [
   'conversations.reopen',
   'contacts.view_all',
   'contacts.edit',
-  'reports.view',
   'alerts.view_all',
   // Funil comercial (negócios/leads), PR 2 do plano do novo layout.
   'deals.view_all',
@@ -41,7 +40,6 @@ export const PERMISSION_LABELS: Readonly<Record<Permission, string>> = Object.fr
   'conversations.reopen': 'Reabrir conversas encerradas',
   'contacts.view_all': 'Ver todos os contatos',
   'contacts.edit': 'Editar contatos',
-  'reports.view': 'Ver relatórios',
   'alerts.view_all': 'Ver alertas de todos',
   'deals.view_all': 'Ver negócios de outros atendentes',
   'deals.manage': 'Editar e distribuir negócios de outros'
@@ -67,8 +65,19 @@ export const ADMIN_ONLY_CAPABILITIES = Object.freeze([
   'accounts.manage', // contas e permissões (só o proprietário: resposta 1b)
   'settings.manage', // horário de atendimento e limites dos alertas
   'audit.view',
-  'kanban.migrate' // migração assistida do Kanban antigo do navegador (ADR-002, seção 8)
+  'kanban.migrate', // migração assistida do Kanban antigo do navegador (ADR-002, seção 8)
+  // Relatórios, Visão 360, BI e análise de relatório por IA (decisão do Pedro, 14/12/2026:
+  // "tudo relacionado a relatório será acessado apenas por admins"). Era a caixa reports.view.
+  'reports.view'
 ] as const);
+
+/**
+ * Caixas que existiram e foram retiradas do catálogo. Uma conta gravada antes da retirada ainda
+ * pode ter o código no arquivo: na leitura ele é descartado (não vale mais nada), em vez de
+ * tornar o arquivo inteiro inválido. Pelo cadastro e pela API o código é recusado como qualquer
+ * outro desconhecido.
+ */
+export const RETIRED_PERMISSIONS: readonly string[] = Object.freeze(['reports.view']);
 
 export type AdminOnlyCapability = (typeof ADMIN_ONLY_CAPABILITIES)[number];
 
@@ -228,8 +237,9 @@ export function canSetDealOwner(actor: Actor, from: string | null, to: string | 
   return has(actor, 'deals.manage') || from === to;
 }
 
+/** Relatórios e BI: só o administrador geral (nenhuma caixa concede). */
 export function canViewReports(actor: Actor): boolean {
-  return has(actor, 'reports.view');
+  return canUseAdminCapability(actor, 'reports.view');
 }
 
 /** Alertas: cada usuário vê os das conversas dele; todos os alertas exigem a caixa. */
@@ -411,7 +421,7 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'GET /api/conversations/:id/photo': { access: 'scoped', rule: 'conversationAccess full; sem acesso full devolve url nulo' },
   'GET /api/admin/welcome': { access: 'admin', capability: 'settings.manage' },
   'PUT /api/admin/welcome': { access: 'admin', capability: 'settings.manage' },
-  'GET /api/reports/heatmap': { access: 'scoped', rule: 'reports.view, senão 403' },
+  'GET /api/reports/heatmap': { access: 'admin', capability: 'reports.view' },
   'GET /api/sla/clocks': { access: 'scoped', rule: 'admin ou alerts.view_all vê todos; demais só conversas com acesso full' },
   'POST /api/conversations/:id/read': { access: 'scoped', rule: 'canViewConversation, senão 404' },
   'GET /api/deals': { access: 'scoped', rule: 'canViewDeal: os próprios; todos com deals.view_all' },

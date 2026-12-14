@@ -5,7 +5,7 @@
 //
 // Uso:
 //   npm run user:add -- --email pessoa@exemplo.com --name "Nome" --modelo atendente
-//   npm run user:add -- --email ... --name ... --permissoes queue.view,queue.claim,reports.view
+//   npm run user:add -- --email ... --name ... --permissoes queue.view,queue.claim,contacts.view_all
 //   npm run user:admin -- listar
 //   npm run user:admin -- redefinir-senha <id>
 //   npm run user:admin -- desativar <id>

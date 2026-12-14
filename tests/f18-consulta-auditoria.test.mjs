@@ -23,7 +23,7 @@ describe('consulta da auditoria (servidor real)', () => {
     srv = await startServer({ env: { NODE_ENV: 'test', ...NO_TOTP } });
     owner = await login(TEST_OWNER.email, TEST_OWNER.password);
     for (const [i, email] of ['a@exemplo.test', 'b@exemplo.test', 'c@exemplo.test'].entries()) {
-      const res = await call(owner, 'POST', '/api/admin/users', { email, name: 'Conta ' + i, permissions: ['queue.view', 'queue.claim', 'reports.view'], ...CONFIRM });
+      const res = await call(owner, 'POST', '/api/admin/users', { email, name: 'Conta ' + i, permissions: ['queue.view', 'queue.claim', 'alerts.view_all'], ...CONFIRM });
       assert.equal(res.status, 201);
       if (i === 1) {
         const { temporaryPassword } = await json(res);

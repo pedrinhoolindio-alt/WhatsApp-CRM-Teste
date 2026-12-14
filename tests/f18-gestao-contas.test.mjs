@@ -60,7 +60,7 @@ describe('gestão de contas (servidor sem TOTP, senha de confirmação)', () => 
     assert.deepEqual(body.users, []);
     assert.equal(body.limit, 20);
     assert.equal(body.temporaryPasswordHours, 24);
-    assert.equal(body.permissions.length, 12);
+    assert.equal(body.permissions.length, 11, 'sem Ver relatórios: relatórios são só do administrador geral');
     assert.deepEqual(body.permissions.find(p => p.code === 'queue.claim'), { code: 'queue.claim', label: 'Assumir conversas da fila', requires: 'queue.view' });
     assert.deepEqual(body.templates.atendente, ['queue.view', 'queue.claim']);
   });
@@ -121,14 +121,14 @@ describe('gestão de contas (servidor sem TOTP, senha de confirmação)', () => 
   });
 
   test('permissões: confirmação obrigatória, antes/depois na auditoria, credentialVersion sobe', async () => {
-    assert.equal((await c.api('PUT', `/api/admin/users/${anaId}/permissions`, { permissions: ['reports.view'] })).status, 401);
-    const res = await c.api('PUT', `/api/admin/users/${anaId}/permissions`, { permissions: ['reports.view'], ...CONFIRM });
+    assert.equal((await c.api('PUT', `/api/admin/users/${anaId}/permissions`, { permissions: ['alerts.view_all'] })).status, 401);
+    const res = await c.api('PUT', `/api/admin/users/${anaId}/permissions`, { permissions: ['alerts.view_all'], ...CONFIRM });
     assert.equal(res.status, 200);
     const { user } = await json(res);
-    assert.deepEqual(user.permissions, ['reports.view']);
+    assert.deepEqual(user.permissions, ['alerts.view_all']);
     assert.equal(user.credentialVersion, 2);
     const outcome = auditLines(dataDir).filter(e => e.action === 'accounts.permissions' && e.phase === 'outcome').at(-1);
-    assert.deepEqual(outcome.details, { permissionsBefore: ['queue.view', 'queue.claim'], permissionsAfter: ['reports.view'], credentialVersion: 2 });
+    assert.deepEqual(outcome.details, { permissionsBefore: ['queue.view', 'queue.claim'], permissionsAfter: ['alerts.view_all'], credentialVersion: 2 });
   });
 
   test('renomear e desativar sem confirmação; reativar e nova senha com confirmação', async () => {
