@@ -5,7 +5,7 @@ type Deal = {
   id: string; name: string; course: string | null; origin: string; stage: string;
   ownerId: string | null; createdAt: string; updatedAt: string; nextStepAt: string | null;
 };
-type Activity = { id: string; kind: 'task' | 'note'; doneAt: string | null; overdue?: boolean; dueAt: string | null };
+type Activity = { id: string; kind: 'task' | 'note'; doneAt: string | null; overdue?: boolean; dueAt: string | null; assigneeId?: string | null };
 type Stage = { id: string; label: string };
 type Origin = { id: string; label: string };
 
@@ -23,7 +23,12 @@ function countLabel(value: number) {
   return new Intl.NumberFormat('pt-BR').format(value);
 }
 
-export function CommercialDashboard({ members = [] }: { members?: Array<{ id: string; name: string }> }) {
+/**
+ * personal: visão do atendente ("Meus resultados", decisão do Pedro de 14/12/2026). Conta só os
+ * negócios em que ele é o responsável e as tarefas atribuídas a ele, mesmo que a conta tenha
+ * caixas para ver os de outros, e não mostra o ranking por atendente.
+ */
+export function CommercialDashboard({ members = [], personal = false, currentUserId = '' }: { members?: Array<{ id: string; name: string }>; personal?: boolean; currentUserId?: string }) {
   const [deals, setDeals] = useState<Deal[]>([]);
   const [stages, setStages] = useState<Stage[]>([]);
   const [origins, setOrigins] = useState<Origin[]>([]);
@@ -36,16 +41,18 @@ export function CommercialDashboard({ members = [] }: { members?: Array<{ id: st
     setError('');
     try {
       const [dealData, activityData] = await Promise.all([readJson('/api/deals'), readJson('/api/activities')]);
-      setDeals(Array.isArray(dealData.deals) ? dealData.deals : []);
+      const allDeals: Deal[] = Array.isArray(dealData.deals) ? dealData.deals : [];
+      const allActivities: Activity[] = Array.isArray(activityData.activities) ? activityData.activities : [];
+      setDeals(personal ? allDeals.filter(deal => deal.ownerId === currentUserId) : allDeals);
       setStages(Array.isArray(dealData.stages) ? dealData.stages : []);
       setOrigins(Array.isArray(dealData.origins) ? dealData.origins : []);
-      setActivities(Array.isArray(activityData.activities) ? activityData.activities : []);
+      setActivities(personal ? allActivities.filter(item => item.assigneeId === currentUserId) : allActivities);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Falha ao carregar os indicadores.');
     } finally { setLoading(false); }
   }
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { void load(); }, [personal, currentUserId]);
 
   const metrics = useMemo(() => {
     const confirmed = deals.filter(deal => deal.stage === 'matricula_confirmada').length;
@@ -76,14 +83,14 @@ export function CommercialDashboard({ members = [] }: { members?: Array<{ id: st
 
   return <section className="commercial-dashboard" aria-label="Indicadores comerciais">
     <div className="commercial-head">
-      <div><h2>Desempenho comercial</h2><p>Indicadores calculados a partir dos negócios e atividades que sua conta tem permissão para visualizar.</p></div>
+      {personal ? <div><h2>Minhas vendas</h2><p>Indicadores dos negócios em que você é o responsável e das tarefas atribuídas a você.</p></div> : <div><h2>Desempenho comercial</h2><p>Indicadores calculados a partir dos negócios e atividades que sua conta tem permissão para visualizar.</p></div>}
       <button type="button" onClick={() => void load()} disabled={loading}><RefreshCw size={15} className={loading ? 'spin' : ''}/> Atualizar</button>
     </div>
     {error && <div className="error-banner" role="alert">{error}<button type="button" onClick={() => void load()}>Tentar novamente</button></div>}
     {loading ? <div className="deals-empty"><RefreshCw size={18} className="spin"/> Atualizando indicadores…</div> : <>
       <div className="commercial-kpis">
         <article><span><Users size={17}/> Leads no funil</span><strong>{countLabel(deals.length)}</strong><small>{countLabel(metrics.open)} em andamento</small></article>
-        <article><span><CheckCircle2 size={17}/> Matrículas confirmadas</span><strong>{countLabel(metrics.confirmed)}</strong><small>{metrics.conversion.toLocaleString('pt-BR',{maximumFractionDigits:1})}% dos negócios visíveis</small></article>
+        <article><span><CheckCircle2 size={17}/> Matrículas confirmadas</span><strong>{countLabel(metrics.confirmed)}</strong><small>{metrics.conversion.toLocaleString('pt-BR',{maximumFractionDigits:1})}% {personal ? 'dos seus negócios' : 'dos negócios visíveis'}</small></article>
         <article><span><TrendingUp size={17}/> Conversão acumulada</span><strong>{metrics.conversion.toLocaleString('pt-BR',{maximumFractionDigits:1})}%</strong><small>Confirmadas ÷ total de negócios</small></article>
         <article className={metrics.overdue ? 'is-alert' : ''}><span><AlertTriangle size={17}/> Tarefas atrasadas</span><strong>{countLabel(metrics.overdue)}</strong><small>{countLabel(metrics.pending)} tarefas pendentes</small></article>
       </div>
@@ -101,10 +108,10 @@ export function CommercialDashboard({ members = [] }: { members?: Array<{ id: st
           <div className="commercial-card-title"><div><h3>Origem dos leads</h3><p>Distribuição por canal de entrada</p></div><Users size={18}/></div>
           {metrics.originRows.length ? metrics.originRows.map(item => <div className="commercial-rank" key={item.label}><span>{item.label}</span><b>{countLabel(item.count)}</b></div>) : <p className="commercial-empty">Sem origens registradas.</p>}
         </section>
-        <section className="commercial-card">
+        {!personal && <section className="commercial-card">
           <div className="commercial-card-title"><div><h3>Negócios por atendente</h3><p>Responsável atual de cada oportunidade</p></div><Users size={18}/></div>
           {metrics.ownerRows.length ? metrics.ownerRows.map(item => <div className="commercial-rank" key={item.id}><span>{item.label}</span><b>{countLabel(item.count)}</b></div>) : <p className="commercial-empty">Sem responsáveis registrados.</p>}
-        </section>
+        </section>}
         <section className="commercial-card commercial-followup">
           <div className="commercial-card-title"><div><h3>Acompanhamento</h3><p>Atividades registradas no CRM</p></div><Clock3 size={18}/></div>
           <div className="followup-stat"><strong>{countLabel(metrics.pending)}</strong><span>Tarefas em aberto</span></div>

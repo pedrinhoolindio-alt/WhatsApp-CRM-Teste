@@ -23,7 +23,7 @@ export function copilotRoutes(deps: {
   getUser?: (req: express.Request) => CrmUser;
   /** Análise pronta: o servidor guarda o calor do negócio e a etapa da conversa. */
   onAnalysis?: (conversationId: string, text: string) => void;
-  /** BI da Visão 360: quem pode pedir análise de relatório (reports.view). */
+  /** BI da Visão 360: quem pode pedir análise de relatório (só o administrador geral). */
   canViewReports?: (user: CrmUser) => boolean;
   /** Resolve rótulos do cruzamento (contas, cursos) sem confiar no navegador. */
   reportContext?: ReportContext;

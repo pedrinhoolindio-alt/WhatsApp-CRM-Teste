@@ -127,9 +127,9 @@ describe('alterações e credentialVersion', () => {
   test('permissões, desativar, reativar e nova senha incrementam a versão; renomear não', () => {
     const store = open();
     const { user } = store.create({ email: 'e@exemplo.com', name: 'E', permissions: atendente() });
-    const { user: p, before } = store.setPermissions(user.id, ['reports.view']);
+    const { user: p, before } = store.setPermissions(user.id, ['alerts.view_all']);
     assert.deepEqual(before, ['queue.view', 'queue.claim']);
-    assert.deepEqual(p.permissions, ['reports.view']);
+    assert.deepEqual(p.permissions, ['alerts.view_all']);
     assert.equal(p.credentialVersion, 2);
     assert.equal(store.setActive(user.id, false).credentialVersion, 3);
     assert.equal(store.get(user.id).active, false);
@@ -200,6 +200,19 @@ describe('falha fechada na leitura', () => {
     corrupt(d => { d.users[0].id = '../x'; });
     corrupt(d => { d.users.push({ ...d.users[0] }); });
     corrupt(d => { d.users = Array.from({ length: MAX_USERS + 1 }, (_, i) => ({ ...d.users[0], id: 'u_' + String(i).padStart(16, '0'), email: `x${i}@exemplo.com` })); });
+  });
+
+  test('conta gravada com a caixa retirada Ver relatórios: abre sem ela e regrava limpo', () => {
+    const data = valid();
+    data.users[0].permissions = ['queue.view', 'queue.claim', 'contacts.edit', 'reports.view', 'alerts.view_all'];
+    fs.writeFileSync(file, JSON.stringify(data));
+    const store = open();
+    const [user] = store.list();
+    assert.deepEqual(user.permissions, ['queue.view', 'queue.claim', 'contacts.edit', 'alerts.view_all']);
+    store.rename(user.id, 'H Dois');
+    assert.ok(!fs.readFileSync(file, 'utf8').includes('reports.view'));
+    // Um código retirado no meio de uma lista fora de ordem continua sendo desvio do schema.
+    corrupt(d => { d.users[0].permissions = ['queue.claim', 'reports.view', 'queue.view']; });
   });
 
   test('arquivo trocado por fora com erro é percebido na leitura seguinte', () => {

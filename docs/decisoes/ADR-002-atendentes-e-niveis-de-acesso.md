@@ -11,6 +11,10 @@
   alertas). Na mesma revisão, o parecer técnico de 20:12 pediu precisões: seção 11
   condicionada à 1b, valores de inatividade e de tentativas, relógio do TMA e validação e backup do `settings.json`.
 - **Revisão 5:** 20:18, o Pedro respondeu a 1b: **só ele é o administrador geral.**
+- **Revisão 6 (14/12/2026):** depois de testar os logins de atendente, o Pedro decidiu: *"a funcionalidade principal
+  é atendimento e acompanhamento apenas dos seus resultados de vendas. Tudo relacionado a relatório será acessado
+  apenas por admins"*. A caixa `reports.view` sai do catálogo e relatórios passam a ser exclusivos do administrador
+  geral (seção 3A). Clientes e Atividades continuam para o atendente, só com o que é dele (escolha do Pedro, 02:00).
 - **Respostas do Pedro (08/12):**
   - 20:05: responder em conversas de outros é permitido. Hoje isso é a caixa `conversations.reply_any`.
   - 20:05: o Pedro pediu alertas de tempo estourado (TME, TMA etc.), descritos na seção 8A.
@@ -79,7 +83,6 @@ Há **dois tipos de acesso**:
 | `conversations.reopen` | Reabrir conversas encerradas | `closed` → `queue` |
 | `contacts.view_all` | Ver todos os contatos | Lista completa de contatos |
 | `contacts.edit` | Editar contatos | Editar nome e telefone dos contatos que ele vê |
-| `reports.view` | Ver relatórios | Relatórios de TME, TMA e TPR e demais indicadores (seção 8A) |
 | `alerts.view_all` | Ver alertas de todos | Alertas de tempo de todas as conversas, além dos alertas das conversas dele |
 
 **Modelos pré-marcados:**
@@ -91,9 +94,31 @@ Há **dois tipos de acesso**:
 - diagnósticos (health/details, storage, whatsapp/status);
 - gerir contas e permissões;
 - configurar os limites dos alertas;
-- consultar a auditoria.
+- consultar a auditoria;
+- **relatórios e BI** (revisão 6): Visão 360, mapa de calor dos encerramentos, análise de relatório por IA e
+  relatórios de TME, TMA e TPR. Antes era a caixa `reports.view`, que foi retirada.
 
 Se o Pedro quiser delegar algum desses itens, ele vira uma caixa nova numa revisão deste ADR.
+
+### 3A. O que o atendente vê (revisão 6, 14/12/2026)
+
+A função do atendente é **atender e acompanhar os próprios resultados de vendas**. Vale para qualquer conta que não
+seja o administrador geral, inclusive a criada pelo modelo Supervisor.
+
+| Menu | Atendente | Observação |
+|---|---|---|
+| Meus resultados (para o admin, "Visão geral") | sim | Resumo das conversas dele e "Minhas vendas": só negócios em que ele é o responsável e tarefas atribuídas a ele, sem ranking por atendente |
+| Caixa de entrada | sim | Conversas dele e a fila, conforme as caixas |
+| Atendimento (e Quadro de atendimentos) | sim | |
+| Negócios | sim | Os dele; os de outros só com `deals.view_all` |
+| Clientes | sim | Contatos das conversas dele; todos só com `contacts.view_all` |
+| Atividades | sim | Tarefas e notas dos clientes que ele vê |
+| Visão 360 (relatórios e BI) | **não** | Escondido no menu; `/api/reports/heatmap` e `/api/ai/report-analysis` respondem 403 |
+| Automação | **não** | Escondido no menu |
+| Configurações | **não** | Escondido no menu; as rotas `/api/admin/*` já eram só do administrador |
+
+**Contas gravadas com `reports.view`:** o código é descartado na leitura do `users.json` (não invalida o arquivo) e
+some na próxima gravação. Pelo cadastro e pela API, `reports.view` é recusado como permissão desconhecida (400).
 
 **Prévia da fila (`queue.view` sem `conversations.view_all`):** mostra só metadados mínimos: nome de exibição ou
 telefone mascarado (`+55 85 9••••-••01`), horário e tipo da última mensagem. O texto da mensagem **não aparece**,
@@ -327,8 +352,8 @@ horário não for configurado, o padrão é 24 horas por dia.
 - não envia nada para o cliente e não depende do WhatsApp;
 - alertas por e-mail ou som ficam para uma etapa posterior.
 
-**Relatório:** médias e percentis de TME, TMA e TPR por período e por atendente. Só o administrador e quem tem `reports.view` têm
-acesso.
+**Relatório:** médias e percentis de TME, TMA e TPR por período e por atendente. Só o administrador geral tem acesso
+(revisão 6).
 
 **Persistência:** os horários de cada etapa (entrada na fila, assumida, primeira resposta, encerrada) ficam na
 atribuição da conversa, com gravação durável como na F1.6, para que os tempos sobrevivam a um reinício.
@@ -363,7 +388,7 @@ atribuição da conversa, com gravação durável como na F1.6, para que os temp
 6. **Kanban e interface.** A migração controlada, a tela de cadastro com caixas e as telas conforme as permissões, usando só capacidades já protegidas no
    servidor.
 7. **Tempos e alertas (seção 8A).** Horários de cada etapa persistidos, cálculo de TME, TMA e TPR, tela de
-   configurações com horário de atendimento e limites, alerta em tempo real filtrado pelas permissões e relatório para quem tem `reports.view`.
+   configurações com horário de atendimento e limites, alerta em tempo real filtrado pelas permissões e relatório só para o administrador geral (revisão 6).
 
 Cada PR precisa de CI verde no HEAD exato e de revisão independente. Nenhum PR faz deploy.
 

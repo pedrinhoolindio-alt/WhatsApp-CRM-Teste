@@ -123,7 +123,7 @@ describe('configurações no servidor real', () => {
   before(async () => {
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-f18-config-'));
     await boot();
-    const created = await call(owner, 'POST', '/api/admin/users', { email: 'lia@exemplo.test', name: 'Lia', permissions: ['queue.view', 'queue.claim', 'conversations.assign', 'reports.view'], confirmPassword: TEST_OWNER.password });
+    const created = await call(owner, 'POST', '/api/admin/users', { email: 'lia@exemplo.test', name: 'Lia', permissions: ['queue.view', 'queue.claim', 'conversations.assign', 'alerts.view_all'], confirmPassword: TEST_OWNER.password });
     const { temporaryPassword } = await json(created);
     const temp = await login('lia@exemplo.test', temporaryPassword);
     const changed = await call(temp, 'POST', '/api/auth/change-password', { currentPassword: temporaryPassword, newPassword: 'Ipe-Amarelo-Floresce-2027' });

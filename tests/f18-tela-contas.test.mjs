@@ -34,14 +34,14 @@ describe('regras da tela de contas', () => {
 
   test('dependências: marcar “assumir” marca “ver a fila”; desmarcar “ver a fila” tira “assumir”', () => {
     assert.deepEqual(togglePermission([], 'queue.claim', CATALOG), ['queue.view', 'queue.claim']);
-    assert.deepEqual(togglePermission(['queue.view', 'queue.claim', 'reports.view'], 'queue.view', CATALOG), ['reports.view']);
+    assert.deepEqual(togglePermission(['queue.view', 'queue.claim', 'alerts.view_all'], 'queue.view', CATALOG), ['alerts.view_all']);
     assert.deepEqual(togglePermission([], 'conversations.reply_any', CATALOG), ['conversations.view_all', 'conversations.reply_any']);
   });
 
   test('modelo reconhecido pelas caixas marcadas', () => {
     assert.equal(templateOf(['queue.claim', 'queue.view'], PERMISSION_TEMPLATES), 'atendente');
     assert.equal(templateOf([...PERMISSIONS], PERMISSION_TEMPLATES), 'supervisor');
-    assert.equal(templateOf(['reports.view'], PERMISSION_TEMPLATES), 'personalizado');
+    assert.equal(templateOf(['alerts.view_all'], PERMISSION_TEMPLATES), 'personalizado');
   });
 
   test('estado da conta', () => {
@@ -67,7 +67,7 @@ describe('regras da tela de contas', () => {
 
   test('confirmação só vai no corpo das ações que a exigem; id codificado na URL', () => {
     assert.deepEqual(accountRequest('deactivate', { id: 'a/b' }, CONFIRM), { method: 'POST', url: '/api/admin/users/a%2Fb/deactivate', body: {} });
-    assert.deepEqual(accountRequest('permissions', { id: 'u1', permissions: ['reports.view'] }, { password: 'x', code: ' 123456 ' }).body, { permissions: ['reports.view'], confirmPassword: 'x', confirmCode: '123456' });
+    assert.deepEqual(accountRequest('permissions', { id: 'u1', permissions: ['alerts.view_all'] }, { password: 'x', code: ' 123456 ' }).body, { permissions: ['alerts.view_all'], confirmPassword: 'x', confirmCode: '123456' });
     assert.equal('confirmCode' in accountRequest('create', { email: 'a@b.test', name: 'A' }, CONFIRM).body, false, 'sem código quando não há autenticador');
     for (const action of ['create', 'rename', 'permissions', 'deactivate', 'reactivate', 'reset_password', 'revoke_sessions', 'unlock']) assert.ok(successMessage(action, 'Ana').length > 0);
   });
@@ -109,9 +109,9 @@ describe('pedidos da tela contra o servidor real', () => {
     assert.equal(accountState(created.data.user), 'senha_temporaria');
 
     assert.equal((await send(accountRequest('rename', { id, name: 'Ana Souza' }))).status, 200);
-    const perms = await send(accountRequest('permissions', { id, permissions: togglePermission(created.data.user.permissions, 'reports.view', catalog.permissions) }, CONFIRM));
+    const perms = await send(accountRequest('permissions', { id, permissions: togglePermission(created.data.user.permissions, 'alerts.view_all', catalog.permissions) }, CONFIRM));
     assert.equal(perms.status, 200);
-    assert.deepEqual(perms.data.user.permissions, ['queue.view', 'queue.claim', 'reports.view']);
+    assert.deepEqual(perms.data.user.permissions, ['queue.view', 'queue.claim', 'alerts.view_all']);
 
     const reset = await send(accountRequest('reset_password', { id }, CONFIRM));
     assert.equal(reset.status, 200);
