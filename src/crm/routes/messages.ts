@@ -27,8 +27,9 @@ export type MessageRoutesDeps = {
   conversations: Map<string, StoredConversation>;
   persistMediaIndex: () => void;
   resolveRecipientJidFromPhone: (phone: string) => Promise<string | null>;
-  /** F1.8 (PR 4): ok = pode enviar; forbidden = vê mas não pode responder (403); none = 404. */
-  replyAccess: (user: CrmUser, conversation: StoredConversation) => 'ok' | 'forbidden' | 'none';
+  /** F1.8 (PR 4): ok = pode enviar; forbidden = vê mas não pode responder (403); none = 404;
+   * closed = atendimento finalizado, só envia depois de reabrir (409 conversation_closed). */
+  replyAccess: (user: CrmUser, conversation: StoredConversation) => 'ok' | 'forbidden' | 'none' | 'closed';
   /** F1.7: envios repetidos com o mesmo Idempotency-Key não reenviam (src/crm/idempotency.ts). */
   idempotency?: IdempotencyCache;
   /** F1.7: liga o anexo enviado ao eco da mensagem, sem baixar de novo (src/crm/outgoing-media.ts). */
@@ -61,6 +62,7 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
     const expected = conversation.phone.replace(/\D/g, '') || phoneFromJid(conversation.id).replace(/\D/g, '');
     return { conversation, mismatch: expected !== digits };
   }
+  const CLOSED_ERROR = 'Este atendimento foi finalizado. Reabra a conversa para enviar mensagem.';
   const MISMATCH_ERROR = 'O telefone informado não pertence a esta conversa. Atualize a conversa e tente de novo.';
   const sendMediaOnce = idempotent(idempotency, 'send-media', req => fingerprintOf(req.query, req.get('content-type'), req.get('x-file-name'), req.get('x-caption'), Buffer.isBuffer(req.body) ? req.body : null));
 
@@ -95,6 +97,10 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
       if (!linkedConversation || reply === 'none') {
         if (linkedConversation) auditDenied(audit, actor, 'messages.send_media', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
         return res.status(404).json({ error: 'Conversa não encontrada.' });
+      }
+      if (reply === 'closed') {
+        auditDenied(audit, actor, 'messages.send_media', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
+        return res.status(409).json({ error: CLOSED_ERROR, code: 'conversation_closed' });
       }
       if (reply === 'forbidden') {
         auditDenied(audit, actor, 'messages.send_media', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
@@ -177,6 +183,10 @@ export function messageRoutes({ recordReply, whatsapp, mediaDir: MEDIA_DIR, medi
       if (!linkedConversation || reply === 'none') {
         if (linkedConversation) auditDenied(audit, actor, 'messages.send', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
         return res.status(404).json({ error: 'Conversa não encontrada.' });
+      }
+      if (reply === 'closed') {
+        auditDenied(audit, actor, 'messages.send', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);
+        return res.status(409).json({ error: CLOSED_ERROR, code: 'conversation_closed' });
       }
       if (reply === 'forbidden') {
         auditDenied(audit, actor, 'messages.send', { type: 'conversation', id: linkedConversation.id }, linkedConversation.id);

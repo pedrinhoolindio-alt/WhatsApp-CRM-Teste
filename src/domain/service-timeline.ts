@@ -71,6 +71,8 @@ export function serviceEventForTransition(input: {
   let type: ServiceTimelineEvent['type'] | null = null;
   if (nextStatus === 'queue' && previousStatus !== 'queue') type = 'queue_entered';
   else if (previousStatus === 'queue' && nextStatus === 'in_progress') type = 'claimed';
+  // Reabrir um atendimento finalizado direto com alguém abre um novo ciclo com esse atendente.
+  else if (previousStatus === 'closed' && nextStatus === 'in_progress') type = 'claimed';
   else if (previousStatus === 'in_progress' && nextStatus === 'waiting') type = 'waiting_started';
   else if (previousStatus === 'waiting' && nextStatus === 'in_progress') type = 'resumed';
   else if (nextStatus === 'closed' && previousStatus !== 'closed') type = 'closed';

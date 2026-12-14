@@ -62,7 +62,8 @@ describe('regras do Kanban na tela', () => {
 
   test('prévia da fila não se move pelo quadro; seletor mostra a etapa atual e as permitidas', () => {
     assert.deepEqual(stageChoices(user([...PERMISSIONS]), { status: 'queue', preview: true }), ['novo']);
-    assert.deepEqual(stageChoices(user(['queue.view', 'queue.claim']), { status: 'closed', assignedTo: 'u1' }), ['finalizado']);
+    assert.deepEqual(stageChoices(user(['queue.view', 'queue.claim']), { status: 'closed', assignedTo: 'u1' }), ['andamento', 'finalizado'], 'o responsável reabre o próprio atendimento');
+    assert.deepEqual(stageChoices(user(['queue.view', 'queue.claim']), { status: 'closed', assignedTo: 'outro' }), ['finalizado']);
     assert.deepEqual(moveRequestBody({ status: 'in_progress', statusVersion: 7 }, 'aguardando'), { status: 'waiting', expectedVersion: 7 });
     assert.deepEqual(moveRequestBody({ status: 'queue' }, 'andamento'), { status: 'in_progress', expectedVersion: 0 });
   });

@@ -573,7 +573,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   }
 
   async function sendMessage() {
-    if (!message.trim() || !active) return;
+    if (!message.trim() || !active || active.status === 'closed') return;
     const text = message.trim();
     setMessage('');
     // A mensagem aparece na hora (com relógio). O WhatsApp pode levar vários segundos para
@@ -591,6 +591,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
         body: JSON.stringify({ jid: chatId, to: active.phone, text })
       });
       const data = await response.json();
+      // Finalizado em outra tela enquanto esta estava aberta: atualiza e mostra o Reabrir.
+      if (response.status === 409 && data.code === 'conversation_closed') await reloadConversations();
       if (!response.ok) throw new Error(data.error || 'Falha ao enviar mensagem.');
       sendKeysRef.current.confirm(signature);
       const realId = data.id || tempId;
@@ -608,7 +610,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   }
 
   async function sendAttachment() {
-    if (!selectedFile || !active || !connected || sendingAttachment) return;
+    if (!selectedFile || !active || !connected || sendingAttachment || active.status === 'closed') return;
     if (selectedFile.size > 50 * 1024 * 1024) { setError('O arquivo excede o limite de 50 MB.'); return; }
     const file = selectedFile;
     const caption = message.trim();
@@ -1042,7 +1044,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
               </div>
               {selectedFile && <div className="attachment-pending"><FileText size={17}/><div><b>{selectedFile.name}</b><small>{formatAttachmentSize(selectedFile.size)} · Pré-visualização do envio</small></div><button type="button" onClick={() => { setSelectedFile(null); if (fileInputRef.current) fileInputRef.current.value = ''; }} aria-label="Remover arquivo selecionado">×</button></div>}
               {!isQueuedLead(active) && active.status !== 'closed' && <CustomerWaitHint clock={slaClocks.clocks[active.id]} fetchedAt={slaClocks.fetchedAt} limits={slaClocks.customerWait} onClose={() => setCloseDialog({ reason: 'sem_resposta', note: '' })}/>}
-              {isQueuedLead(active) ? <div className="chat-claim-bar"><span><b>Este atendimento está na fila.</b> Pegue para responder.</span>{can('queue.claim') ? <button type="button" onClick={() => claimActiveConversation(active.id)} disabled={assignmentBusy}>{assignmentBusy ? 'Aguarde...' : 'Pegar atendimento'}</button> : <small>Sua conta não pode pegar atendimentos da fila.</small>}</div> :
+              {active.status === 'closed' ? <div className="chat-closed-bar" role="status"><Lock size={18} aria-hidden="true"/><span><b>Atendimento finalizado.</b> Para enviar mensagem, reabra a conversa.</span>{statusChoices(user, active).includes('in_progress') ? <button type="button" onClick={() => { void changeConversationStatus('in_progress'); }} disabled={assignmentBusy}>{assignmentBusy ? 'Reabrindo...' : 'Reabrir conversa'}</button> : <small>Sua conta não reabre este atendimento. Peça a quem distribui os atendimentos.</small>}</div> :
+              isQueuedLead(active) ? <div className="chat-claim-bar"><span><b>Este atendimento está na fila.</b> Pegue para responder.</span>{can('queue.claim') ? <button type="button" onClick={() => claimActiveConversation(active.id)} disabled={assignmentBusy}>{assignmentBusy ? 'Aguarde...' : 'Pegar atendimento'}</button> : <small>Sua conta não pode pegar atendimentos da fila.</small>}</div> :
               <div className="composer">
                 <input ref={fileInputRef} type="file" className="attachment-input" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" onChange={event => setSelectedFile(event.target.files?.[0] || null)} />
                 <button className="attach" type="button" title="Anexar arquivo" onClick={() => fileInputRef.current?.click()} disabled={!connected || sendingAttachment}><Paperclip size={20}/></button>
