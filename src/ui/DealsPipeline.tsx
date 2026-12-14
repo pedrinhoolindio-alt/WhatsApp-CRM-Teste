@@ -14,10 +14,6 @@ import {
 type Props = {
   user: { id: string };
   onOpenConversation?: (deal: UiDeal) => boolean;
-  /** Conversa do WhatsApp deste negócio, para mostrar a foto do cliente no cartão. */
-  photoIdOf?: (deal: UiDeal) => string | undefined;
-  /** Abre a ficha do cliente (histórico de atendimentos, negócios e atividades). */
-  onOpenClient?: (deal: UiDeal) => void;
 };
 type Editing = { mode: 'new' } | { mode: 'edit'; deal: UiDeal };
 
@@ -28,7 +24,12 @@ async function api(input: string, init: RequestInit = {}) {
   return { response, data };
 }
 
-export function DealsPipeline({ user, onOpenConversation, photoIdOf, onOpenClient }: Props) {
+/** Abre a ficha do cliente (histórico de atendimentos, negócios e compras); o App escuta o evento. */
+function openClient(deal: UiDeal) {
+  window.dispatchEvent(new CustomEvent('crm:open-client', { detail: { conversationId: deal.conversationId, phone: deal.phone, name: deal.name } }));
+}
+
+export function DealsPipeline({ user, onOpenConversation }: Props) {
   const [deals, setDeals] = useState<UiDeal[]>([]);
   const [stages, setStages] = useState<UiDealStage[]>([]);
   const [origins, setOrigins] = useState<UiDealOrigin[]>([]);
@@ -138,13 +139,13 @@ export function DealsPipeline({ user, onOpenConversation, photoIdOf, onOpenClien
                     onDragStart={e => { setDragged(deal.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', deal.id); }}
                     onDragEnd={() => { setDragged(''); setDropTarget(''); }}>
                     <button type="button" className="deal-card-open" onClick={() => { if (!onOpenConversation?.(deal)) openEdit(deal); }} aria-label={'Abrir conversa de ' + deal.name} title="Abrir a conversa">
-                      <span className="deal-card-top"><ContactAvatar id={photoIdOf?.(deal)} name={deal.name} size={34} className="deal-avatar"/><span><b>{deal.name}</b><small>{deal.course || 'Curso não informado'}</small></span></span>
+                      <span className="deal-card-top"><ContactAvatar id={deal.conversationId ?? undefined} name={deal.name} size={34} className="deal-avatar"/><span><b>{deal.name}</b><small>{deal.course || 'Curso não informado'}</small></span></span>
                       <span className="deal-card-tags"><i>{labelOf(origins, deal.origin)}</i><i className="owner">{ownerLabel(deal.ownerId, user.id)}</i></span>
                       {next && <span className={'deal-card-next' + (next.late ? ' late' : '')}>{next.late ? 'Atrasado: ' : 'Próximo: '}{next.text}</span>}
                       {deal.sale && <span className="deal-card-sale">Venda: {deal.sale.product} · {formatBRL(deal.sale.priceCents)}</span>}
                     </button>
                     <span className="deal-card-buttons">
-                      {onOpenClient && <button type="button" className="deal-card-edit" onClick={() => onOpenClient(deal)} aria-label={'Ver ficha e histórico de ' + deal.name}><History size={13}/> Ficha do cliente</button>}
+                      <button type="button" className="deal-card-edit" onClick={() => openClient(deal)} aria-label={'Ver ficha e histórico de ' + deal.name}><History size={13}/> Ficha do cliente</button>
                       <button type="button" className="deal-card-edit" onClick={() => openEdit(deal)}>Editar negócio</button>
                       <button type="button" className="deal-card-edit deal-card-sell" onClick={() => setSelling(deal)} aria-label={(deal.sale ? 'Corrigir venda de ' : 'Registrar venda de ') + deal.name}>{deal.sale ? 'Corrigir venda' : 'Registrar venda'}</button>
                     </span>
