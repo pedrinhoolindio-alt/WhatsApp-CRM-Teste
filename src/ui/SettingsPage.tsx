@@ -4,6 +4,7 @@ import { AccountsAdmin } from './AccountsAdmin';
 import { AuditViewer } from './AuditViewer';
 import { KnowledgeSettings } from './KnowledgeSettings';
 import { CustomerWaitSettings } from './SlaClocks';
+import { ServiceMenuSettings } from './ServiceMenuSettings';
 import { SlaSettings } from './SlaSettings';
 import { WelcomeSettings } from './WelcomeSettings';
 import { nextSettingsTab, resolveSettingsTab, visibleSettingsTabs, type SettingsTab } from './settings-tabs';
@@ -51,7 +52,10 @@ export function SettingsPage({ isAdmin, demo, connected, onConnect, onDisconnect
   } else if (current.id === 'team') {
     body = <AccountsAdmin/>;
   } else if (current.id === 'service') {
-    body = <WelcomeSettings apiFetch={apiFetch}/>;
+    body = <>
+      <WelcomeSettings apiFetch={apiFetch}/>
+      <div className="settings-subgroup"><ServiceMenuSettings apiFetch={apiFetch}/></div>
+    </>;
   } else if (current.id === 'times') {
     body = <>
       <SlaSettings/>

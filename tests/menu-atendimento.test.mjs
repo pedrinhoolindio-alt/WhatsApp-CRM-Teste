@@ -1,0 +1,98 @@
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { decideMenuReply, matchMenuOption, menuText, normalizeMenu } from '../src/crm/service-menu.ts';
+import { SENAC_CE_MENU, SENAC_CE_PRODUCTS, mergeSenacKnowledge } from '../src/crm/senac-ce-modelo.ts';
+import { parseSdrOutput, sdrMessages } from '../src/ai/sdr.ts';
+import { createCopilotService, AiDisabledError } from '../src/ai/service.ts';
+import { normalizeKnowledge } from '../src/crm/knowledge.ts';
+
+const session = () => ({ startedAt: new Date().toISOString(), skipNext: false, replies: 0, fallbacks: 0, done: false, aiReplies: 0 });
+
+describe('menu de atendimento', () => {
+  test('normaliza: numera de novo, descarta opção vazia e não liga sem opções', () => {
+    const menu = normalizeMenu({ enabled: true, options: [{ label: '' , reply: 'x' }, { label: 'Pós', reply: 'r' }, { label: 'Atendente', handoff: true }] });
+    assert.deepEqual(menu.options.map(o => [o.key, o.label]), [['1', 'Pós'], ['2', 'Atendente']]);
+    assert.equal(normalizeMenu({ enabled: true, options: [] }).enabled, false);
+  });
+  test('texto do menu lista as opções numeradas', () => {
+    const text = menuText(SENAC_CE_MENU);
+    assert.match(text, /\*1\* - Cursos de graduação/);
+    assert.match(text, /\*7\* - Falar com um atendente/);
+  });
+  test('reconhece número, "opção 2", nome da opção e 0 para o menu', () => {
+    assert.equal(matchMenuOption(SENAC_CE_MENU, '2')?.key, '2');
+    assert.equal(matchMenuOption(SENAC_CE_MENU, ' 3. ')?.key, '3');
+    assert.equal(matchMenuOption(SENAC_CE_MENU, 'Opção 4')?.key, '4');
+    assert.equal(matchMenuOption(SENAC_CE_MENU, 'pos-graduacao')?.key, '2');
+    assert.equal(matchMenuOption(SENAC_CE_MENU, '0'), 'menu');
+    assert.equal(matchMenuOption(SENAC_CE_MENU, '99'), null);
+  });
+  test('opção responde com rodapé; atendente encerra o menu', () => {
+    const s = session();
+    const r1 = decideMenuReply(SENAC_CE_MENU, s, '1');
+    assert.match(r1.send, /Análise e Desenvolvimento de Sistemas/);
+    assert.equal(r1.done, false);
+    const r7 = decideMenuReply(SENAC_CE_MENU, s, '7');
+    assert.equal(r7.done, true);
+    assert.equal(s.done, true);
+    assert.equal(decideMenuReply(SENAC_CE_MENU, s, '1').send, null);
+  });
+  test('sem IA: texto livre recebe ajuda uma vez só', () => {
+    const menu = { ...SENAC_CE_MENU, aiSdr: false };
+    const s = session();
+    assert.match(decideMenuReply(menu, s, 'quanto custa?').send, /responda só com o número/);
+    assert.equal(decideMenuReply(menu, s, 'oi?').send, null);
+  });
+  test('com IA: texto livre vai para a IA, número continua no menu', () => {
+    const s = session();
+    assert.deepEqual(decideMenuReply(SENAC_CE_MENU, s, 'quero fazer ADS à noite'), { send: null, done: false, ai: true });
+    assert.ok(decideMenuReply(SENAC_CE_MENU, s, '5').send);
+  });
+});
+
+describe('modelo Faculdade Senac CE', () => {
+  test('tem as 9 graduações e 2 pós, com fonte', () => {
+    assert.equal(SENAC_CE_PRODUCTS.filter(p => p.type === 'Graduação').length, 9);
+    assert.equal(SENAC_CE_PRODUCTS.filter(p => p.type === 'Pós-graduação').length, 2);
+    for (const p of SENAC_CE_PRODUCTS) assert.match(p.details, /Fonte:/);
+  });
+  test('carregar atualiza pelo nome e não apaga o que já existe', () => {
+    const base = normalizeKnowledge({ products: [{ id: 'meu', name: 'Curso próprio' }, { id: 'x', name: 'Marketing', price: 'velho' }], notes: 'nota minha' });
+    const { base: merged, created, updated } = mergeSenacKnowledge(base);
+    assert.equal(updated, 1);
+    assert.equal(created, SENAC_CE_PRODUCTS.length - 1);
+    assert.ok(merged.products.some(p => p.id === 'meu'));
+    assert.equal(merged.products.find(p => p.name === 'Marketing').id, 'x');
+    assert.match(merged.notes, /^nota minha/);
+    assert.equal(mergeSenacKnowledge(merged).base.notes, merged.notes, 'notas não duplicam');
+  });
+});
+
+describe('IA de pré-atendimento (SDR)', () => {
+  test('lê o JSON do modelo, mesmo com texto em volta', () => {
+    const d = parseSdrOutput('```json\n{"resposta":"Você fez o Enem?","passar_para_humano":false,"motivo":null,"ingresso":"indefinido","resumo":"ADS"}\n```');
+    assert.deepEqual(d, { reply: 'Você fez o Enem?', handoff: false, motivo: null, ingresso: 'indefinido', resumo: 'ADS' });
+  });
+  test('saída fora do contrato vira null (servidor passa para humano)', () => {
+    assert.equal(parseSdrOutput('Claro! Posso ajudar.'), null);
+    assert.equal(parseSdrOutput('{"resposta":"","passar_para_humano":false}'), null);
+    assert.equal(parseSdrOutput('{"resposta":"ok","passar_para_humano":true,"motivo":"inventado"}').motivo, 'sem_informacao');
+  });
+  test('histórico começa no cliente e junta mensagens seguidas', () => {
+    const msgs = sdrMessages([{ fromMe: true, text: 'menu' }, { fromMe: false, text: 'oi' }, { fromMe: false, text: 'quero ADS' }, { fromMe: true, text: 'Fez Enem?' }]);
+    assert.deepEqual(msgs, [{ role: 'user', content: 'oi\nquero ADS' }, { role: 'assistant', content: 'Fez Enem?' }]);
+  });
+  test('modo demonstração nunca responde ao cliente', async () => {
+    const provider = { name: 'ollama', model: 'm', isAvailable: async () => true, generate: async () => '{}' };
+    const service = createCopilotService({ config: { enabled: true, demoMode: true, mode: 'auto', gemini: { enabled: false } }, providers: { ollama: provider, gemini: provider } });
+    await assert.rejects(() => service.sdr([{ role: 'user', content: 'oi' }]), AiDisabledError);
+  });
+  test('usa a base no prompt e devolve o texto do provedor', async () => {
+    let seen;
+    const provider = { name: 'ollama', model: 'm', isAvailable: async () => true, generate: async req => { seen = req; return '{"resposta":"Oi","passar_para_humano":false}'; } };
+    const service = createCopilotService({ config: { enabled: true, demoMode: false, mode: 'ollama', gemini: { enabled: false } }, providers: { ollama: provider, gemini: provider }, knowledge: () => 'PRODUTO: ADS' });
+    assert.match(await service.sdr([{ role: 'user', content: 'oi' }]), /Oi/);
+    assert.match(seen.systemInstruction, /PRODUTO: ADS/);
+    assert.match(seen.systemInstruction, /redação 400/);
+  });
+});
