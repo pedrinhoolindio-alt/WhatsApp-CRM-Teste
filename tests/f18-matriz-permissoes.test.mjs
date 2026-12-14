@@ -337,7 +337,9 @@ describe('tela: controles conforme as caixas (revisão do #94)', () => {
     // atalho da Visão geral: botão condicionado a showReports.
     assert.match(source, /navItems\.filter\(item => moduleAllowed\(user, item\.id\)\)/, 'menu lateral filtrado pelas caixas');
     assert.match(source, /\{ id: 'reports', label: 'Visão 360'/, 'Relatórios (Visão 360 com BI) é um item do menu');
-    assert.equal(source.split("{showReports && <button").length - 1, 1, 'o atalho de Relatórios na Visão geral');
+    // Desde a Visão geral reorganizada (14/12/2026) o atalho mora em OverviewPage.tsx e recebe showReports.
+    assert.match(source, /<OverviewPage .*showReports=\{showReports\}/, 'o atalho de Relatórios na Visão geral');
+    assert.match(fs.readFileSync(path.resolve('src/ui/OverviewPage.tsx'), 'utf8'), /\.\.\.\(showReports \? \[\{ label: 'Visão 360 e BI'/, 'atalho de BI só com showReports');
     assert.match(source, /activeModule === 'reports' && showReports \?/);
     assert.match(source, /if \(!moduleAllowed\(user, module\)\) return;/);
     assert.ok(source.includes('statusChoices(user, active) : [\'queue\' as const]).map(status => <option'));
