@@ -260,6 +260,7 @@ h1,h2,h3{font-family:Manrope,'DM Sans',sans-serif;color:var(--ink)}
 .kanban-view-toggle[aria-pressed="true"]{background:var(--primary);border-color:var(--primary);color:#fff}
 .kanban-view-toggle:focus-visible,.kanban-card-client:focus-visible,.deal-card-edit:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
 .kanban-board-closed{grid-template-columns:minmax(260px,420px)!important}
+.kanban-board:not(.kanban-board-closed){grid-template-columns:repeat(3,minmax(230px,1fr))}
 .kanban-card-client{display:flex;align-items:center;gap:6px;width:100%;padding:8px 13px;border:0;border-top:1px solid var(--line);background:transparent;color:var(--ink-2);font-size:12.5px;font-weight:600;text-align:left;cursor:pointer}
 .kanban-card-client:hover{background:var(--surface-2);color:var(--primary-ink)}
 .deal-card-buttons{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 4px}
