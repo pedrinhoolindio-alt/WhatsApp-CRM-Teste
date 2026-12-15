@@ -126,7 +126,7 @@ export function marketingRoutes(dataDir:string, companyIsActive:(id:string)=>boo
   if(!companyIsActive(pending.companyId))return fail('empresa indisponível');
   try{
    const redirectUri=process.env[provider==='meta'?'META_MARKETING_REDIRECT_URI':'TIKTOK_MARKETING_REDIRECT_URI']||'';
-   let token:any,accountName:string|null=null,accountId:string|null=null,scopes:string[]=[];
+   let token:any,accountName:string|null=null,accountId:string|null=null,instagramAccountId:string|null=null,pageAccessToken:string|null=null,adAccounts:any[]=[] ,scopes:string[]=[];
    if(provider==='meta'){
     const clientId=process.env.META_APP_ID||'',clientSecret=process.env.META_APP_SECRET||'';
     if(!clientId||!clientSecret)throw new Error('Credenciais Meta não configuradas');
@@ -138,7 +138,8 @@ export function marketingRoutes(dataDir:string, companyIsActive:(id:string)=>boo
     const longResponse=await fetch(longUrl);const longToken=await longResponse.json() as any;if(longResponse.ok&&longToken.access_token)token=longToken;
     const pagesUrl=new URL('https://graph.facebook.com/v27.0/me/accounts');pagesUrl.searchParams.set('fields','id,name,instagram_business_account{id,username}');pagesUrl.searchParams.set('access_token',token.access_token);
     const pagesResponse=await fetch(pagesUrl);const pages=await pagesResponse.json() as any;
-    if(pagesResponse.ok&&Array.isArray(pages.data)&&pages.data.length){accountName=pages.data.map((p:any)=>p.name).join(', ');accountId=pages.data[0].id;}
+    if(pagesResponse.ok&&Array.isArray(pages.data)&&pages.data.length){const selectedPage=pages.data.find((p:any)=>p.instagram_business_account?.id)||pages.data[0];accountName=selectedPage.name||null;accountId=selectedPage.id||null;instagramAccountId=selectedPage.instagram_business_account?.id||null;pageAccessToken=selectedPage.access_token||null;}
+    const adsUrl=new URL('https://graph.facebook.com/v27.0/me/adaccounts');adsUrl.searchParams.set('fields','id,name,account_status,currency');adsUrl.searchParams.set('access_token',token.access_token);const adsResponse=await fetch(adsUrl);const ads=await adsResponse.json() as any;if(adsResponse.ok&&Array.isArray(ads.data))adAccounts=ads.data.map((a:any)=>({id:a.id,name:a.name,currency:a.currency,status:a.account_status}));
     scopes=String(token.granted_scopes||'').split(',').filter(Boolean);
    }else{
     const clientKey=process.env.TIKTOK_CLIENT_KEY||'',clientSecret=process.env.TIKTOK_CLIENT_SECRET||'';
@@ -151,7 +152,7 @@ export function marketingRoutes(dataDir:string, companyIsActive:(id:string)=>boo
     scopes=String(token.scope||'').split(',').filter(Boolean);
    }
    const connectedAt=new Date().toISOString();
-   const stored={accessToken:encryptToken(token.access_token),refreshToken:token.refresh_token?encryptToken(token.refresh_token):null,tokenType:token.token_type||'bearer',expiresAt:token.expires_in?new Date(Date.now()+Number(token.expires_in)*1000).toISOString():null,accountName,accountId,scopes,connectedAt,connectedBy:pending.userId};
+   const stored={accessToken:encryptToken(token.access_token),pageAccessToken:pageAccessToken?encryptToken(pageAccessToken):null,refreshToken:token.refresh_token?encryptToken(token.refresh_token):null,tokenType:token.token_type||'bearer',expiresAt:token.expires_in?new Date(Date.now()+Number(token.expires_in)*1000).toISOString():null,accountName,accountId,instagramAccountId,adAccounts,scopes,connectedAt,connectedBy:pending.userId};
    saveConnection(dataDir,pending.companyId,provider,stored);
    return res.status(200).type('text').send('Conta conectada com sucesso. Volte à Central de Marketing e atualize a tela.');
   }catch(error){console.error('[CRM][marketing] Falha no OAuth '+provider+'.');return fail('falha na autorização do provedor');}
