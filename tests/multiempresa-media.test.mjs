@@ -42,7 +42,7 @@ async function fixture() {
   }));
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   return {
-    id, server, root,
+    id, media, server, root,
     setCompany: value => { activeCompany = value; },
     get: () => fetch(`http://127.0.0.1:${server.address().port}/api/media/${id}`)
   };
@@ -73,7 +73,7 @@ test('anexo órfão sem conversa proprietária não é baixado nem pelo administ
     });
     const orphan = mediaRoutes({
       mediaDir: path.join(f.root, 'media'),
-      mediaFiles: new Map(),
+      mediaFiles: new Map([[f.id, f.media]]),
       conversations: new Map(),
       canViewConversation: () => true
     });
