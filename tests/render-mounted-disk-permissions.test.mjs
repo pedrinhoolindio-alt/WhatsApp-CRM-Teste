@@ -18,17 +18,15 @@ test('restrictTree tolera EPERM somente na raiz do volume e protege o conteúdo'
   writeFileSync(path.join(nested, 'anexo.bin'), 'x', { mode: 0o644 });
 
   const originalChmod = fs.chmodSync;
+  const calls = [];
   try {
     fs.chmodSync = (target, modeValue) => {
-      if (path.resolve(String(target)) === path.resolve(root)) {
-        const error = new Error('Operation not permitted');
-        error.code = 'EPERM';
-        throw error;
-      }
+      calls.push(path.resolve(String(target)));
       return originalChmod(target, modeValue);
     };
 
     assert.doesNotThrow(() => restrictTree(root));
+    assert.equal(calls.includes(path.resolve(root)), false, 'a raiz montada não recebe chmod');
     assert.equal(mode(root), 0o755, 'a raiz montada permanece sob controle do host');
     assert.equal(mode(nested), 0o700, 'subpastas continuam protegidas');
     assert.equal(mode(path.join(nested, 'anexo.bin')), 0o600, 'arquivos continuam protegidos');
