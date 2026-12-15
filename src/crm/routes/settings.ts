@@ -10,6 +10,7 @@
 //   sem os valores). Salvar sem mudança não grava nem audita.
 // - Arquivo ausente = valores iniciais da seção 8A (24 horas por dia).
 import express from 'express';
+import path from 'node:path';
 import { companyScopeOf, currentUser } from '../../auth.js';
 import { DEFAULT_COMPANY_ID } from '../../accounts/companies-store.js';
 import { companySettingsFile } from '../company-settings.js';
