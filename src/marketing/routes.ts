@@ -66,7 +66,7 @@ function saveConnection(root:string,companyId:string,provider:Provider,data:any)
  rows.push({provider,...data,updatedAt:new Date().toISOString()});writeJson(connectionFile(root,companyId),rows);
 }
 function safePublicConnections(rows:any[]){
- return rows.map(row=>({provider:row.provider,connected:true,connectedAt:row.connectedAt,accountName:row.accountName||null,accountId:row.accountId||null,scopes:row.scopes||[],expiresAt:row.expiresAt||null}));
+ return rows.map(row=>({provider:row.provider,connected:true,connectedAt:row.connectedAt,accountName:row.accountName||null,accountId:row.accountId||null,instagramAccountId:row.instagramAccountId||null,adAccounts:row.adAccounts||[],scopes:row.scopes||[],expiresAt:row.expiresAt||null}));
 }
 
 export function marketingRoutes(dataDir:string, companyIsActive:(id:string)=>boolean){
@@ -175,7 +175,7 @@ export function marketingRoutes(dataDir:string, companyIsActive:(id:string)=>boo
   if(!actual||actual!==declared||!MIME_EXT[actual])return res.status(415).json({error:'Formato não permitido ou assinatura do arquivo incompatível.'});
   const companyId=(req as any).marketingCompanyId as string, actorId=(req as any).marketingActorId as string;
   const id=randomUUID(), checksumSha256=createHash('sha256').update(body).digest('hex'), createdAt=new Date().toISOString();
-  const record:AssetRecord={id,companyId,kind:actual.startsWith('image/')?'image':'video',originalName:safeName(decodeURIComponent(req.header('x-file-name')||'arquivo')),mimeType:actual,sizeBytes:body.length,checksumSha256,createdAt,createdBy:actorId};
+  const record:AssetRecord={id,companyId,kind:actual.startsWith('image/')?'image':'video',originalName:safeName((()=>{try{return decodeURIComponent(req.header('x-file-name')||'arquivo')}catch{return 'arquivo'}})()),mimeType:actual,sizeBytes:body.length,checksumSha256,createdAt,createdBy:actorId};
   try{
    const dir=tenantDir(req);fs.mkdirSync(dir,{recursive:true,mode:0o700});
    const file=path.join(dir,id+MIME_EXT[actual]);fs.writeFileSync(file,body,{mode:0o600,flag:'wx'});
