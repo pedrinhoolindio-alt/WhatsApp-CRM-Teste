@@ -73,6 +73,7 @@ export function marketingRoutes(dataDir:string, companyIsActive:(id:string)=>boo
  const router=express.Router();
  router.use('/api/marketing',(req,res,next)=>{
   res.setHeader('Cache-Control','no-store');
+  if(req.path.startsWith('/oauth/'))return next();
   const user=currentUser(req);
   if(!user)return res.status(401).json({error:'Sessão necessária.'});
   if(!canManage(user))return res.status(403).json({error:'A Central de Marketing exige perfil administrador da empresa.'});
@@ -104,7 +105,7 @@ export function marketingRoutes(dataDir:string, companyIsActive:(id:string)=>boo
    oauthStates.set(state,{companyId,userId,provider,expiresAt:Date.now()+10*60*1000});
    url=new URL('https://www.facebook.com/v27.0/dialog/oauth');
    url.searchParams.set('client_id',clientId);url.searchParams.set('redirect_uri',redirectUri);url.searchParams.set('state',state);
-   url.searchParams.set('response_type','code');url.searchParams.set('scope','pages_show_list,pages_read_engagement,instagram_basic,instagram_content_publish,ads_read,ads_management');
+   url.searchParams.set('response_type','code');url.searchParams.set('scope','pages_show_list,pages_read_engagement,pages_manage_posts,instagram_basic,instagram_content_publish,ads_read,ads_management');
   }else{
    const clientKey=process.env.TIKTOK_CLIENT_KEY||'';
    if(!clientKey)return res.status(503).json({error:'Configure TIKTOK_CLIENT_KEY.'});
