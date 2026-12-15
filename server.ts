@@ -174,7 +174,7 @@ app.post('/api/auth/company', requireAuth, (req, res) => {
 app.get('/api/auth/me', (req, res, next) => AUTH_DISABLED ? res.json({ user: PREVIEW_USER }) : whoAmI(req, res));
 app.post('/api/users', requireAuth, createUser);
 app.use('/api', (req, res, next) => {
-  if (req.path === '/health' || req.path === '/health/ready' || req.path.startsWith('/auth/')) return next();
+  if (req.path === '/health' || req.path === '/health/ready' || req.path.startsWith('/auth/') || req.path.startsWith('/marketing/oauth/')) return next();
   return requireAuth(req, res, next);
 });
 
