@@ -1313,16 +1313,9 @@ function revalidateSockets() {
 setInterval(revalidateSockets, 15_000).unref();
 
 function slaAlertsForUser(user: CrmUser) {
-  const byCompany = new Map<string, StoredConversation[]>();
-  for (const conversation of conversations.values()) {
-    const companyId = companyOfId(conversation.id);
-    const group = byCompany.get(companyId) ?? [];
-    group.push(conversation);
-    byCompany.set(companyId, group);
-  }
-  const alerts = [...byCompany.entries()].flatMap(([companyId, items]) =>
-    calculateSlaAlerts(items, assignments, settingsStore.get(companyId).settings)
-  );
+  const companyId = companyScopeOf(user);
+  const scoped = [...conversations.values()].filter(conversation => companyOfId(conversation.id) === companyId);
+  const alerts = calculateSlaAlerts(scoped, assignments, settingsStore.get(companyId).settings);
   return visibleSlaAlerts({ alerts, user, conversations, assignments, access: conversationAccess });
 }
 // Temporizadores ao vivo: o atendente vê os seus; quem tem "Ver alertas de todos" (supervisor)
