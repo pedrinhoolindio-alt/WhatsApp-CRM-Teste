@@ -1351,10 +1351,10 @@ app.get('/api/sla/clocks', (req, res) => {
   for (const [id, assignment] of assignments) {
     const conversation = conversations.get(id);
     if (!conversation || !assignment.firstReplyAt) continue;
-    if (new Date(assignment.firstReplyAt).toLocaleDateString('pt-BR', { timeZone: settings.timezone }) !== today) continue;
     if (conversationAccess.access(user, conversation) === 'none') continue;
     if (!canSeeAll && assignment.assignedTo !== user.id) continue;
     const settings = settingsStore.get(companyOfId(id)).settings;
+    if (new Date(assignment.firstReplyAt).toLocaleDateString('pt-BR', { timeZone: settings.timezone }) !== today) continue;
     const reply = firstReplyOf(assignment, settings, now);
     if (reply.seconds === null) continue;
     replySum += reply.seconds; replyCount++;
@@ -1364,10 +1364,10 @@ app.get('/api/sla/clocks', (req, res) => {
   for (const [id, assignment] of assignments) {
     const conversation = conversations.get(id);
     if (!conversation || assignment.status !== 'closed' || !assignment.statusChangedAt) continue;
-    if (new Date(assignment.statusChangedAt).toLocaleDateString('pt-BR', { timeZone: settings.timezone }) !== today) continue;
     if (conversationAccess.access(user, conversation) === 'none') continue;
     if (!canSeeAll && assignment.assignedTo !== user.id) continue;
     const settings = settingsStore.get(companyOfId(id)).settings;
+    if (new Date(assignment.statusChangedAt).toLocaleDateString('pt-BR', { timeZone: settings.timezone }) !== today) continue;
     const tma = tmaSecondsOf(assignment, settings, now);
     if (tma === null) continue;
     tmaSum += tma; tmaCount++;
