@@ -1301,10 +1301,17 @@ function revalidateSockets() {
 setInterval(revalidateSockets, 15_000).unref();
 
 function slaAlertsForUser(user: CrmUser) {
-  return visibleSlaAlerts({
-    alerts: calculateSlaAlerts(conversations.values(), assignments, settingsStore.get().settings),
-    user, conversations, assignments, access: conversationAccess
-  });
+  const byCompany = new Map<string, StoredConversation[]>();
+  for (const conversation of conversations.values()) {
+    const companyId = companyOfId(conversation.id);
+    const group = byCompany.get(companyId) ?? [];
+    group.push(conversation);
+    byCompany.set(companyId, group);
+  }
+  const alerts = [...byCompany.entries()].flatMap(([companyId, items]) =>
+    calculateSlaAlerts(items, assignments, settingsStore.get(companyId).settings)
+  );
+  return visibleSlaAlerts({ alerts, user, conversations, assignments, access: conversationAccess });
 }
 // Temporizadores ao vivo: o atendente vê os seus; quem tem "Ver alertas de todos" (supervisor)
 // ou é administrador vê todos, no painel de SLA. Mesmas regras de visibilidade dos alertas.
@@ -1313,7 +1320,7 @@ app.get('/api/sla/clocks', (req, res) => {
   if (!user) return res.status(401).json({ error: 'Não autenticado.' });
   const actor = actorOf(user);
   const canSeeAll = actor.kind === 'admin' || has(actor, 'alerts.view_all');
-  const settings = settingsStore.get().settings;
+  const defaultSettings = settingsStore.get(companyScopeOf(user)).settings;
   const now = Date.now();
   const clocks = [];
   for (const conversation of conversations.values()) {
@@ -1322,6 +1329,7 @@ app.get('/api/sla/clocks', (req, res) => {
     if (level === 'none') continue;
     const assignment = assignments.get(conversation.id);
     if (!canSeeAll && assignment?.assignedTo !== user.id) continue;
+    const settings = settingsStore.get(companyOfId(conversation.id)).settings;
     const clock = calculateConversationClock(conversation, assignment, settings, now);
     if (!clock) continue;
     clocks.push({
@@ -1333,7 +1341,7 @@ app.get('/api/sla/clocks', (req, res) => {
     });
   }
   // Média da 1ª resposta humana hoje (atendimentos visíveis com resposta no dia de hoje).
-  const today = new Date(now).toLocaleDateString('pt-BR', { timeZone: settings.timezone });
+  const today = new Date(now).toLocaleDateString('pt-BR', { timeZone: defaultSettings.timezone });
   let replySum = 0, replyCount = 0;
   for (const [id, assignment] of assignments) {
     const conversation = conversations.get(id);
@@ -1341,6 +1349,7 @@ app.get('/api/sla/clocks', (req, res) => {
     if (new Date(assignment.firstReplyAt).toLocaleDateString('pt-BR', { timeZone: settings.timezone }) !== today) continue;
     if (conversationAccess.access(user, conversation) === 'none') continue;
     if (!canSeeAll && assignment.assignedTo !== user.id) continue;
+    const settings = settingsStore.get(companyOfId(id)).settings;
     const reply = firstReplyOf(assignment, settings, now);
     if (reply.seconds === null) continue;
     replySum += reply.seconds; replyCount++;
@@ -1353,6 +1362,7 @@ app.get('/api/sla/clocks', (req, res) => {
     if (new Date(assignment.statusChangedAt).toLocaleDateString('pt-BR', { timeZone: settings.timezone }) !== today) continue;
     if (conversationAccess.access(user, conversation) === 'none') continue;
     if (!canSeeAll && assignment.assignedTo !== user.id) continue;
+    const settings = settingsStore.get(companyOfId(id)).settings;
     const tma = tmaSecondsOf(assignment, settings, now);
     if (tma === null) continue;
     tmaSum += tma; tmaCount++;
