@@ -12,7 +12,7 @@ const initialPosts:Post[]=[{id:'demo-post-1',caption:'Uma novidade especial est�
 
 export function MarketingCenter(){
  const [tab,setTab]=useState<'overview'|'library'|'composer'|'calendar'|'ads'>('overview');
- const [assets,setAssets]=useState<Asset[]>(()=>readStore().assets||[]);
+ const [assets,setAssets]=useState<Asset[]>([]);
  const [posts,setPosts]=useState<Post[]>(()=>readStore().posts||initialPosts);
  const [campaigns,setCampaigns]=useState<Campaign[]>(()=>readStore().campaigns||[]);
  const [caption,setCaption]=useState('');
@@ -27,7 +27,7 @@ export function MarketingCenter(){
  const [audience,setAudience]=useState('Fortaleza e região metropolitana');
  const [notice,setNotice]=useState('');
  const fileRef=useRef<HTMLInputElement>(null);
- useEffect(()=>{try{localStorage.setItem(STORE,JSON.stringify({assets,posts,campaigns}))}catch{setNotice('Armazenamento local cheio. Remova arquivos grandes e tente novamente.')}},[assets,posts,campaigns]);
+ useEffect(()=>{try{localStorage.setItem(STORE,JSON.stringify({posts,campaigns}))}catch{setNotice('Não foi possível salvar os rascunhos neste navegador.')}},[posts,campaigns]);
  const selectedAssets=useMemo(()=>assets.filter(a=>selected.includes(a.id)),[assets,selected]);
  const totalBudget=Number(budget||0)*Number(duration||0);
  function addFiles(files:FileList|null){
