@@ -1216,9 +1216,21 @@ function recordHeat(conversationId: string, text: string) {
   emitConversationHistory();
 }
 app.use(copilotRoutes({ conversations, access: conversationAccess, service: copilotService, onAnalysis: recordHeat, canViewReports: user => canViewReports(actorOf(user)), audit: auditLog,
-  reportContext: {
-    memberName: id => { const owner = ownerUser(); if (owner && id === owner.id) return owner.name; try { return usersStore.get(id)?.name ?? undefined; } catch { return undefined; } },
-    courseExists: name => dealsStore.list().some(deal => (deal.course || '').trim() === name)
+  reportContext: user => {
+    const companyId = companyScopeOf(user);
+    return {
+      memberName: id => {
+        const owner = ownerUser();
+        if (owner && id === owner.id) return owner.name;
+        try {
+          const account = usersStore.get(id);
+          return account?.active && account.companyId === companyId ? account.name : undefined;
+        } catch { return undefined; }
+      },
+      courseExists: name => dealsStore.list().some(deal =>
+        dealCompany(deal) === companyId && (deal.course || '').trim() === name
+      )
+    };
   } }));
 // Mapa de calor: atendimentos encerrados agrupados pela etapa em que pararam e pelo motivo.
 app.get('/api/reports/heatmap', (req, res) => {
