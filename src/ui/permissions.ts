@@ -8,7 +8,7 @@
 export type UiUser = { id: string; role: string; kind?: 'user'; permissions?: string[] };
 export type UiConversation = { assignedTo?: string | null; status?: 'queue' | 'in_progress' | 'waiting' | 'closed' | null; preview?: boolean };
 export type UiStatus = 'queue' | 'in_progress' | 'waiting' | 'closed';
-export type UiModule = 'inbox' | 'conversations' | 'contacts' | 'kanban' | 'dashboard' | 'tasks' | 'reports' | 'businesses' | 'automation' | 'settings';
+export type UiModule = 'inbox' | 'conversations' | 'contacts' | 'kanban' | 'dashboard' | 'tasks' | 'reports' | 'businesses' | 'automation' | 'settings' | 'marketing';
 
 export const UI_STATUSES: readonly UiStatus[] = ['queue', 'in_progress', 'waiting', 'closed'];
 
@@ -25,7 +25,7 @@ export function can(user: UiUser, permission: string): boolean {
  * atendimento e os próprios resultados de vendas. Relatórios/Visão 360/BI, automações e
  * configurações não aparecem para ele, e o servidor recusa as rotas correspondentes.
  */
-export const ADMIN_ONLY_MODULES: readonly UiModule[] = ['reports', 'automation', 'settings'];
+export const ADMIN_ONLY_MODULES: readonly UiModule[] = ['reports', 'automation', 'settings', 'marketing'];
 
 export function moduleAllowed(user: UiUser, module: UiModule): boolean {
   if (ADMIN_ONLY_MODULES.includes(module)) return isGeneralAdmin(user);

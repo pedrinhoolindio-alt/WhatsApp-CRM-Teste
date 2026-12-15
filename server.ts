@@ -79,6 +79,7 @@ import { createOllamaProvider } from './src/ai/providers/ollama.js';
 import { createGeminiProvider } from './src/ai/providers/gemini.js';
 import { copilotRoutes } from './src/ai/routes.js';
 import { createLiveCopilot } from './src/ai/live.js';
+import { marketingRoutes } from './src/marketing/routes.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
 // usuário do serviço: arquivos 0600 e pastas 0700.
@@ -173,7 +174,7 @@ app.post('/api/auth/company', requireAuth, (req, res) => {
 app.get('/api/auth/me', (req, res, next) => AUTH_DISABLED ? res.json({ user: PREVIEW_USER }) : whoAmI(req, res));
 app.post('/api/users', requireAuth, createUser);
 app.use('/api', (req, res, next) => {
-  if (req.path === '/health' || req.path === '/health/ready' || req.path.startsWith('/auth/')) return next();
+  if (req.path === '/health' || req.path === '/health/ready' || req.path.startsWith('/auth/') || req.path.startsWith('/marketing/oauth/')) return next();
   return requireAuth(req, res, next);
 });
 
@@ -887,6 +888,7 @@ app.delete('/api/whatsapp/lines/:id', async (req, res) => {
 const usersStore = new UsersStore(path.join(DATA_DIR, 'users.json'), { ownerEmail: process.env.CRM_OWNER_EMAIL || '' });
 const auditLog = new AuditLog(path.join(DATA_DIR, 'audit'));
 configureUserAccounts({ users: usersStore, audit: auditLog, companyActive: id => companiesStore.isActive(id) });
+app.use(marketingRoutes(DATA_DIR, id => companiesStore.isActive(id)));
 // F1.8 (PR 5): intenções que ficaram sem resultado (queda no meio da ação) viram `unknown`,
 // nunca sucesso. Falha aqui não impede a partida: a intenção continua no arquivo.
 try {
