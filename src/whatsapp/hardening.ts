@@ -11,18 +11,24 @@ type UserLike = { role?: string } | undefined;
  * Links simbólicos não são seguidos (nem alterados): um link para fora da pasta não deixa
  * o servidor mexer em arquivos de outro lugar.
  */
-export function restrictTree(root: string) {
+export function restrictTree(root: string, platform: NodeJS.Platform = process.platform) {
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  const rootStat = fs.lstatSync(root);
+  if (rootStat.isSymbolicLink()) return; // a raiz configurada é um link: não percorre
+  if (!rootStat.isDirectory()) throw new Error('A raiz de dados do CRM não é uma pasta.');
+
+  // Windows não implementa os modos POSIX 0700/0600 por chmod. As pastas criadas
+  // dentro do perfil do usuário herdam as ACLs do Windows; tentar chmod causa EPERM.
+  // Ainda percorremos a árvore para validar a estrutura sem seguir links simbólicos.
   const visit = (dir: string) => {
-    fs.chmodSync(dir, 0o700);
+    if (platform !== 'win32') fs.chmodSync(dir, 0o700);
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) visit(full);
-      else if (entry.isFile()) fs.chmodSync(full, 0o600);
+      else if (entry.isFile() && platform !== 'win32') fs.chmodSync(full, 0o600);
     }
   };
-  if (fs.lstatSync(root).isSymbolicLink()) return; // a raiz configurada é um link: não percorre
   visit(root);
 }
 
