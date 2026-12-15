@@ -59,11 +59,11 @@ function decryptToken(value:string):string {
  const [iv,tag,data]=value.split('.');const decipher=createDecipheriv('aes-256-gcm',key,Buffer.from(iv,'base64url'));decipher.setAuthTag(Buffer.from(tag,'base64url'));
  return Buffer.concat([decipher.update(Buffer.from(data,'base64url')),decipher.final()]).toString('utf8');
 }
-function connectionFile(companyId:string){return path.join(dataDir,'marketing',companyId,'connections.json')}
-function loadConnections(companyId:string):any[] {return readJson(connectionFile(companyId),[])}
-function saveConnection(companyId:string,provider:Provider,data:any){
- const rows=loadConnections(companyId).filter(row=>row.provider!==provider);
- rows.push({provider,...data,updatedAt:new Date().toISOString()});writeJson(connectionFile(companyId),rows);
+function connectionFile(root:string,companyId:string){return path.join(root,'marketing',companyId,'connections.json')}
+function loadConnections(root:string,companyId:string):any[] {return readJson(connectionFile(root,companyId),[])}
+function saveConnection(root:string,companyId:string,provider:Provider,data:any){
+ const rows=loadConnections(root,companyId).filter(row=>row.provider!==provider);
+ rows.push({provider,...data,updatedAt:new Date().toISOString()});writeJson(connectionFile(root,companyId),rows);
 }
 function safePublicConnections(rows:any[]){
  return rows.map(row=>({provider:row.provider,connected:true,connectedAt:row.connectedAt,accountName:row.accountName||null,accountId:row.accountId||null,scopes:row.scopes||[],expiresAt:row.expiresAt||null}));
@@ -88,7 +88,7 @@ export function marketingRoutes(dataDir:string, companyIsActive:(id:string)=>boo
  const readPosts=(req:express.Request):any[]=>readJson(path.join(tenantDir(req),'posts.json'),[]);
  const readCampaigns=(req:express.Request):any[]=>readJson(path.join(tenantDir(req),'campaigns.json'),[]);
  router.get('/api/marketing/connections',(req,res)=>{
-  try{return res.json({connections:safePublicConnections(loadConnections((req as any).marketingCompanyId))});}
+  try{return res.json({connections:safePublicConnections(loadConnections(dataDir,(req as any).marketingCompanyId))});}
   catch{return res.status(503).json({error:'Não foi possível ler as conexões.'});}
  });
  router.get('/api/marketing/connections/:provider/start',(req,res)=>{
@@ -152,13 +152,13 @@ export function marketingRoutes(dataDir:string, companyIsActive:(id:string)=>boo
    }
    const connectedAt=new Date().toISOString();
    const stored={accessToken:encryptToken(token.access_token),refreshToken:token.refresh_token?encryptToken(token.refresh_token):null,tokenType:token.token_type||'bearer',expiresAt:token.expires_in?new Date(Date.now()+Number(token.expires_in)*1000).toISOString():null,accountName,accountId,scopes,connectedAt,connectedBy:pending.userId};
-   saveConnection(pending.companyId,provider,stored);
+   saveConnection(dataDir,pending.companyId,provider,stored);
    return res.status(200).type('text').send('Conta conectada com sucesso. Volte à Central de Marketing e atualize a tela.');
   }catch(error){console.error('[CRM][marketing] Falha no OAuth '+provider+'.');return fail('falha na autorização do provedor');}
  });
  router.delete('/api/marketing/connections/:provider',(req,res)=>{
   const provider=req.params.provider as Provider;if(provider!=='meta'&&provider!=='tiktok')return res.status(404).json({error:'Provedor não suportado.'});
-  try{const rows=loadConnections((req as any).marketingCompanyId).filter(row=>row.provider!==provider);writeJson(connectionFile((req as any).marketingCompanyId),rows);return res.json({ok:true});}
+  try{const rows=loadConnections(dataDir,(req as any).marketingCompanyId).filter(row=>row.provider!==provider);writeJson(connectionFile(dataDir,(req as any).marketingCompanyId),rows);return res.json({ok:true});}
   catch{return res.status(500).json({error:'Não foi possível desconectar a conta.'});}
  });
 
