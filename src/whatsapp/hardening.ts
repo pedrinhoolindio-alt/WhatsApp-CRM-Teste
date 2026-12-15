@@ -14,14 +14,10 @@ type UserLike = { role?: string } | undefined;
 export function restrictTree(root: string) {
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const visit = (dir: string) => {
-    try {
-      fs.chmodSync(dir, 0o700);
-    } catch (error) {
-      // Volumes persistentes de hospedagens podem montar a raiz com permissões
-      // controladas pelo host. Não falhe a inicialização por EPERM apenas na raiz;
-      // continue restringindo todas as pastas e arquivos internos.
-      if (dir !== root || (error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
-    }
+    // A raiz configurada pode ser o ponto de montagem de um volume gerenciado
+    // pelo host (ex.: Render /var/data). Não tente alterar seu modo; ainda
+    // restringimos todas as subpastas e arquivos dentro dela.
+    if (dir !== root) fs.chmodSync(dir, 0o700);
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isSymbolicLink()) continue;
