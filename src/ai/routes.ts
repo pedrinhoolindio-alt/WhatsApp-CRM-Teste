@@ -27,7 +27,7 @@ export function copilotRoutes(deps: {
   /** BI da Visão 360: quem pode pedir análise de relatório (só o administrador geral). */
   canViewReports?: (user: CrmUser) => boolean;
   /** Resolve rótulos do cruzamento (contas, cursos) sem confiar no navegador. */
-  reportContext?: ReportContext;
+  reportContext?: ReportContext | ((user: CrmUser) => ReportContext);
   audit?: AuditLog;
 }) {
   const router = express.Router();
@@ -126,7 +126,9 @@ export function copilotRoutes(deps: {
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => k !== 'report' && k !== 'purpose')) return res.status(400).json({ error: 'Relatório inválido para análise.' });
     const purpose = body.purpose === 'pdf' ? 'pdf' : body.purpose === 'screen' ? 'screen' : null;
     if (!purpose) return res.status(400).json({ error: 'Informe se a análise é para a tela ou para o PDF.' });
-    const checked = validateReportPayload(body.report, deps.reportContext);
+    const reportContext = typeof deps.reportContext === 'function' ? deps.reportContext(user) : deps.reportContext;
+    if (!reportContext) return res.status(503).json({ error: 'Contexto do relatório indisponível.' });
+    const checked = validateReportPayload(body.report, reportContext);
     if (!checked.ok) return res.status(400).json({ error: checked.error });
     if (activeReportByUser.has(user.id)) return res.status(429).json({ error: 'Já existe uma análise em andamento. Aguarde.' });
     const step = beginAudit(deps.audit, res, user, {
@@ -143,7 +145,7 @@ export function copilotRoutes(deps: {
     try {
       let analysis: CopilotSuggestion | { text: string; provider: 'regras'; model: string; createdAt: string };
       try {
-        analysis = await deps.service.analyzeReport({ report: buildReportText(checked.value, deps.reportContext), fallback }, controller.signal);
+        analysis = await deps.service.analyzeReport({ report: buildReportText(checked.value, reportContext), fallback }, controller.signal);
       } catch (error) {
         if (!(error instanceof AiDisabledError) && !(error instanceof AiUnavailableError)) throw error;
         analysis = { text: fallback, provider: 'regras', model: error instanceof AiDisabledError ? 'ia-desligada' : 'ia-indisponivel', createdAt: now };
