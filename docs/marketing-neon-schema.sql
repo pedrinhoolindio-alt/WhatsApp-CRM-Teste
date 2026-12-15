@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS marketing_assets (
   duration_ms integer CHECK (duration_ms IS NULL OR duration_ms > 0),
   created_by text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
-  deleted_at timestamptz
+  deleted_at timestamptz,
+  UNIQUE(company_id, id)
 );
 CREATE INDEX IF NOT EXISTS marketing_assets_company_created_idx
   ON marketing_assets(company_id, created_at DESC) WHERE deleted_at IS NULL;
@@ -54,7 +55,8 @@ CREATE TABLE IF NOT EXISTS marketing_posts (
   scheduled_at timestamptz,
   created_by text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(company_id, id)
 );
 CREATE INDEX IF NOT EXISTS marketing_posts_company_schedule_idx
   ON marketing_posts(company_id, scheduled_at) WHERE status = 'scheduled';
@@ -62,7 +64,7 @@ CREATE INDEX IF NOT EXISTS marketing_posts_company_schedule_idx
 CREATE TABLE IF NOT EXISTS marketing_post_channels (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   company_id text NOT NULL,
-  post_id uuid NOT NULL REFERENCES marketing_posts(id) ON DELETE CASCADE,
+  post_id uuid NOT NULL,
   channel text NOT NULL CHECK (channel IN ('instagram','facebook','tiktok')),
   status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','queued','publishing','published','failed','cancelled')),
   provider_post_id text,
@@ -71,17 +73,20 @@ CREATE TABLE IF NOT EXISTS marketing_post_channels (
   attempt_count integer NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
   idempotency_key text NOT NULL,
   UNIQUE(company_id, post_id, channel),
-  UNIQUE(company_id, idempotency_key)
+  UNIQUE(company_id, idempotency_key),
+  FOREIGN KEY(company_id, post_id) REFERENCES marketing_posts(company_id, id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS marketing_post_channels_due_idx
   ON marketing_post_channels(company_id, status);
 
 CREATE TABLE IF NOT EXISTS marketing_post_assets (
   company_id text NOT NULL,
-  post_id uuid NOT NULL REFERENCES marketing_posts(id) ON DELETE CASCADE,
-  asset_id uuid NOT NULL REFERENCES marketing_assets(id),
+  post_id uuid NOT NULL,
+  asset_id uuid NOT NULL,
   position integer NOT NULL DEFAULT 0,
-  PRIMARY KEY(post_id, asset_id)
+  PRIMARY KEY(post_id, asset_id),
+  FOREIGN KEY(company_id, post_id) REFERENCES marketing_posts(company_id, id) ON DELETE CASCADE,
+  FOREIGN KEY(company_id, asset_id) REFERENCES marketing_assets(company_id, id)
 );
 
 CREATE TABLE IF NOT EXISTS marketing_campaigns (
@@ -103,6 +108,7 @@ CREATE TABLE IF NOT EXISTS marketing_campaigns (
   updated_at timestamptz NOT NULL DEFAULT now(),
   approved_by text,
   approved_at timestamptz,
+  UNIQUE(company_id, id),
   CHECK (ends_at IS NULL OR ends_at > starts_at),
   CHECK (status NOT IN ('active') OR (approved_by IS NOT NULL AND approved_at IS NOT NULL))
 );
@@ -111,15 +117,17 @@ CREATE INDEX IF NOT EXISTS marketing_campaigns_company_created_idx
 
 CREATE TABLE IF NOT EXISTS marketing_campaign_assets (
   company_id text NOT NULL,
-  campaign_id uuid NOT NULL REFERENCES marketing_campaigns(id) ON DELETE CASCADE,
-  asset_id uuid NOT NULL REFERENCES marketing_assets(id),
-  PRIMARY KEY(campaign_id, asset_id)
+  campaign_id uuid NOT NULL,
+  asset_id uuid NOT NULL,
+  PRIMARY KEY(campaign_id, asset_id),
+  FOREIGN KEY(company_id, campaign_id) REFERENCES marketing_campaigns(company_id, id) ON DELETE CASCADE,
+  FOREIGN KEY(company_id, asset_id) REFERENCES marketing_assets(company_id, id)
 );
 
 CREATE TABLE IF NOT EXISTS marketing_insights (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   company_id text NOT NULL,
-  campaign_id uuid NOT NULL REFERENCES marketing_campaigns(id) ON DELETE CASCADE,
+  campaign_id uuid NOT NULL,
   platform text NOT NULL CHECK (platform IN ('meta','tiktok')),
   period_start date NOT NULL,
   period_end date NOT NULL,
@@ -132,6 +140,7 @@ CREATE TABLE IF NOT EXISTS marketing_insights (
   raw_metrics jsonb NOT NULL DEFAULT '{}'::jsonb,
   fetched_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE(company_id, campaign_id, platform, period_start, period_end),
+  FOREIGN KEY(company_id, campaign_id) REFERENCES marketing_campaigns(company_id, id) ON DELETE CASCADE,
   CHECK (period_end >= period_start)
 );
 
