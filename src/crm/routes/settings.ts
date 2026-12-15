@@ -82,7 +82,9 @@ export function settingsRoutes({ store, audit, now = () => new Date() }: { store
   }
 
   router.get('/api/admin/settings', (req, res) => {
-    if (!ownerOnly(req, res, 'settings.view')) return;
+    const user = ownerOnly(req, res, 'settings.view');
+    if (!user) return;
+    const companyId = companyScopeOf(user);
     return res.json({ ...store.get(companyId), defaults: DEFAULT_SLA_SETTINGS });
   });
 
@@ -105,7 +107,7 @@ export function settingsRoutes({ store, audit, now = () => new Date() }: { store
       return res.status(500).json({ error: 'Não foi possível salvar as configurações. Nada foi alterado.' });
     }
     step.ok({ changed });
-    return res.json({ ok: true, unchanged: false, ...store.get() });
+    return res.json({ ok: true, unchanged: false, ...store.get(companyId) });
   });
 
   return router;
