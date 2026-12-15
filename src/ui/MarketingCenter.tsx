@@ -30,9 +30,6 @@ export function MarketingCenter({apiFetch}:Props){
  const [duration,setDuration]=useState('7');
  const [audience,setAudience]=useState('Fortaleza e região metropolitana');
  const [notice,setNotice]=useState('');
- async function refreshConnections(){const r=await apiFetch('/api/marketing/connections');const d=await r.json();if(!r.ok)throw new Error(d.error||'Falha ao consultar conexões.');setConnections(d.connections||[])}
- async function connectProvider(provider:'meta'|'tiktok'){try{const r=await apiFetch('/api/marketing/connections/'+provider+'/start');const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível iniciar conexão.');window.location.assign(d.authorizationUrl)}catch(e:any){setNotice(e.message)}}
- async function disconnectProvider(provider:'meta'|'tiktok'){try{const r=await apiFetch('/api/marketing/connections/'+provider,{method:'DELETE'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Falha ao desconectar.');await refreshConnections();setNotice('Conta desconectada.')}catch(e:any){setNotice(e.message)}}
  const fileRef=useRef<HTMLInputElement>(null);
  async function refreshConnections(){const r=await apiFetch('/api/marketing/connections');const d=await r.json();if(!r.ok)throw new Error(d.error||'Falha ao consultar conexões.');setConnections(d.connections||[])}
  async function connectProvider(provider:'meta'|'tiktok'){try{const r=await apiFetch('/api/marketing/connections/'+provider+'/start');const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível iniciar conexão.');window.location.assign(d.authorizationUrl)}catch(e:any){setNotice(e.message)}}
@@ -44,8 +41,8 @@ export function MarketingCenter({apiFetch}:Props){
   if(!files)return;
   const accepted=Array.from(files).filter(f=>f.type.startsWith('image/')||f.type.startsWith('video/'));
   if(accepted.length!==files.length)setNotice('Alguns arquivos foram ignorados. Envie apenas fotos ou vídeos.');
-  const tooLarge=accepted.filter(f=>f.size>20*1024*1024);
-  if(tooLarge.length)setNotice('Arquivos acima de 20 MB não foram adicionados nesta demonstração.');
+  const tooLarge=accepted.filter(f=>f.size>100*1024*1024);
+  if(tooLarge.length)setNotice('Arquivos acima de 100 MB não foram adicionados.');
   const ready=accepted.filter(f=>f.size<=20*1024*1024);
   void Promise.all(ready.map(async file=>{const response=await apiFetch('/api/marketing/assets',{method:'POST',headers:{'Content-Type':file.type,'X-File-Name':encodeURIComponent(file.name)},body:file});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha no upload.');const a=data.asset;return {id:a.id,name:a.originalName,type:a.kind,url:'/api/marketing/assets/'+a.id,size:a.sizeBytes,addedAt:a.createdAt} as Asset})).then(added=>{setAssets(old=>[...added,...old]);setNotice(added.length+' arquivo(s) armazenado(s) no servidor.');}).catch(e=>setNotice(e.message));
  }
@@ -79,7 +76,7 @@ export function MarketingCenter({apiFetch}:Props){
    <div className="marketing-panel"><div className="marketing-panel-head"><div><h3>Publicações recentes</h3><p>Conteúdos preparados no CRM</p></div><button onClick={()=>setTab('calendar')}>Ver calendário</button></div>{posts.length===0?<p className="marketing-empty">Nenhuma publicação criada ainda.</p>:posts.slice(0,4).map(p=><div className="marketing-list-row" key={p.id}><div className="marketing-list-icon"><ImagePlus/></div><div className="marketing-list-main"><b>{p.caption.slice(0,70)}</b><small>{p.channels.join(' · ')} · {p.format}</small></div><span className="marketing-status">{p.status}</span></div>)}</div>
   </div>}
   {tab==='library'&&<div className="marketing-content">
-   <div className="marketing-panel marketing-upload"><div className="marketing-upload-icon"><Upload/></div><h3>Sua biblioteca de mídia</h3><p>Adicione fotos e vídeos para usar nas publicações e nos anúncios.</p><input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/avif,video/mp4,video/quicktime,video/webm" multiple hidden onChange={e=>addFiles(e.target.files)}/><button className="marketing-primary" onClick={()=>fileRef.current?.click()}><Upload size={16}/> Selecionar arquivos</button><small>Protótipo: até 20 MB por arquivo. Fotos e vídeos.</small></div>
+   <div className="marketing-panel marketing-upload"><div className="marketing-upload-icon"><Upload/></div><h3>Sua biblioteca de mídia</h3><p>Adicione fotos e vídeos para usar nas publicações e nos anúncios.</p><input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/avif,video/mp4,video/quicktime,video/webm" multiple hidden onChange={e=>addFiles(e.target.files)}/><button className="marketing-primary" onClick={()=>fileRef.current?.click()}><Upload size={16}/> Selecionar arquivos</button><small>Até 100 MB por arquivo. Fotos e vídeos.</small></div>
    <div className="marketing-panel-head"><div><h3>Arquivos adicionados</h3><p>{assets.length} item(ns)</p></div></div>
    {assets.length===0?<div className="marketing-empty">Sua biblioteca está vazia. Envie a primeira foto ou vídeo.</div>:<div className="marketing-assets">{assets.map(a=><div className="marketing-asset" key={a.id}><div className="marketing-asset-preview">{a.type==='image'?<img src={a.url} alt={a.name}/>:<video src={a.url} muted/>}{a.type==='video'&&<span className="marketing-video-tag"><Play size={12}/></span>}</div><div className="marketing-asset-info"><b title={a.name}>{a.name}</b><small>{(a.size/1024/1024).toFixed(1)} MB · {a.type==='image'?'Imagem':'Vídeo'}</small></div><button title="Remover arquivo" onClick={()=>{void apiFetch('/api/marketing/assets/'+a.id,{method:'DELETE'}).then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível excluir.');setAssets(old=>old.filter(x=>x.id!==a.id));setSelected(old=>old.filter(x=>x!==a.id));}).catch(e=>setNotice(e.message));}}><Trash2 size={15}/></button></div>)}</div>}
   </div>}
