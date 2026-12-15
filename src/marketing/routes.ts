@@ -1,7 +1,7 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, randomBytes, createCipheriv, createDecipheriv, createHash as hash } from 'node:crypto';
 import { currentUser, companyScopeOf, type CrmUser } from '../auth.js';
 import { isCompanyId } from '../accounts/companies-store.js';
 import { validateMarketingCampaign, validateSocialPost } from './contracts.js';
@@ -14,7 +14,7 @@ type PostRecord = ReturnType<typeof validateSocialPost> extends {ok:true;value:i
 type CampaignRecord = ReturnType<typeof validateMarketingCampaign> extends {ok:true;value:infer T}?T:any;
 const MAX_FILE_BYTES=100*1024*1024;
 const MIME_EXT:Record<string,string>={'image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp','image/avif':'.avif','video/mp4':'.mp4','video/quicktime':'.mov','video/webm':'.webm'};
-const safeName=(name:string)=>path.basename(name).replace(/[\u0000-\u001f\u007f]/g,'_').slice(0,180)||'arquivo';
+const safeName=(name:string)=>path.basename(name).replace(/[\u0000-\u001f\u007f"\\]/g,'_').slice(0,180)||'arquivo';
 const iso=(v:unknown)=>typeof v==='string'&&!Number.isNaN(Date.parse(v));
 function detectMime(b:Buffer):string|null {
  if(b.length>=3&&b[0]===0xff&&b[1]===0xd8&&b[2]===0xff)return 'image/jpeg';
@@ -40,6 +40,35 @@ function canManage(user:CrmUser|null):boolean {
  // operar o módulo. Funcionários nunca recebem acesso por acidente.
  return Boolean(user&&user.role==='admin'&&user.kind!=='user');
 }
+
+
+type Provider='meta'|'tiktok';
+type OAuthState={companyId:string;userId:string;provider:Provider;expiresAt:number;verifier?:string};
+const oauthStates=new Map<string,OAuthState>();
+function encryptionKey():Buffer|null {
+ const raw=process.env.CRM_MARKETING_TOKEN_KEY||'';
+ try{const key=Buffer.from(raw,'base64');return key.length===32?key:null}catch{return null}
+}
+function encryptToken(value:string):string {
+ const key=encryptionKey();if(!key)throw new Error('CRM_MARKETING_TOKEN_KEY ausente ou inválida.');
+ const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv),encrypted=Buffer.concat([cipher.update(value,'utf8'),cipher.final()]);
+ return [iv.toString('base64url'),cipher.getAuthTag().toString('base64url'),encrypted.toString('base64url')].join('.');
+}
+function decryptToken(value:string):string {
+ const key=encryptionKey();if(!key)throw new Error('CRM_MARKETING_TOKEN_KEY ausente ou inválida.');
+ const [iv,tag,data]=value.split('.');const decipher=createDecipheriv('aes-256-gcm',key,Buffer.from(iv,'base64url'));decipher.setAuthTag(Buffer.from(tag,'base64url'));
+ return Buffer.concat([decipher.update(Buffer.from(data,'base64url')),decipher.final()]).toString('utf8');
+}
+function connectionFile(companyId:string){return path.join(dataDir,'marketing',companyId,'connections.json')}
+function loadConnections(companyId:string):any[] {return readJson(connectionFile(companyId),[])}
+function saveConnection(companyId:string,provider:Provider,data:any){
+ const rows=loadConnections(companyId).filter(row=>row.provider!==provider);
+ rows.push({provider,...data,updatedAt:new Date().toISOString()});writeJson(connectionFile(companyId),rows);
+}
+function safePublicConnections(rows:any[]){
+ return rows.map(row=>({provider:row.provider,connected:true,connectedAt:row.connectedAt,accountName:row.accountName||null,accountId:row.accountId||null,scopes:row.scopes||[],expiresAt:row.expiresAt||null}));
+}
+
 export function marketingRoutes(dataDir:string, companyIsActive:(id:string)=>boolean){
  const router=express.Router();
  router.use('/api/marketing',(req,res,next)=>{
@@ -57,6 +86,81 @@ export function marketingRoutes(dataDir:string, companyIsActive:(id:string)=>boo
  const readAssets=(req:express.Request):AssetRecord[]=>readJson(path.join(tenantDir(req),'assets.json'),[]);
  const readPosts=(req:express.Request):any[]=>readJson(path.join(tenantDir(req),'posts.json'),[]);
  const readCampaigns=(req:express.Request):any[]=>readJson(path.join(tenantDir(req),'campaigns.json'),[]);
+ router.get('/api/marketing/connections',(req,res)=>{
+  try{return res.json({connections:safePublicConnections(loadConnections((req as any).marketingCompanyId))});}
+  catch{return res.status(503).json({error:'Não foi possível ler as conexões.'});}
+ });
+ router.get('/api/marketing/connections/:provider/start',(req,res)=>{
+  const provider=req.params.provider as Provider;
+  if(provider!=='meta'&&provider!=='tiktok')return res.status(404).json({error:'Provedor não suportado.'});
+  if(!encryptionKey())return res.status(503).json({error:'Configure CRM_MARKETING_TOKEN_KEY antes de conectar contas.'});
+  const state=randomBytes(32).toString('base64url'),companyId=(req as any).marketingCompanyId as string,userId=(req as any).marketingActorId as string;
+  const redirectUri=process.env[provider==='meta'?'META_MARKETING_REDIRECT_URI':'TIKTOK_MARKETING_REDIRECT_URI']||'';
+  if(!redirectUri.startsWith('https://'))return res.status(503).json({error:'Configure a URL HTTPS de retorno OAuth para este provedor.'});
+  let url:URL;
+  if(provider==='meta'){
+   const clientId=process.env.META_APP_ID||'';
+   if(!clientId)return res.status(503).json({error:'Configure META_APP_ID.'});
+   oauthStates.set(state,{companyId,userId,provider,expiresAt:Date.now()+10*60*1000});
+   url=new URL('https://www.facebook.com/v27.0/dialog/oauth');
+   url.searchParams.set('client_id',clientId);url.searchParams.set('redirect_uri',redirectUri);url.searchParams.set('state',state);
+   url.searchParams.set('response_type','code');url.searchParams.set('scope','pages_show_list,pages_read_engagement,instagram_basic,instagram_content_publish,ads_read,ads_management');
+  }else{
+   const clientKey=process.env.TIKTOK_CLIENT_KEY||'';
+   if(!clientKey)return res.status(503).json({error:'Configure TIKTOK_CLIENT_KEY.'});
+   const verifier=randomBytes(32).toString('base64url'),challenge=hash('sha256').update(verifier).digest('base64url');
+   oauthStates.set(state,{companyId,userId,provider,expiresAt:Date.now()+10*60*1000,verifier});
+   url=new URL('https://www.tiktok.com/v2/auth/authorize/');
+   url.searchParams.set('client_key',clientKey);url.searchParams.set('redirect_uri',redirectUri);url.searchParams.set('state',state);
+   url.searchParams.set('response_type','code');url.searchParams.set('scope','user.info.basic,video.publish,video.upload');
+   url.searchParams.set('code_challenge',challenge);url.searchParams.set('code_challenge_method','S256');
+  }
+  return res.json({authorizationUrl:url.toString()});
+ });
+ router.get('/api/marketing/oauth/:provider/callback',async(req,res)=>{
+  const provider=req.params.provider as Provider,state=String(req.query.state||''),code=String(req.query.code||'');
+  const pending=oauthStates.get(state);oauthStates.delete(state);
+  const fail=(message:string)=>res.status(400).type('text').send('Não foi possível conectar a conta: '+message+'. Feche esta janela e tente novamente no CRM.');
+  if(!pending||pending.provider!==provider||pending.expiresAt<Date.now()||!code)return fail('autorização inválida ou expirada');
+  if(!companyIsActive(pending.companyId))return fail('empresa indisponível');
+  try{
+   const redirectUri=process.env[provider==='meta'?'META_MARKETING_REDIRECT_URI':'TIKTOK_MARKETING_REDIRECT_URI']||'';
+   let token:any,accountName:string|null=null,accountId:string|null=null,scopes:string[]=[];
+   if(provider==='meta'){
+    const clientId=process.env.META_APP_ID||'',clientSecret=process.env.META_APP_SECRET||'';
+    if(!clientId||!clientSecret)throw new Error('Credenciais Meta não configuradas');
+    const exchange=new URL('https://graph.facebook.com/v27.0/oauth/access_token');
+    exchange.searchParams.set('client_id',clientId);exchange.searchParams.set('client_secret',clientSecret);exchange.searchParams.set('redirect_uri',redirectUri);exchange.searchParams.set('code',code);
+    const response=await fetch(exchange);token=await response.json() as any;if(!response.ok||!token.access_token)throw new Error('A Meta recusou a troca do código OAuth');
+    const longUrl=new URL('https://graph.facebook.com/v27.0/oauth/access_token');
+    longUrl.searchParams.set('grant_type','fb_exchange_token');longUrl.searchParams.set('client_id',clientId);longUrl.searchParams.set('client_secret',clientSecret);longUrl.searchParams.set('fb_exchange_token',token.access_token);
+    const longResponse=await fetch(longUrl);const longToken=await longResponse.json() as any;if(longResponse.ok&&longToken.access_token)token=longToken;
+    const pagesUrl=new URL('https://graph.facebook.com/v27.0/me/accounts');pagesUrl.searchParams.set('fields','id,name,instagram_business_account{id,username}');pagesUrl.searchParams.set('access_token',token.access_token);
+    const pagesResponse=await fetch(pagesUrl);const pages=await pagesResponse.json() as any;
+    if(pagesResponse.ok&&Array.isArray(pages.data)&&pages.data.length){accountName=pages.data.map((p:any)=>p.name).join(', ');accountId=pages.data[0].id;}
+    scopes=String(token.granted_scopes||'').split(',').filter(Boolean);
+   }else{
+    const clientKey=process.env.TIKTOK_CLIENT_KEY||'',clientSecret=process.env.TIKTOK_CLIENT_SECRET||'';
+    if(!clientKey||!clientSecret||!pending.verifier)throw new Error('Credenciais TikTok não configuradas');
+    const response=await fetch('https://open.tiktokapis.com/v2/oauth/token/',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_key:clientKey,client_secret:clientSecret,code,grant_type:'authorization_code',redirect_uri:redirectUri,code_verifier:pending.verifier})});
+    const body=await response.json() as any;if(!response.ok||body.error?.code!=='ok'||!body.data?.access_token)throw new Error('O TikTok recusou a troca do código OAuth');
+    token=body.data;accountId=token.open_id||null;
+    const info=await fetch('https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,username',{headers:{Authorization:'Bearer '+token.access_token}});
+    const profile=await info.json() as any;if(info.ok)accountName=profile.data?.user?.display_name||profile.data?.user?.username||null;
+    scopes=String(token.scope||'').split(',').filter(Boolean);
+   }
+   const connectedAt=new Date().toISOString();
+   const stored={accessToken:encryptToken(token.access_token),refreshToken:token.refresh_token?encryptToken(token.refresh_token):null,tokenType:token.token_type||'bearer',expiresAt:token.expires_in?new Date(Date.now()+Number(token.expires_in)*1000).toISOString():null,accountName,accountId,scopes,connectedAt,connectedBy:pending.userId};
+   saveConnection(pending.companyId,provider,stored);
+   return res.status(200).type('text').send('Conta conectada com sucesso. Volte à Central de Marketing e atualize a tela.');
+  }catch(error){console.error('[CRM][marketing] Falha no OAuth '+provider+'.');return fail('falha na autorização do provedor');}
+ });
+ router.delete('/api/marketing/connections/:provider',(req,res)=>{
+  const provider=req.params.provider as Provider;if(provider!=='meta'&&provider!=='tiktok')return res.status(404).json({error:'Provedor não suportado.'});
+  try{const rows=loadConnections((req as any).marketingCompanyId).filter(row=>row.provider!==provider);writeJson(connectionFile((req as any).marketingCompanyId),rows);return res.json({ok:true});}
+  catch{return res.status(500).json({error:'Não foi possível desconectar a conta.'});}
+ });
+
  router.get('/api/marketing/state',(req,res)=>{
   try{return res.json({assets:readAssets(req),posts:readPosts(req),campaigns:readCampaigns(req),storage:'private-local',companyId:(req as any).marketingCompanyId});}
   catch{return res.status(503).json({error:'Não foi possível ler os dados da Central de Marketing.'});}
