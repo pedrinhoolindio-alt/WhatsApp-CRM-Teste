@@ -4,17 +4,21 @@ import { ImagePlus, Video, CalendarDays, Megaphone, LayoutGrid, Upload, Trash2, 
 type Asset = { id:string; name:string; type:'image'|'video'; url:string; size:number; addedAt:string };
 type Post = { id:string; caption:string; channels:string[]; format:string; assets:string[]; date:string; status:'Rascunho'|'Agendado'; };
 type Campaign = { id:string; name:string; objective:string; budget:number; duration:number; audience:string; status:'Rascunho'|'Pausada'; };
+type Props = { apiFetch:(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response> };
 
 const STORE='crm.marketing.preview.v1';
 const money=(v:number)=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const readStore=()=>{try{return JSON.parse(localStorage.getItem(STORE)||'{}')}catch{return {}}};
 const initialPosts:Post[]=[{id:'demo-post-1',caption:'Uma novidade especial está chegando! Conheça nossas oportunidades e fale com nossa equipe. 💙',channels:['Instagram','Facebook'],format:'Feed',assets:[],date:'',status:'Rascunho'}];
 
-export function MarketingCenter(){
+export function MarketingCenter({apiFetch}:Props){
  const [tab,setTab]=useState<'overview'|'library'|'composer'|'calendar'|'ads'|'connections'>('overview');
  const [assets,setAssets]=useState<Asset[]>([]);
- const [posts,setPosts]=useState<Post[]>(()=>readStore().posts||initialPosts);
- const [campaigns,setCampaigns]=useState<Campaign[]>(()=>readStore().campaigns||[]);
+ const [loading,setLoading]=useState(true);
+ const [platforms,setPlatforms]=useState<string[]>(['Meta']);
+ const [connections,setConnections]=useState<any[]>([]);
+ const [posts,setPosts]=useState<Post[]>([]);
+ const [campaigns,setCampaigns]=useState<Campaign[]>([]);
  const [caption,setCaption]=useState('');
  const [channels,setChannels]=useState<string[]>(['Instagram','Facebook']);
  const [format,setFormat]=useState('Feed');
@@ -30,7 +34,10 @@ export function MarketingCenter(){
  async function connectProvider(provider:'meta'|'tiktok'){try{const r=await apiFetch('/api/marketing/connections/'+provider+'/start');const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível iniciar conexão.');window.location.assign(d.authorizationUrl)}catch(e:any){setNotice(e.message)}}
  async function disconnectProvider(provider:'meta'|'tiktok'){try{const r=await apiFetch('/api/marketing/connections/'+provider,{method:'DELETE'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Falha ao desconectar.');await refreshConnections();setNotice('Conta desconectada.')}catch(e:any){setNotice(e.message)}}
  const fileRef=useRef<HTMLInputElement>(null);
- useEffect(()=>{try{localStorage.setItem(STORE,JSON.stringify({posts,campaigns}))}catch{setNotice('Não foi possível salvar os rascunhos neste navegador.')}},[posts,campaigns]);
+ async function refreshConnections(){const r=await apiFetch('/api/marketing/connections');const d=await r.json();if(!r.ok)throw new Error(d.error||'Falha ao consultar conexões.');setConnections(d.connections||[])}
+ async function connectProvider(provider:'meta'|'tiktok'){try{const r=await apiFetch('/api/marketing/connections/'+provider+'/start');const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível iniciar conexão.');window.location.assign(d.authorizationUrl)}catch(e:any){setNotice(e.message)}}
+ async function disconnectProvider(provider:'meta'|'tiktok'){try{const r=await apiFetch('/api/marketing/connections/'+provider,{method:'DELETE'});const d=await r.json();if(!r.ok)throw new Error(d.error||'Falha ao desconectar.');await refreshConnections();setNotice('Conta desconectada.')}catch(e:any){setNotice(e.message)}}
+ useEffect(()=>{let alive=true;apiFetch('/api/marketing/state').then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.error||'Falha ao carregar os dados.');if(!alive)return;setAssets((d.assets||[]).map((a:any)=>({id:a.id,name:a.originalName,type:a.kind,url:'/api/marketing/assets/'+a.id,size:a.sizeBytes,addedAt:a.createdAt})));setPosts((d.posts||[]).map((p:any)=>({id:p.id,caption:p.caption,channels:(p.channels||[]).map((x:string)=>x==='instagram'?'Instagram':x==='facebook'?'Facebook':'TikTok'),format:(p.placements||[]).join(', '),assets:p.assetIds||[],date:p.scheduledAt||'',status:p.status==='scheduled'?'Agendado':'Rascunho'})));setCampaigns((d.campaigns||[]).map((x:any)=>({id:x.id,name:x.name,objective:x.objective,budget:x.budget.amountMinor/100,duration:x.endsAt?Math.max(1,Math.ceil((Date.parse(x.endsAt)-Date.parse(x.startsAt))/86400000)):1,audience:[...(x.targeting.regions||[]),...(x.targeting.cities||[])].join(', '),status:'Rascunho'})));}).catch(e=>{if(alive)setNotice(e.message)}).finally(()=>{if(alive)setLoading(false)});refreshConnections().catch(e=>{if(alive)setNotice(e.message)});return()=>{alive=false}},[apiFetch]);
  const selectedAssets=useMemo(()=>assets.filter(a=>selected.includes(a.id)),[assets,selected]);
  const totalBudget=Number(budget||0)*Number(duration||0);
  function addFiles(files:FileList|null){
@@ -62,6 +69,7 @@ export function MarketingCenter(){
   <div className="marketing-hero"><div><div className="marketing-eyebrow"><Sparkles size={14}/> CENTRAL DE MARKETING</div><h2>Seu conteúdo. Suas campanhas. Em um só lugar.</h2><p>Planeje publicações e organize anúncios para Instagram, Facebook e TikTok.</p></div><div className="marketing-hero-mark"><Megaphone size={34}/></div></div>
   <div className="marketing-tabs" role="tablist">{tabs.map(([id,label])=><button key={id} type="button" role="tab" aria-selected={tab===id} className={tab===id?'active':''} onClick={()=>setTab(id)}>{label}</button>)}</div>
   {loading&&<div className="marketing-notice">Carregando dados salvos da empresa...</div>}
+  {loading&&<div className="marketing-notice">Carregando dados da empresa...</div>}
   {notice&&<div className="marketing-notice"><AlertCircle size={16}/><span>{notice}</span><button type="button" onClick={()=>setNotice('')} aria-label="Fechar aviso"><X size={15}/></button></div>}
   <div className="marketing-demo-note"><AlertCircle size={16}/><span><b>Modo de demonstração:</b> arquivos, rascunhos e campanhas ficam neste navegador. As contas sociais ainda não estão conectadas e nada é publicado ou cobrado.</span></div>
   {tab==='connections'&&<div className="marketing-content"><div className="marketing-panel"><div className="marketing-panel-head"><div><h3>Conectar contas sociais</h3><p>Autorize o CRM a acessar os ativos da sua empresa.</p></div></div>{['meta','tiktok'].map(provider=>{const found=connections.find(x=>x.provider===provider);return <div className="marketing-list-row" key={provider}><div className="marketing-list-icon">{provider==='meta'?<Facebook/>:<Play/>}</div><div className="marketing-list-main"><b>{provider==='meta'?'Meta — Instagram e Facebook':'TikTok'}</b><small>{found?('Conectado'+(found.accountName?' · '+found.accountName:'')):'Ainda não conectado'}</small></div>{found?<button onClick={()=>disconnectProvider(provider as 'meta'|'tiktok')}>Desconectar</button>:<button className="marketing-primary" onClick={()=>connectProvider(provider as 'meta'|'tiktok')}>Conectar</button>}</div>})}<p className="marketing-empty">A conexão exige credenciais de desenvolvedor, URL HTTPS de retorno, permissões e aprovação de cada plataforma. Os tokens ficam cifrados no servidor.</p></div></div>}
