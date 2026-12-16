@@ -1,3 +1,4 @@
+import { LoginExperience } from './ui/LoginExperience';
 declare const __CRM_VERCEL_PREVIEW__: boolean;
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -1026,25 +1027,7 @@ export default function App() {
   }
 
   if (checking) return <div style={{minHeight:'100vh',display:'grid',placeItems:'center',background:'#0b1220',color:'#fff'}}>Carregando ConversaCRM...</div>;
-  if (!user) return (
-    <main style={{minHeight:'100vh',display:'grid',placeItems:'center',background:'radial-gradient(circle at top,#1d3b67,#0b1220 65%)',padding:24,color:'#fff'}}>
-      <form onSubmit={submitLogin} style={{width:'100%',maxWidth:420,boxSizing:'border-box',background:'#111c2e',border:'1px solid #2b3b55',borderRadius:18,padding:32,boxShadow:'0 24px 80px #0006'}}>
-        <div style={{display:'flex',alignItems:'center',gap:12,marginBottom:26}}><div style={{background:'#2458e6',borderRadius:12,padding:12}}><MessageCircle size={26}/></div><div><h1 style={{fontSize:25,margin:0}}>ConversaCRM</h1><small style={{color:'#9fb0c8'}}>Acesso da equipe</small></div></div>
-        <h2 style={{fontSize:20,marginBottom:8}}>Entrar na plataforma</h2>
-        <p style={{color:'#9fb0c8',fontSize:14,marginBottom:24}}>Use seu usuário individual para acessar os atendimentos.</p>
-        <label style={{display:'block',fontSize:13,marginBottom:7}}>E-mail</label>
-        <input type="email" required autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:16}}/>
-        <label style={{display:'block',fontSize:13,marginBottom:7}}>Senha</label>
-        <input type="password" required autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:18}}/>
-        {codeField.show && <>
-          <label htmlFor="crm-totp" style={{display:'block',fontSize:13,marginBottom:7}}>{codeField.label}</label>
-          <input id="crm-totp" type="text" required={codeField.required} inputMode="numeric" autoComplete="one-time-code" pattern={codeField.pattern} maxLength={6} placeholder="000000" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} style={{width:'100%',boxSizing:'border-box',padding:13,borderRadius:9,border:'1px solid #40516b',background:'#0b1423',color:'#fff',marginBottom:18,letterSpacing:4}}/>
-        </>}
-        {error && <p role="alert" style={{color:'#ff8c8c',fontSize:13}}>{error}</p>}
-        <button type="submit" disabled={busy} style={{width:'100%',padding:14,border:0,borderRadius:9,background:'#2458e6',color:'#fff',fontWeight:700,cursor:'pointer'}}>{busy?'Entrando...':'Entrar'}</button>
-      </form>
-    </main>
-  );
+  if (!user) return <LoginExperience email={email} password={password} code={code} codeField={codeField} error={error} busy={busy} onSubmit={submitLogin} setEmail={setEmail} setPassword={setPassword} setCode={setCode}/>;
   // F1.8 (ADR-002, PR 3): conta de usuário. Primeiro troca a senha temporária; depois aguarda
   // o PR 4 liberar os atendimentos (o servidor recusa os dados até lá).
   if (user.kind === 'user' && user.mustChangePassword) return <UserAccountGate user={user} onUserChange={setUser} onLogout={signOut}/>;
