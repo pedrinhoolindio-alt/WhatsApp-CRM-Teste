@@ -39,3 +39,11 @@ export function stageChoices(user: Parameters<typeof canChangeStatus>[0], conver
 export function moveRequestBody(conversation: Card, stage: KanbanStage): { status: UiStatus; expectedVersion: number } {
   return { status: statusOfStage(stage), expectedVersion: conversation.statusVersion ?? 0 };
 }
+
+/**
+ * Etapas que o quadro mostra. Pedido do Pedro (14/12): atendimento finalizado sai do quadro
+ * ativo; continua consultável pelo botão "Ver finalizados" (que mostra só essa coluna).
+ */
+export function boardStages(view: 'ativos' | 'finalizados'): ReadonlyArray<(typeof KANBAN_STAGES)[number]> {
+  return KANBAN_STAGES.filter(stage => (view === 'finalizados') === (stage.id === 'finalizado'));
+}

@@ -1,6 +1,7 @@
 // Leitura e gravação dos arquivos locais do CRM (atribuições, contatos e índice de anexos).
 // F1.6: arquivo ausente é permitido; arquivo ilegível/corrompido interrompe a partida para
 // impedir que o CRM suba vazio e sobrescreva dados que ainda podem ser recuperados.
+import { companyOfId, scopedId } from './company-scope.js';
 import fs from 'fs';
 import path from 'path';
 import type { AssignmentRecord, StoredContact, StoredMediaAttachment } from './types.js';
@@ -149,11 +150,13 @@ export function persistContactsFile(file: string, source: Map<string, StoredCont
 }
 
 /** Cria ou atualiza o contato em memória (não grava em disco). */
-export function upsertContactIn(contacts: Map<string, StoredContact>, input: { jid: string; phone?: string; whatsappName?: string }, now = new Date()) {
+export function upsertContactIn(contacts: Map<string, StoredContact>, input: { jid: string; phone?: string; whatsappName?: string; companyId?: string }, now = new Date()) {
   const phone = (input.phone || '').replace(/\D/g, '');
-  const id = contactKey(phone, input.jid);
+  // Multiempresa: o contato é da empresa (id com a marca dela; empresa 1 = id de sempre).
+  const id = scopedId(contactKey(phone, input.jid), input.companyId);
+  const company = companyOfId(id);
   const previous = contacts.get(id) || [...contacts.values()].find(c =>
-    (phone && c.phone === phone) || c.jid === input.jid
+    companyOfId(c.id) === company && ((phone && c.phone === phone) || c.jid === input.jid)
   );
   const contact: StoredContact = {
     id: previous?.id || id,

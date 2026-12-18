@@ -1,3 +1,4 @@
+import { companyOfId } from '../crm/company-scope.js';
 import express from 'express';
 import { currentUser, type CrmUser } from '../auth.js';
 import type { StoredConversation } from '../crm/types.js';
@@ -12,7 +13,7 @@ type AccessControl = {
 };
 
 type CopilotService = {
-  suggest(input: { messages: Array<{ role: 'user' | 'assistant'; content: string }> }, signal?: AbortSignal): Promise<CopilotSuggestion>;
+  suggest(input: { messages: Array<{ role: 'user' | 'assistant'; content: string }>; companyId?: string }, signal?: AbortSignal): Promise<CopilotSuggestion>;
   analyzeReport?(input: { report: string; fallback: string }, signal?: AbortSignal): Promise<CopilotSuggestion>;
 };
 
@@ -82,7 +83,7 @@ export function copilotRoutes(deps: {
       if (!currentConversation || deps.access.access(getUser(req), currentConversation) !== 'full') {
         return res.status(404).json({ error: 'Conversa não encontrada.' });
       }
-      const suggestion = await deps.service.suggest({ messages }, controller.signal);
+      const suggestion = await deps.service.suggest({ messages, companyId: companyOfId(conversationId) }, controller.signal);
       if (controller.signal.aborted || res.destroyed) return;
 
       // Permissões podem mudar enquanto o provedor está gerando. Nunca entregar

@@ -34,6 +34,7 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/auth/logout | público (sem sessão: nada a encerrar) | src/auth |
 | GET | /api/auth/me | sessão (401 sem sessão) | whoAmI |
 | POST | /api/auth/change-password | sessão de conta de usuário (proprietário: 400); senha atual + política; auditada (PR 3) | src/auth |
+| POST | /api/auth/company | admin (administrador geral escolhe a empresa em uso; multiempresa) | server.ts |
 | GET | /api/health | público, resposta mínima | server.ts |
 | GET | /api/health/ready | público, só prontidão | src/ops/health.ts |
 | GET | /api/health/details | sessão + admin | src/ops/health.ts |
@@ -41,6 +42,13 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | GET | /api/whatsapp/status | sessão + admin | src/whatsapp/hardening.ts |
 | POST | /api/whatsapp/connect | sessão + admin | server.ts |
 | POST | /api/whatsapp/disconnect | sessão + admin | server.ts |
+| GET | /api/whatsapp/lines | sessão + admin | server.ts (vários números) |
+| POST | /api/whatsapp/lines | sessão + admin | server.ts |
+| PATCH | /api/whatsapp/lines/:id | sessão + admin | server.ts |
+| POST | /api/whatsapp/lines/:id/on | sessão + admin | server.ts |
+| POST | /api/whatsapp/lines/:id/off | sessão + admin | server.ts |
+| DELETE | /api/whatsapp/lines/:id | sessão + admin | server.ts |
+| GET | /api/whatsapp/line-names | sessão | server.ts (só id e nome dos números) |
 | GET | /api/users | sessão + `conversations.assign` (403 sem a caixa); id e nome do administrador geral e das contas ativas (PR 4) | server.ts |
 | POST | /api/users | sessão; sempre 410 | createUser |
 | GET | /api/conversations | sessão; filtra por `canViewConversation` | routes/conversations.ts |
@@ -63,6 +71,14 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/admin/users/:id/reset-password | admin + confirmação; auditada | src/accounts/routes.ts |
 | POST | /api/admin/users/:id/revoke-sessions | admin (sem confirmação, corta acesso); auditada (PR 3) | src/accounts/routes.ts |
 | POST | /api/admin/users/:id/unlock | admin + confirmação (zera a espera de tentativas); auditada (PR 3) | src/accounts/routes.ts |
+| PUT | /api/admin/users/:id/company-admin | só o administrador geral + confirmação (liga/desliga o administrador da empresa); auditada | src/accounts/routes.ts |
+| GET | /api/admin/companies | admin (lista de empresas com contas e números de cada uma) | src/accounts/companies-routes.ts |
+| POST | /api/admin/companies | admin (cadastra empresa); auditada | src/accounts/companies-routes.ts |
+| PUT | /api/admin/companies/:id/name | admin (renomeia empresa); auditada | src/accounts/companies-routes.ts |
+| POST | /api/admin/companies/:id/deactivate | admin (suspende a empresa e encerra as sessões das contas dela); auditada | src/accounts/companies-routes.ts |
+| POST | /api/admin/companies/:id/reactivate | admin + confirmação (reativa a empresa); auditada | src/accounts/companies-routes.ts |
+| GET | /api/company | sessão (nome e logo da empresa da pessoa, para o topo) | src/accounts/companies-routes.ts |
+| PUT | /api/admin/company | admin da empresa em uso (geral) ou administrador da empresa: nome e logo; auditada | src/accounts/companies-routes.ts |
 | POST | /api/kanban-migration/preview | admin (compara o Kanban antigo do navegador; não grava) | src/crm/routes/kanban-migration.ts |
 | POST | /api/kanban-migration/confirm | admin (registra a migração; idempotente); auditada (PR 6c) | src/crm/routes/kanban-migration.ts |
 | GET | /api/admin/audit | admin (consulta paginada da auditoria; recusa vira `audit.view` denied) | src/ops/audit-routes.ts |
@@ -101,6 +117,8 @@ O servidor **não recebe** eventos do cliente: só emite.
 | whatsapp:disconnected | todos | motivo (texto) |
 | whatsapp:error | todos (QR: só admin) | texto fixo, sem detalhe técnico (D5 corrigida) |
 | whatsapp:qr | só admin | QR de pareamento (sensível) |
+| whatsapp:line-qr | só admin | QR de pareamento de um número `{lineId, qr}` |
+| whatsapp:lines | só admin | números, telefone e estado de cada um |
 | whatsapp:history | cada socket, filtrado por usuário | conversas visíveis; na conexão e a cada mudança |
 | whatsapp:message | sockets que podem ver a conversa | mensagem |
 | whatsapp:message-updated | idem | atualização de mensagem |

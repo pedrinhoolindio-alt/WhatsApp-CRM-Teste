@@ -36,37 +36,45 @@ import { readyHandler, healthDetailsHandler } from './src/ops/health.js';
 import { auditMediaStore, describeMediaAudit, unreferencedMedia, ensureMediaDirPrivate, type MediaAuditReport } from './src/crm/media-integrity.js';
 import { createOutgoingMediaRegistry } from './src/crm/outgoing-media.js';
 import { createConversationAliases } from './src/whatsapp/conversation-identity.js';
-import { acquireSessionLock, SessionLockedError, SESSION_LOCK_HEARTBEAT_MS, type SessionLock } from './src/whatsapp/session-lock.js';
-import { readReconnectDelays, decideAfterClose, type ReconnectStopReason } from './src/whatsapp/reconnect.js';
+import { SessionLockedError, SESSION_LOCK_HEARTBEAT_MS } from './src/whatsapp/session-lock.js';
+import { readReconnectDelays } from './src/whatsapp/reconnect.js';
+import { createLineSession, type LineSession } from './src/whatsapp/line-session.js';
+import { LinesStore, lineAuthDir, cleanLineName, DEFAULT_LINE_ID, DEFAULT_COMPANY_ID, MAX_LINES, type WhatsAppLine } from './src/whatsapp/lines.js';
 import { syncWhatsAppContacts as syncContacts, clearOwnWhatsAppName, handleMessageStatusUpdates } from './src/whatsapp/contact-sync.js';
 import { msgRetryCounterCache, cacheMessageForRetry, getCachedMessageForRetry } from './src/whatsapp/retry-cache.js';
 import { formatTime, isOwnChat, toPublicMediaAttachment } from './src/whatsapp/messages.js';
 import { takeEarlyStatus } from './src/whatsapp/early-status.js';
 import { fillGreetingGender } from './src/crm/name-gender.js';
 import { EMPTY_KNOWLEDGE, knowledgeForPrompt, normalizeKnowledge, type KnowledgeBase } from './src/crm/knowledge.js';
+import { EMPTY_MENU, decideMenuReply, menuText, normalizeMenu, type MenuSession, type ServiceMenu } from './src/crm/service-menu.js';
 import { publicWhatsAppError, WHATSAPP_PUBLIC_ERRORS } from './src/whatsapp/public-error.js';
-import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, socketSessionUser, login as loginUser, logout as logoutUser, whoAmI, createUser, ownerUser, currentUser, verifyOwnerReauth, changePassword, configureUserAccounts, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
+import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, socketSessionUser, login as loginUser, logout as logoutUser, whoAmI, createUser, ownerUser, currentUser, verifyOwnerReauth, verifyAdminReauth, isGeneralAdmin, changePassword, configureUserAccounts, companyScopeOf, setOwnerCompany, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
 import { UsersStore } from './src/accounts/users-store.js';
 import { accountRoutes } from './src/accounts/routes.js';
+import { companyRoutes } from './src/accounts/companies-routes.js';
+import { CompaniesStore } from './src/accounts/companies-store.js';
+import { companyOfId, jidOf, scopedId } from './src/crm/company-scope.js';
+import { companySetting } from './src/crm/company-settings.js';
 import { AuditLog } from './src/ops/audit-log.js';
 import { auditDenied, beginAudit } from './src/crm/audited.js';
 import { auditRoutes } from './src/ops/audit-routes.js';
 import { kanbanMigrationRoutes } from './src/crm/routes/kanban-migration.js';
 import { SettingsStore, settingsRoutes } from './src/crm/routes/settings.js';
 import { DealsStore, dealRoutes } from './src/crm/routes/deals.js';
-import { validateNewDeal } from './src/domain/deals.js';
+import { dealCompany, validateNewDeal } from './src/domain/deals.js';
 import { randomBytes } from 'node:crypto';
 import { ActivitiesStore, activityRoutes } from './src/crm/routes/activities.js';
 import { actorOf, createConversationAccess } from './src/crm/access.js';
 import { canViewReports, has } from './src/domain/access-contract.js';
 import { canAssign, canViewAllContacts } from './src/domain/access-contract.js';
 import { sameClient } from './src/domain/activities.js';
-import { claimForReply, createQueuedAssignment, needsReopen, reopenClosedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
+import { appendServiceEvent, claimForReply, createQueuedAssignment, needsReopen, reopenClosedAssignment, recordCustomerMessage as withCustomerMessage, recordReply as withReply } from './src/domain/service-timeline.js';
 import { calculateSlaAlerts, calculateConversationClock, firstReplyOf, tmaSecondsOf } from './src/domain/sla-engine.js';
 import { visibleSlaAlerts } from './src/crm/sla-audience.js';
 import { readAiConfig } from './src/ai/config.js';
 import { isWhatsAppHomologationMode, canStartWhatsApp, canResumeWhatsAppSession } from './src/whatsapp/homologation.js';
 import { createCopilotService } from './src/ai/service.js';
+import { INGRESSO_LABEL, MOTIVO_LABEL, SDR_HANDOFF_TEXT, applyIntent, askSdr, emptySdrState, sdrContext, sdrStateFor, sdrMessages, updateSdrState, type SdrDecision, type SdrState } from './src/ai/sdr.js';
 import { createOllamaProvider } from './src/ai/providers/ollama.js';
 import { createGeminiProvider } from './src/ai/providers/gemini.js';
 import { copilotRoutes } from './src/ai/routes.js';
@@ -150,6 +158,18 @@ app.get('/api/auth/options', authOptions);
 app.post('/api/auth/login', loginUser);
 app.post('/api/auth/logout', (req, res) => { res.on('finish', () => revalidateSockets()); return logoutUser(req, res); });
 app.post('/api/auth/change-password', (req, res) => { if (AUTH_DISABLED) return res.status(400).json({ error: 'Indisponível no modo de pré-visualização.' }); res.on('finish', () => revalidateSockets()); return changePassword(req, res); });
+// Multiempresa: o administrador geral escolhe a empresa em uso (tudo o que ele vê passa a ser dela).
+app.post('/api/auth/company', requireAuth, (req, res) => {
+  const user = currentUser(req);
+  if (!user || user.kind === 'user' || user.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral troca de empresa.' });
+  const companyId = typeof req.body?.companyId === 'string' ? req.body.companyId : '';
+  const company = companiesStore.get(companyId);
+  if (!company) return res.status(404).json({ error: 'Empresa não encontrada.' });
+  if (!AUTH_DISABLED && !setOwnerCompany(req, company.id)) return res.status(401).json({ error: 'Sessão expirada.' });
+  revalidateSockets();
+  emitConversationHistory();
+  return res.json({ company: { id: company.id, name: company.name, active: company.active } });
+});
 app.get('/api/auth/me', (req, res, next) => AUTH_DISABLED ? res.json({ user: PREVIEW_USER }) : whoAmI(req, res));
 app.post('/api/users', requireAuth, createUser);
 app.use('/api', (req, res, next) => {
@@ -168,105 +188,12 @@ const AUTH_DIR = process.env.WHATSAPP_AUTH_DIR || path.join(__dirname, '.baileys
   for (const dir of [dataDir, process.env.CRM_MEDIA_DIR || path.join(dataDir, 'media'), AUTH_DIR]) restrictTree(dir);
 }
 
-let sock: ReturnType<typeof makeWASocket> | null = null;
-let isConnected = false;
-let isStarting = false;
-let latestQr = '';
-let reconnecting = false;
-
-// F1.7: trava da sessão do WhatsApp (src/whatsapp/session-lock.ts): um processo por sessão.
-let sessionLock: SessionLock | null = null;
-let sessionLockHeartbeat: ReturnType<typeof setInterval> | null = null;
-
+// Sessões do WhatsApp: uma por número (src/whatsapp/line-session.ts), criadas mais abaixo.
+const RECONNECT_DELAYS_MS = readReconnectDelays(process.env.WHATSAPP_RECONNECT_DELAYS_MS);
 const SESSION_LOCK_RENEW_MS = (() => {
   const value = Number(process.env.WHATSAPP_SESSION_LOCK_HEARTBEAT_MS);
   return Number.isInteger(value) && value >= 50 && value <= SESSION_LOCK_HEARTBEAT_MS ? value : SESSION_LOCK_HEARTBEAT_MS;
 })();
-
-function holdSessionLock() {
-  // Reentrante pela própria aquisição (token), não pelo pid: socket recriado após 515 reaproveita.
-  if (sessionLock?.heartbeat()) return;
-  if (sessionLock) {
-    // Perdeu a trava (outra instância assumiu): encerra o que restou e não segue sem trava.
-    onSessionLockLost();
-    throw new SessionLockedError({});
-  }
-  sessionLock = acquireSessionLock({ lockFile: path.resolve(AUTH_DIR) + '.lock' });
-  sessionLockHeartbeat = setInterval(() => {
-    // Renovação conferida pelo token: se a trava passou para outra instância, não a renova.
-    if (sessionLock && !sessionLock.heartbeat()) onSessionLockLost();
-  }, SESSION_LOCK_RENEW_MS);
-  sessionLockHeartbeat.unref();
-}
-
-/**
- * A trava passou para outra instância (ex.: este processo ficou suspenso mais que o prazo de
- * renovação). Estado terminal para a conexão atual: invalida inicializações e eventos antigos,
- * cancela reconexões, fecha o socket sem logout (credenciais ficam) e não tenta de novo sozinho.
- * Só "Conectar" pelo administrador volta a tentar, e precisa adquirir a trava outra vez.
- */
-function onSessionLockLost() {
-  dropSessionLock('lost');
-  manualStop = true;
-  startGeneration++;
-  cancelReconnect();
-  reconnectAttempts = 0;
-  reconnectInfo = { stopped: 'lock_lost' };
-  const current = sock;
-  sock = null;
-  isConnected = false;
-  isStarting = false;
-  latestQr = '';
-  if (current) {
-    for (const event of ['connection.update', 'creds.update', 'messages.upsert', 'contacts.upsert', 'contacts.update'] as const) {
-      try { current.ev.removeAllListeners(event); } catch { /* segue para o end */ }
-    }
-    try { current.end(undefined); } catch (error) { console.error('[Baileys][trava] Falha ao encerrar o socket antigo:', error); }
-  }
-  lastConnectionDiagnosis = { timestamp: new Date().toISOString(), connection: 'close', error: 'session_lock_lost' };
-  emitStatus();
-}
-
-function dropSessionLock(reason: 'lost' | 'released') {
-  if (sessionLockHeartbeat) clearInterval(sessionLockHeartbeat);
-  sessionLockHeartbeat = null;
-  if (reason === 'lost') console.error('[Baileys][trava] A trava da sessão passou para outra instância; a próxima conexão precisa adquiri-la de novo.');
-  sessionLock = null;
-}
-
-function releaseSessionLock() {
-  // Só libera se esta aquisição (token) ainda for a dona: nunca apaga a trava de outra instância.
-  sessionLock?.release();
-  dropSessionLock('released');
-}
-process.once('exit', releaseSessionLock);
-// F1.7: reconexão automática depois de uma queda de uma sessão já pareada (src/whatsapp/reconnect.ts).
-const RECONNECT_DELAYS_MS = readReconnectDelays(process.env.WHATSAPP_RECONNECT_DELAYS_MS);
-let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-let reconnectAttempts = 0;
-let manualStop = false;
-// F1.7: cada "Desconectar" invalida as inicializações em andamento. Um startWhatsApp que
-// começou antes confere a geração depois de cada espera e desiste sem publicar socket.
-let startGeneration = 0;
-
-class StartCancelledError extends Error {
-  constructor() { super('Inicialização do WhatsApp cancelada pelo administrador.'); this.name = 'StartCancelledError'; }
-}
-let reconnectInfo: { attempt: number; nextAt: string } | { stopped: ReconnectStopReason } | null = null;
-
-// Recriação única do socket após o 515 (restartRequired), também cancelável.
-let restartTimer: ReturnType<typeof setTimeout> | null = null;
-
-/** Cancela qualquer nova tentativa agendada: reconexão automática e recriação após 515. */
-function cancelReconnect() {
-  if (reconnectTimer) clearTimeout(reconnectTimer);
-  reconnectTimer = null;
-  if (restartTimer) clearTimeout(restartTimer);
-  restartTimer = null;
-  reconnecting = false;
-}
-let lastConnectionDiagnosis: Record<string, any> | null = null;
-let saveCredsQueue: Promise<void> = Promise.resolve();
 
 const conversations = new Map<string, StoredConversation>();
 const ASSIGNMENTS_FILE = path.join(process.env.CRM_DATA_DIR || path.join(__dirname, 'data'), 'conversation-assignments.json');
@@ -290,8 +217,21 @@ function withAssignment(conversation: StoredConversation): StoredConversation {
 // Na fila (Aquário) ficam só as de receptivo. Conversa que já tem responsável não muda.
 function assignToStarter(conversationId: string, user: { id: string; name: string }) {
   const previous = assignments.get(conversationId);
-  if (previous?.assignedTo) return;
   const at = new Date().toISOString();
+  if (previous?.status === 'closed') {
+    // "Nova conversa" com um cliente de atendimento finalizado: é uma reabertura explícita.
+    // Novo ciclo com quem iniciou (evento claimed); o motivo do encerramento anterior sai.
+    const { closeReason: _reason, closeNote: _note, ...rest } = previous;
+    assignments.set(conversationId, appendServiceEvent({
+      ...rest,
+      assignedTo: user.id, assignedName: user.name, assignedAt: at, status: 'in_progress',
+      statusVersion: (previous.statusVersion ?? 0) + 1, statusChangedAt: at
+    }, { type: 'claimed', at, actorId: user.id, assignedTo: user.id }));
+    saveAssignments();
+    ensureDealForConversation(conversationId, user.id);
+    return;
+  }
+  if (previous?.assignedTo) return;
   assignments.set(conversationId, {
     ...(previous ?? {}),
     assignedTo: user.id, assignedName: user.name, assignedAt: at, status: 'in_progress',
@@ -350,26 +290,42 @@ const CONTACTS_FILE = path.join(DATA_DIR, 'contacts.json');
 // esvaziava a Caixa de entrada: os atendimentos continuavam atribuídos, mas a conversa sumia
 // da tela até o cliente mandar outra mensagem.
 const CONVERSATIONS_FILE = path.join(DATA_DIR, 'conversations.json');
-// Mensagem automática de boas-vindas (Configurações). Texto e liga/desliga em data/welcome.json.
-const WELCOME_FILE = path.join(DATA_DIR, 'welcome.json');
-const KNOWLEDGE_FILE = path.join(DATA_DIR, 'knowledge.json');
+// Multiempresa (src/crm/company-settings.ts): cada empresa tem a sua boas-vindas, menu, base de
+// conhecimento/produtos e espera pelo cliente. Empresa 1 = os arquivos de sempre em data/.
 // Aguardando cliente: depois de X minutos sem o cliente responder, lembrete de follow-up; depois
 // de Y minutos, o CRM sugere encerrar como "Sem resposta do cliente" (nunca encerra sozinho).
-const CUSTOMER_WAIT_FILE = path.join(DATA_DIR, 'customer-wait.json');
-let customerWaitSettings = { followUpMinutes: 120, closeMinutes: 1440 };
-try {
-  if (fs.existsSync(CUSTOMER_WAIT_FILE)) {
-    const w = JSON.parse(fs.readFileSync(CUSTOMER_WAIT_FILE, 'utf8'));
-    if (Number.isInteger(w?.followUpMinutes) && Number.isInteger(w?.closeMinutes)) customerWaitSettings = { followUpMinutes: w.followUpMinutes, closeMinutes: w.closeMinutes };
+const customerWaitOf = companySetting({
+  dataDir: DATA_DIR, fileName: 'customer-wait.json', label: 'espera-cliente',
+  fallback: () => ({ followUpMinutes: 120, closeMinutes: 1440 }),
+  read: raw => {
+    const w = raw as any;
+    if (!Number.isInteger(w?.followUpMinutes) || !Number.isInteger(w?.closeMinutes)) throw new Error('formato');
+    return { followUpMinutes: w.followUpMinutes as number, closeMinutes: w.closeMinutes as number };
   }
-} catch (error) { console.error('[CRM][espera-cliente] Arquivo ilegível; usando o padrão.', error); }
-let knowledgeBase: KnowledgeBase = normalizeKnowledge(EMPTY_KNOWLEDGE);
-try { if (fs.existsSync(KNOWLEDGE_FILE)) knowledgeBase = normalizeKnowledge(JSON.parse(fs.readFileSync(KNOWLEDGE_FILE, 'utf8'))); }
-catch (error) { console.error('[CRM][conhecimento] Arquivo da base de conhecimento ilegível; começando vazia.', error); }
+});
+const knowledgeOf = companySetting<KnowledgeBase>({
+  dataDir: DATA_DIR, fileName: 'knowledge.json', label: 'conhecimento',
+  fallback: () => normalizeKnowledge(EMPTY_KNOWLEDGE), read: raw => normalizeKnowledge(raw)
+});
 type WelcomeSettings = { enabled: boolean; text: string };
-let welcomeSettings: WelcomeSettings = { enabled: false, text: 'Olá! Seja bem-vindo(a) ao atendimento. Em instantes um de nossos atendentes vai falar com você.' };
-try { if (fs.existsSync(WELCOME_FILE)) { const w = JSON.parse(fs.readFileSync(WELCOME_FILE, 'utf8')); if (typeof w?.text === 'string') welcomeSettings = { enabled: w.enabled === true, text: w.text.slice(0, 1000) }; } }
-catch { console.error('[CRM] Não foi possível ler welcome.json; boas-vindas desligadas.'); }
+// Mensagem automática de boas-vindas (Configurações). Texto e liga/desliga em welcome.json.
+const welcomeOf = companySetting<WelcomeSettings>({
+  dataDir: DATA_DIR, fileName: 'welcome.json', label: 'boas-vindas',
+  fallback: () => ({ enabled: false, text: 'Olá! Seja bem-vindo(a) ao atendimento. Em instantes um de nossos atendentes vai falar com você.' }),
+  read: raw => {
+    const w = raw as any;
+    if (typeof w?.text !== 'string') throw new Error('formato');
+    return { enabled: w.enabled === true, text: w.text.slice(0, 1000) };
+  }
+});
+// Menu de atendimento (opções numeradas) que vai junto com a boas-vindas. service-menu.json.
+const serviceMenuOf = companySetting<ServiceMenu>({
+  dataDir: DATA_DIR, fileName: 'service-menu.json', label: 'menu',
+  fallback: () => normalizeMenu(EMPTY_MENU), read: raw => normalizeMenu(raw)
+});
+// Atendimentos em que o menu está respondendo. Só em memória: depois de um reinício o menu
+// fica quieto nos atendimentos abertos e o atendente segue normalmente.
+const menuSessions = new Map<string, MenuSession>();
 try {
   if (fs.existsSync(CONVERSATIONS_FILE)) {
     const saved = JSON.parse(fs.readFileSync(CONVERSATIONS_FILE, 'utf8')) as StoredConversation[];
@@ -523,15 +479,22 @@ function applyRestoredHistory(result: RestoreResult) {
   return applied;
 }
 
+/** Estado geral dos números; com empresa, só dos números dela (o que a equipe dela vê no topo). */
+function whatsappSummary(companyId?: string) {
+  const states = [...lineSessions.entries()].filter(([lineId]) => !companyId || lineCompany(lineId) === companyId).map(([, session]) => session.state());
+  const connected = states.some(state => state.connected);
+  const connecting = !connected && states.some(state => state.connecting);
+  return { connected, connecting, status: connected ? 'connected' : connecting ? 'connecting' : 'disconnected' };
+}
 function emitStatus() {
-  io.emit('whatsapp:status', {
-    connected: isConnected,
-    connecting: isStarting,
-    status: isConnected ? 'connected' : isStarting ? 'connecting' : 'disconnected'
-  });
+  for (const client of io.sockets.sockets.values()) client.emit('whatsapp:status', statusFor(client.data.crmUser as CrmUser | undefined));
+  for (const client of io.sockets.sockets.values()) {
+    const user = client.data.crmUser as CrmUser | undefined;
+    if (user?.role === 'admin') client.emit('whatsapp:lines', linesFor(user));
+  }
 }
 
-const resolveRecipientJidFromPhone = createRecipientResolver({ socket: () => sock, connected: () => isConnected });
+const resolveRecipientJidFromPhone = createRecipientResolver({ socket: () => anyConnectedSocket(), connected: () => anyConnectedSocket() !== null });
 
 let liveCopilot: ReturnType<typeof createLiveCopilot> | null = null;
 const { processIncomingMessage } = createIncomingHandlers({
@@ -544,6 +507,7 @@ const { processIncomingMessage } = createIncomingHandlers({
       assignments.set(conversationId, reopenClosedAssignment(current!, at));
       saveAssignments();
       console.log('[CRM][fila] Cliente voltou a escrever depois do encerramento: novo atendimento na fila.');
+      startMenuSession(conversationId, at);
       void sendWelcome(conversationId, at, contactName);
       return;
     }
@@ -553,9 +517,10 @@ const { processIncomingMessage } = createIncomingHandlers({
     saveAssignments();
     // Novo atendimento receptivo: boas-vindas automáticas, uma vez só. O marco acima já está
     // gravado em disco, então um reinício não manda de novo para o mesmo atendimento.
+    startMenuSession(conversationId, at);
     void sendWelcome(conversationId, at, contactName);
   },
-  onCustomerText: (conversationId, text) => { liveCopilot?.push(conversationId, text); },
+  onCustomerText: (conversationId, text) => { liveCopilot?.push(conversationId, text); void answerMenu(conversationId, text); },
   recordCustomerMessage: (conversationId, at) => {
     const record = assignments.get(conversationId) ?? createQueuedAssignment(at);
     assignments.set(conversationId, withCustomerMessage(record, at));
@@ -574,100 +539,31 @@ async function getBaileysVersion(): Promise<[number, number, number]> {
   }
 }
 
-function cleanupSocket(target: ReturnType<typeof makeWASocket> | null) {
-  if (!target) return;
-  try {
-    target.ev.removeAllListeners('connection.update');
-    target.ev.removeAllListeners('creds.update');
-    target.ev.removeAllListeners('messages.upsert');
-    target.ev.removeAllListeners('contacts.upsert');
-    target.ev.removeAllListeners('contacts.update');
-    target.end(undefined);
-  } catch {}
+// Vários números de WhatsApp (src/whatsapp/lines.ts): cada número tem a própria sessão, liga e
+// desliga sozinho. Sem data/whatsapp-lines.json existe só o "principal", com a pasta de sempre.
+// Multiempresa (etapa 2, src/accounts/companies-store.ts): sem data/companies.json existe só a
+// empresa 1, dona de tudo o que o CRM já tinha. Arquivo inválido: o CRM não sobe.
+const companiesStore = new CompaniesStore(path.join(DATA_DIR, 'companies.json'));
+const linesStore = new LinesStore(path.join(DATA_DIR, 'whatsapp-lines.json'));
+const lineSessions = new Map<string, LineSession>();
+/** Empresa dona do número (sem o número cadastrado: empresa 1). */
+function lineCompany(lineId: string): string {
+  return linesStore.get(lineId)?.companyId ?? DEFAULT_COMPANY_ID;
 }
 
-/** Decide e agenda (ou não) uma nova tentativa depois que a conexão fechou. */
-function handleCloseForReconnect(statusCode: number | undefined, paired: boolean) {
-  const decision = decideAfterClose({ statusCode, paired, manualStop, attemptsSoFar: reconnectAttempts, delays: RECONNECT_DELAYS_MS });
-  if (decision.action === 'stop') {
-    reconnectInfo = { stopped: decision.reason };
-    if (decision.reason !== 'manual') console.warn('[Baileys][reconexão] Sem nova tentativa automática:', decision.reason);
-    return;
-  }
-  reconnectAttempts = decision.attempt;
-  reconnectInfo = { attempt: decision.attempt, nextAt: new Date(Date.now() + decision.delayMs).toISOString() };
-  console.log('[Baileys][reconexão] Nova tentativa agendada:', { attempt: decision.attempt, delayMs: decision.delayMs });
-  cancelReconnect();
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null;
-    if (manualStop || sock || isStarting) return;
-    startWhatsApp().catch(error => {
-      console.error('[Baileys][reconexão] Falha ao reconectar:', sanitizeExternalError(error instanceof Error ? error.message : String(error)));
-      handleCloseForReconnect(undefined, true);
-    });
-  }, decision.delayMs);
-}
-
-async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean }> {
-  // Homologação isolada: não adquire sessão, não lê credenciais e nunca conecta ao WhatsApp.
-  if (!canStartWhatsApp(process.env)) {
-    return { status: 'WhatsApp bloqueado no modo de homologação.' };
-  }
-  if (sock || isStarting) {
-    if (latestQr) {
-      emitAdminEvent('whatsapp:qr', latestQr);
-      return { status: 'Leia o QR Code', qrGenerated: true };
-    }
-    return { status: isConnected ? 'Conectado' : 'Conexão já iniciada.' };
-  }
-
-  isStarting = true;
-  emitStatus();
-  const generation = startGeneration;
-  const ensureCurrent = () => { if (generation !== startGeneration) throw new StartCancelledError(); };
-
-  try {
-    // F1.7: antes de tocar nas credenciais, garante que nenhum outro processo usa a sessão.
-    holdSessionLock();
-    await saveCredsQueue;
-    ensureCurrent();
-    fs.mkdirSync(AUTH_DIR, { recursive: true });
-    const credsFilePath = path.join(AUTH_DIR, 'creds.json');
-    const hadCredsFile = fs.existsSync(credsFilePath);
-
-    const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-    ensureCurrent();
-
-    // Persiste imediatamente creds.json quando gerado pela primeira vez para garantir que
-    // advSecretKey e signedIdentityKey nunca mudem ou se percam durante o fluxo de QR Code.
-    if (!hadCredsFile) {
-      saveCredsQueue = saveCredsQueue.then(() => saveCreds()).catch((err) => {
-        console.error('[Baileys][initCreds] Erro ao persistir creds.json inicial:', err);
-      });
-      await saveCredsQueue;
-    }
-
-    const version = await getBaileysVersion();
-    // Última espera antes de criar e publicar o socket.
-    ensureCurrent();
-
-    if (typeof makeWASocket !== 'function') {
-      throw new TypeError(
-        'A importação de @whiskeysockets/baileys não retornou makeWASocket como função. Confira a instalação das dependências.'
-      );
-    }
-
-    console.log('[Baileys] Iniciando makeWASocket:', {
-      version,
-      authDir: AUTH_DIR,
-      hadCredsFile,
-      registered: Boolean(state.creds.registered),
-      paired: Boolean(state.creds.me?.id)
-    });
-
-    const currentSocket = makeWASocket({
-      version,
-      auth: state,
+function lineSession(lineId: string): LineSession {
+  const existing = lineSessions.get(lineId);
+  if (existing) return existing;
+  const authDir = lineAuthDir(AUTH_DIR, lineId);
+  const session = createLineSession({
+    lineId,
+    authDir,
+    makeWASocket,
+    useMultiFileAuthState,
+    DisconnectReason: DisconnectReason as any,
+    getBaileysVersion,
+    qrToDataUrl: qr => QRCode.toDataURL(qr),
+    socketConfig: {
       logger: baileysLogger,
       printQRInTerminal: false,
       browser: ['Conversa CRM', 'Chrome', '1.0.0'],
@@ -678,225 +574,152 @@ async function startWhatsApp(): Promise<{ status: string; qrGenerated?: boolean 
       enableRecentMessageCache: true,
       enableAutoSessionRecreation: true,
       getMessage: async (key: any) => getCachedMessageForRetry(key)
-    });
-
-    sock = currentSocket;
-
-    // Tratamento de eventos de erro no WebSocket subjacente do Baileys
-    const rawWs = (currentSocket as any)?.ws;
-    if (rawWs && typeof rawWs.on === 'function') {
-      rawWs.on('error', (wsErr: Error) => {
-        console.warn('[Baileys][ws] Evento no WebSocket:', wsErr?.message || String(wsErr));
-      });
-    }
-
-    // F1.6: falha ao gravar contatos não pode derrubar o tratamento de eventos do Baileys;
-    // a memória já volta ao estado do disco em persistContacts.
-    const syncWhatsAppContacts = (items: any[]) => {
-      try {
-        syncContacts(items, { contacts, conversations, persistContacts, emitConversationEvent });
-      } catch (error) {
-        console.error('[CRM][contacts] Falha ao gravar contatos sincronizados do WhatsApp:', publicErrorMessage(error, 'erro de gravação'));
-      }
-    };
-
-    try {
-      clearOwnWhatsAppName(state.creds.me, { contacts, conversations, persistContacts, emitConversationEvent });
-    } catch (error) {
-      console.error('[CRM][contacts] Falha ao gravar limpeza do nome da própria conta:', publicErrorMessage(error, 'erro de gravação'));
-    }
-
-    currentSocket.ev.on('contacts.upsert', (items: any[]) => syncWhatsAppContacts(items));
-    currentSocket.ev.on('contacts.update', (items: any[]) => syncWhatsAppContacts(items));
-
-    currentSocket.ev.on('creds.update', () => {
-      saveCredsQueue = saveCredsQueue
-        .then(async () => {
-          await saveCreds();
-          console.log('[Baileys][creds.update] Credenciais salvas.');
-        })
-        .catch((credErr) => {
-          console.error('[Baileys][creds.update] Erro ao salvar credenciais:', credErr);
-        });
-    });
-
-    currentSocket.ev.on('connection.update', async (update) => {
-      const { connection, lastDisconnect, qr } = update;
-      const errObj = lastDisconnect?.error as any;
-      const statusCode = errObj?.output?.statusCode ?? errObj?.data?.statusCode ?? errObj?.statusCode;
-      const errorMessage = errObj?.message || errObj?.output?.payload?.message || '';
-
-      // F1.7: socket de uma geração anterior a um "Desconectar": não muda status nem agenda
-      // nada; no fechamento só limpa (e apaga a sessão se foi logout).
-      if (generation !== startGeneration) {
-        if (connection === 'close') {
-          cleanupSocket(currentSocket);
-          if (sock === currentSocket) sock = null;
-          if (statusCode === DisconnectReason.loggedOut) {
-            try { fs.rmSync(AUTH_DIR, { recursive: true, force: true }); } catch (error) { console.error('[Baileys] Não foi possível limpar as credenciais locais:', error); }
-          }
-        } else if (connection === 'open' || qr) {
-          // Abriu depois do "Desconectar": encerra sem publicar.
-          cleanupSocket(currentSocket);
-          if (sock === currentSocket) sock = null;
-        }
-        return;
-      }
-
-      const diag: Record<string, any> = {
-        timestamp: new Date().toISOString(),
-        connection: connection ?? null,
-        qrGenerated: Boolean(qr),
-        // S7: sem prefixos de chaves nem número do WhatsApp no diagnóstico e nos logs.
-        statusCode: statusCode ?? null,
-        disconnectReasonName: statusCode !== undefined ? DisconnectReason[statusCode] || 'UNKNOWN' : null
+    },
+    canStart: () => canStartWhatsApp(process.env),
+    reconnectDelays: RECONNECT_DELAYS_MS,
+    lockRenewMs: SESSION_LOCK_RENEW_MS,
+    onSocketCreated: (socket, state) => {
+      const companyId = lineCompany(lineId);
+      // F1.6: falha ao gravar contatos não pode derrubar o tratamento de eventos do Baileys.
+      const syncWhatsAppContacts = (items: any[]) => {
+        try { syncContacts(items, { contacts, conversations, persistContacts, emitConversationEvent, companyId }); }
+        catch (error) { console.error('[CRM][contacts] Falha ao gravar contatos sincronizados do WhatsApp:', publicErrorMessage(error, 'erro de gravação')); }
       };
-
-      if (errObj && statusCode !== DisconnectReason.restartRequired) {
-        diag.disconnectReason = sanitizeExternalError(errorMessage);
-        diag.lastDisconnectDate = lastDisconnect?.date ?? null;
-      }
-
-      lastConnectionDiagnosis = diag;
-      console.log('[Baileys][connection.update]', JSON.stringify(diag));
-
-      if (qr) {
-        try {
-          latestQr = await QRCode.toDataURL(qr);
-          isStarting = false;
-          console.log('[Baileys][QR] QR Code gerado com sucesso (DataURL length:', latestQr.length, ')');
-          emitAdminEvent('whatsapp:qr', latestQr); // o QR permite parear o número: só administradores
-          emitStatus();
-        } catch (qrErr) {
-          console.error('[Baileys][QR] Erro ao converter QR Code para DataURL:', qrErr);
-          emitAdminEvent('whatsapp:error', WHATSAPP_PUBLIC_ERRORS.qr);
-        }
-      }
-
-      if (connection === 'connecting') {
-        isStarting = true;
-        emitStatus();
-      }
-
-      if (connection === 'open') {
-        isConnected = true;
-        isStarting = false;
-        reconnecting = false;
-        latestQr = '';
-        // F1.7: conexão de volta zera a contagem de tentativas.
-        cancelReconnect();
-        reconnectAttempts = 0;
-        reconnectInfo = null;
-        console.log('[Baileys][connection.update] Conexão ABERTA com sucesso!');
-        // A conversa do número com ele mesmo ("Mensagem para mim") não é atendimento: tira do
-        // CRM a que tenha entrado antes desta regra. As mensagens continuam no celular.
-        for (const id of [...conversations.keys()]) {
-          if (!isOwnChat([id], currentSocket.user)) continue;
-          conversations.delete(id);
-          if (assignments.delete(id)) { try { saveAssignments(); } catch { console.error('[CRM] Falha ao gravar a fila sem a conversa do próprio número.'); } }
-          io.emit('whatsapp:conversation-removed', { chatId: id });
-          console.log('[CRM] Conversa do próprio número retirada dos atendimentos.');
-        }
-        io.emit('whatsapp:connected');
-        emitStatus();
-      }
-
-      if (connection === 'close') {
-        await saveCredsQueue;
-
-        // Baileys exige recriar o socket uma única vez após o pareamento inicial (código 515).
-        if (statusCode === DisconnectReason.restartRequired && !reconnecting) {
-          console.log('[Baileys][connection.update] Código 515 (restartRequired) recebido após pareamento. Aguardando escrita de credenciais e reiniciando socket...');
-          cleanupSocket(currentSocket);
-          if (sock === currentSocket) sock = null;
-          isConnected = false;
-          isStarting = false;
-          reconnecting = true;
-          if (restartTimer) clearTimeout(restartTimer);
-          restartTimer = setTimeout(() => {
-            restartTimer = null;
-            reconnecting = false;
-            // Desistência se, nesse meio-tempo, houve "Desconectar" ou perda da trava.
-            if (manualStop || generation !== startGeneration) return;
-            startWhatsApp().catch((err) => {
-              console.error('[Baileys] Falha ao reiniciar sessão Baileys após pareamento:', err);
-              io.emit('whatsapp:error', publicWhatsAppError(err, WHATSAPP_PUBLIC_ERRORS.restart));
-            });
-          }, 500);
-          return;
-        }
-
-        cleanupSocket(currentSocket);
-        if (sock === currentSocket) sock = null;
-        isConnected = false;
-        isStarting = false;
-        latestQr = '';
-
-        if (statusCode === DisconnectReason.loggedOut) {
-          try {
-            fs.rmSync(AUTH_DIR, { recursive: true, force: true });
-            console.log('[Baileys] Sessão encerrada (loggedOut). Diretório .baileys_auth limpo.');
-          } catch (error) {
-            console.error('[Baileys] Não foi possível limpar as credenciais locais:', error);
-          }
-        }
-
-        const reasonDetail = [
-          statusCode !== undefined ? `statusCode=${statusCode} (${DisconnectReason[statusCode] || 'unknown'})` : null,
-          errorMessage ? `detalhe="${sanitizeExternalError(errorMessage)}"` : null
-        ]
-          .filter(Boolean)
-          .join(' | ');
-
-        const reason = reasonDetail
-          ? `Conexão fechada [${reasonDetail}]`
-          : 'Conexão fechada sem código de encerramento adicional.';
-
-        console.warn('[Baileys][connection.close] Encerrado:', reason);
-        // F1.7: queda recuperável de sessão pareada → nova tentativa com espera crescente.
-        handleCloseForReconnect(statusCode, Boolean(state.creds.me?.id));
-        io.emit('whatsapp:disconnected', reason);
-        emitStatus();
-      }
-    });
-
-    currentSocket.ev.on('messages.upsert', ({ messages, type }) => {
+      try { clearOwnWhatsAppName(state.creds.me, { contacts, conversations, persistContacts, emitConversationEvent, companyId }); }
+      catch (error) { console.error('[CRM][contacts] Falha ao gravar limpeza do nome da própria conta:', publicErrorMessage(error, 'erro de gravação')); }
+      socket.ev.on('contacts.upsert', (items: any[]) => syncWhatsAppContacts(items));
+      socket.ev.on('contacts.update', (items: any[]) => syncWhatsAppContacts(items));
+    },
+    onMessagesUpsert: (socket, { messages, type }) => {
       console.log('[WhatsApp][messages.upsert]', { type, count: messages?.length || 0 });
       // Preservar payloads originais antes dos filtros para permitir retry de descriptografia.
       for (const item of messages || []) cacheMessageForRetry(item);
       if (type !== 'notify' && type !== 'append') return;
-
       for (const item of messages || []) {
-        void processIncomingMessage(item, type, currentSocket).catch(error => {
+        void processIncomingMessage(item, type, socket, lineId, lineCompany(lineId)).catch(error => {
           console.error('[WhatsApp][messages.upsert] Falha ao processar mensagem recebida:', error);
         });
       }
-    });
+    },
+    onMessagesUpdate: updates => handleMessageStatusUpdates(updates, { conversations, emitConversationEvent }),
+    onOpen: socket => {
+      // A conversa do número com ele mesmo ("Mensagem para mim") não é atendimento: tira do
+      // CRM a que tenha entrado antes desta regra. As mensagens continuam no celular.
+      for (const id of [...conversations.keys()]) {
+        if (companyOfId(id) !== lineCompany(lineId) || !isOwnChat([jidOf(id)], socket.user)) continue;
+        conversations.delete(id);
+        if (assignments.delete(id)) { try { saveAssignments(); } catch { console.error('[CRM] Falha ao gravar a fila sem a conversa do próprio número.'); } }
+        io.emit('whatsapp:conversation-removed', { chatId: id });
+        console.log('[CRM] Conversa do próprio número retirada dos atendimentos.');
+      }
+      io.emit('whatsapp:connected');
+    },
+    onChange: () => emitStatus(),
+    onQr: qr => {
+      // O QR permite parear o número: só administradores.
+      emitLineEvent(lineCompany(lineId), 'whatsapp:line-qr', { lineId, qr });
+      if (legacyLineId() === lineId) emitAdminEvent('whatsapp:qr', qr);
+    },
+    onError: text => emitAdminEvent('whatsapp:error', text),
+    onDisconnected: reason => { if (!whatsappSummary().connected) io.emit('whatsapp:disconnected', reason); }
+  });
+  lineSessions.set(lineId, session);
+  return session;
+}
+for (const line of linesStore.list()) lineSession(line.id);
+process.once('exit', () => { for (const session of lineSessions.values()) session.releaseLock(); });
 
-    currentSocket.ev.on('messages.update', (updates) => {
-      handleMessageStatusUpdates(updates, { conversations, emitConversationEvent });
-    });
-
-    return { status: 'Aguardando QR Code ou confirmação de sessão...' };
-  } catch (error) {
-    // Cancelada por "Desconectar": o estado já foi redefinido pela rota (e pode haver uma
-    // inicialização nova em andamento), então não mexe em nada.
-    if (error instanceof StartCancelledError) {
-      console.log('[Baileys][startWhatsApp]', error.message);
-      return { status: 'Conexão cancelada.' };
-    }
-    sock = null;
-    isStarting = false;
-    if (error instanceof SessionLockedError) {
-      // Diagnóstico para o administrador, sem pid nem nome do computador da outra instância.
-      lastConnectionDiagnosis = { timestamp: new Date().toISOString(), connection: null, error: 'session_locked' };
-      console.error('[Baileys][startWhatsApp]', error.message);
-    } else {
-      console.error('[Baileys][startWhatsApp] Erro fatal ao iniciar:', error);
-    }
-    emitStatus();
-    throw error;
+/** Número das rotas antigas (/api/whatsapp/connect etc.): o principal, ou o primeiro da lista. */
+function legacyLineId(): string | null {
+  return linesStore.get(DEFAULT_LINE_ID)?.id ?? linesStore.list()[0]?.id ?? null;
+}
+function firstConnectedSession(companyId?: string): LineSession | null {
+  for (const line of linesStore.list()) {
+    if (companyId !== undefined && line.companyId !== companyId) continue;
+    const session = lineSessions.get(line.id);
+    if (session?.connected() && session.socket()) return session;
   }
+  return null;
+}
+function anyConnectedSocket() { return firstConnectedSession()?.socket() ?? null; }
+
+/**
+ * Por qual número sai a resposta de uma conversa: o número em que o cliente falou por último.
+ * Conversa de antes dos vários números (ou cujo número foi removido) usa o primeiro ligado.
+ * Se o número da conversa está desligado, nada sai por outro número (o cliente estranharia).
+ */
+function lineForConversation(conversationId: string): { socket: any | null; lineId: string | null; offlineName?: string } {
+  const conversation = conversations.get(conversationId) ?? conversations.get(conversationAliases.get(conversationId) ?? '');
+  // Multiempresa: só números da empresa da conversa; nunca sai por número de outra empresa.
+  const company = companyOfId(conversation?.id ?? conversationId);
+  const candidate = conversation?.lineId ? linesStore.get(conversation.lineId) : undefined;
+  const own = candidate && candidate.companyId === company ? candidate : undefined;
+  if (own) {
+    const session = lineSessions.get(own.id);
+    return session?.connected() && session.socket() ? { socket: session.socket(), lineId: own.id } : { socket: null, lineId: own.id, offlineName: own.name };
+  }
+  const first = firstConnectedSession(company);
+  return first ? { socket: first.socket(), lineId: first.id } : { socket: null, lineId: null };
+}
+function lineUnavailableMessage(conversationId: string): string {
+  const target = lineForConversation(conversationId);
+  return target.offlineName
+    ? `O número "${target.offlineName}", por onde esta conversa chegou, está desligado. Ligue-o em Configurações > WhatsApp.`
+    : 'WhatsApp não está conectado.';
+}
+
+/** Acesso ao WhatsApp para as rotas: sem conversa, qualquer número ligado; com conversa, o dela. */
+const whatsappAccess = {
+  socket: (conversationId?: string) => conversationId ? lineForConversation(conversationId).socket : anyConnectedSocket(),
+  connected: (conversationId?: string) => (conversationId ? lineForConversation(conversationId).socket : anyConnectedSocket()) !== null,
+  unavailableMessage: lineUnavailableMessage,
+  /** Número escolhido para iniciar uma conversa (ativo): o pedido, se ligado; senão o primeiro ligado. */
+  startLine: (lineId?: string, companyId?: string) => {
+    if (lineId) {
+      const line = linesStore.get(lineId);
+      const session = line && (companyId === undefined || line.companyId === companyId) ? lineSessions.get(lineId) : undefined;
+      return session?.connected() && session.socket() ? { lineId, socket: session.socket() } : null;
+    }
+    const first = firstConnectedSession(companyId);
+    return first ? { lineId: first.id, socket: first.socket() } : null;
+  }
+};
+
+function lineStatusText(state: ReturnType<LineSession['state']>, enabled: boolean) {
+  if (state.connected) return 'connected';
+  if (state.hasQr) return 'qr';
+  if (state.connecting) return 'connecting';
+  if (!enabled) return 'off';
+  return 'disconnected';
+}
+/** Lista para o administrador: nome, número, estado e QR pendente. */
+/** Administrador geral vê o estado de todos os números; os demais, só os da própria empresa. */
+function statusFor(user: CrmUser | undefined) {
+  return isGeneralAdmin(user) ? whatsappSummary() : whatsappSummary(companyScopeOf(user));
+}
+/** Números que a pessoa gere: o administrador geral vê todos; o da empresa, só os dela. */
+function linesFor(user: CrmUser | undefined | null) {
+  const all = publicLines();
+  if (!user || user.role !== 'admin') return [];
+  return isGeneralAdmin(user) ? all : all.filter(line => line.companyId === companyScopeOf(user));
+}
+/** Evento de número só para quem o gere: administrador geral e administradores da empresa do número. */
+function emitLineEvent(companyId: string, event: string, payload?: unknown) {
+  for (const client of io.sockets.sockets.values()) {
+    const user = client.data.crmUser as CrmUser | undefined;
+    if (user?.role !== 'admin') continue;
+    if (isGeneralAdmin(user) || companyScopeOf(user) === companyId) client.emit(event, payload);
+  }
+}
+function publicLines() {
+  return linesStore.list().map(line => {
+    const state = lineSession(line.id).state();
+    return {
+      id: line.id, name: line.name, companyId: line.companyId, companyName: companiesStore.nameOf(line.companyId), enabled: line.enabled,
+      phone: state.phone, status: lineStatusText(state, line.enabled), qr: state.qr || null,
+      reconnect: state.reconnect, diagnosisError: state.lastConnectionDiagnosis?.error ?? null
+    };
+  });
 }
 
 app.get('/api/storage/status', storageStatusHandler(storage, currentUser, () => restoreStatus, () => mediaAudit));
@@ -908,40 +731,43 @@ app.get('/api/health', (_req, res) => {
 });
 // F1.7 (src/ops/health.ts): prontidão pública só com { ready }; detalhe por parte só para admin.
 app.get('/api/health/ready', readyHandler(() => restoreStatus));
-app.get('/api/health/details', healthDetailsHandler(() => ({
-  uptimeMs: process.uptime() * 1000,
-  memoryRssBytes: process.memoryUsage().rss,
-  restore: restoreStatus,
-  mirror: storage.mirror ? storage.mirror.status() : null,
-  media: mediaAudit,
-  whatsapp: { connected: isConnected, connecting: isStarting, hasQr: Boolean(latestQr), reconnect: reconnectInfo, diagnosisError: lastConnectionDiagnosis?.error ?? null },
-  audit: auditLog.status()
-}), currentUser));
+app.get('/api/health/details', healthDetailsHandler(() => {
+  const legacy = legacyLineId();
+  const state = legacy ? lineSession(legacy).state() : null;
+  return {
+    uptimeMs: process.uptime() * 1000,
+    memoryRssBytes: process.memoryUsage().rss,
+    restore: restoreStatus,
+    mirror: storage.mirror ? storage.mirror.status() : null,
+    media: mediaAudit,
+    whatsapp: { connected: Boolean(state?.connected), connecting: Boolean(state?.connecting), hasQr: Boolean(state?.hasQr), reconnect: state?.reconnect ?? null, diagnosisError: state?.lastConnectionDiagnosis?.error ?? null,
+      lines: publicLines().map(({ qr: _qr, phone: _phone, ...rest }) => rest) },
+    audit: auditLog.status()
+  };
+}, currentUser));
 
-app.get('/api/whatsapp/status', whatsappStatusHandler(() => ({
-  connected: isConnected,
-  connecting: isStarting,
-  hasQr: Boolean(latestQr),
-  socketAvailable: typeof makeWASocket === 'function',
-  lastConnectionDiagnosis,
-  reconnect: reconnectInfo
-}), currentUser));
+app.get('/api/whatsapp/status', whatsappStatusHandler(() => {
+  const legacy = legacyLineId();
+  const state = legacy ? lineSession(legacy).state() : null;
+  return {
+    connected: Boolean(state?.connected),
+    connecting: Boolean(state?.connecting),
+    hasQr: Boolean(state?.hasQr),
+    socketAvailable: typeof makeWASocket === 'function',
+    lastConnectionDiagnosis: state?.lastConnectionDiagnosis ?? null,
+    reconnect: state?.reconnect ?? null
+  };
+}, currentUser));
 
-app.post('/api/whatsapp/connect', async (req, res) => {
-  if (currentUser(req).role !== 'admin') {
-    auditDenied(auditLog, currentUser(req), 'whatsapp.connect', { type: 'whatsapp', id: 'session' });
-    return res.status(403).json({ error: 'Somente o administrador pode conectar o WhatsApp.' });
-  }
-  // F1.8 (PR 5): intenção gravada antes de mexer na sessão; sem ela, 503 e nada muda.
-  const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.connect', target: { type: 'whatsapp', id: 'session' } });
+/** Liga (conecta) um número; responde como a rota antiga de conectar. */
+async function connectLine(req: express.Request, res: express.Response, lineId: string, action: 'whatsapp.connect' | 'whatsapp.line_on') {
+  const step = beginAudit(auditLog, res, currentUser(req), { action, target: { type: 'whatsapp', id: action === 'whatsapp.connect' ? 'session' : lineId } });
   if (!step) return;
-  // F1.7: pedido do administrador cancela a espera e zera as tentativas automáticas.
-  manualStop = false;
-  cancelReconnect();
-  reconnectAttempts = 0;
   try {
-    const result = await startWhatsApp();
+    if (linesStore.get(lineId)?.enabled === false) linesStore.update(lineId, { enabled: true });
+    const result = await lineSession(lineId).connect();
     step.ok();
+    emitStatus();
     res.json(result);
   } catch (error) {
     step.error(error instanceof SessionLockedError ? 'session_locked' : 'start_failed');
@@ -951,46 +777,139 @@ app.post('/api/whatsapp/connect', async (req, res) => {
     // F1.7: sessão em uso por outra instância é conflito, não falha do servidor.
     res.status(error instanceof SessionLockedError ? 409 : 500).json({ error: message });
   }
+}
+
+app.post('/api/whatsapp/connect', async (req, res) => {
+  if (!isGeneralAdmin(currentUser(req))) {
+    auditDenied(auditLog, currentUser(req), 'whatsapp.connect', { type: 'whatsapp', id: 'session' });
+    return res.status(403).json({ error: 'Somente o administrador pode conectar o WhatsApp.' });
+  }
+  const lineId = legacyLineId();
+  if (!lineId) return res.status(409).json({ error: 'Cadastre um número em Configurações > WhatsApp.' });
+  return connectLine(req, res, lineId, 'whatsapp.connect');
 });
 
 app.post('/api/whatsapp/disconnect', async (req, res) => {
-  if (currentUser(req).role !== 'admin') {
+  if (!isGeneralAdmin(currentUser(req))) {
     auditDenied(auditLog, currentUser(req), 'whatsapp.disconnect', { type: 'whatsapp', id: 'session' });
     return res.status(403).json({ error: 'Somente o administrador pode desconectar o WhatsApp.' });
   }
   const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.disconnect', target: { type: 'whatsapp', id: 'session' } });
   if (!step) return;
-  const current = sock;
-  sock = null;
-  isConnected = false;
-  isStarting = false;
-  latestQr = '';
-  // F1.7: desconexão pedida pelo administrador nunca é seguida de reconexão automática e
-  // invalida qualquer inicialização em andamento.
-  manualStop = true;
-  startGeneration++;
-  cancelReconnect();
-  reconnectAttempts = 0;
-  reconnectInfo = { stopped: 'manual' };
-
-  let logoutFailed = false;
-  try {
-    if (current) {
-      await current.logout();
-      current.end(undefined);
-    }
-  } catch (error) {
-    console.error('Erro ao desconectar:', error);
-    logoutFailed = true;
-  }
-
-  // F1.7: sessão encerrada pelo administrador libera a trava para outra instância.
-  releaseSessionLock();
-  io.emit('whatsapp:disconnected', '');
+  const lineId = legacyLineId();
+  // F1.7: desconexão pedida pelo administrador nunca é seguida de reconexão automática,
+  // invalida qualquer inicialização em andamento e libera a trava para outra instância.
+  const { logoutFailed } = lineId ? await lineSession(lineId).logout() : { logoutFailed: false };
+  if (!whatsappSummary().connected) io.emit('whatsapp:disconnected', '');
   emitStatus();
   // A sessão local é encerrada de qualquer jeito; o resultado registra se o logout no WhatsApp falhou.
   if (logoutFailed) step.error('logout_failed'); else step.ok();
   res.json({ ok: true });
+});
+
+// Gestão dos números (Configurações > WhatsApp), só do administrador.
+// O administrador da empresa só mexe nos números da própria empresa (número de outra = 404).
+function requireLineAdmin(req: express.Request, res: express.Response, action: string): boolean {
+  const user = currentUser(req);
+  if (user?.role === 'admin' && req.params.id && !isGeneralAdmin(user)) {
+    const line = linesStore.get(String(req.params.id));
+    if (!line || line.companyId !== companyScopeOf(user)) { res.status(404).json({ error: 'Número não encontrado.' }); return false; }
+  }
+  if (user?.role === 'admin') return true;
+  auditDenied(auditLog, currentUser(req), action as any, { type: 'whatsapp', id: String(req.params.id ?? 'lines') });
+  res.status(403).json({ error: 'Somente o administrador gerencia os números de WhatsApp.' });
+  return false;
+}
+app.get('/api/whatsapp/lines', (req, res) => {
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Somente o administrador vê os números de WhatsApp.' });
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ lines: linesFor(currentUser(req)), max: MAX_LINES });
+});
+// Nomes dos números (sem telefone nem estado), para a tela mostrar por qual número a conversa chegou.
+app.get('/api/whatsapp/line-names', (req, res) => {
+  if (!currentUser(req)) return res.status(401).json({ error: 'Não autenticado.' });
+  const scope = companyScopeOf(currentUser(req));
+  return res.json({ lines: linesStore.list().filter(line => line.companyId === scope).map(line => ({ id: line.id, name: line.name })) });
+});
+app.post('/api/whatsapp/lines', async (req, res) => {
+  if (!requireLineAdmin(req, res, 'whatsapp.line_add')) return;
+  const name = cleanLineName(req.body?.name);
+  if (!name) return res.status(400).json({ error: 'Dê um nome ao número (ex.: Vendas, Suporte).' });
+  if (linesStore.list().length >= MAX_LINES) return res.status(409).json({ error: `O CRM aceita até ${MAX_LINES} números.` });
+  // Cada número é de uma empresa; sem escolha, fica com a empresa 1.
+  // O administrador da empresa cadastra só na própria empresa.
+  const user = currentUser(req);
+  const companyId = !isGeneralAdmin(user) ? companyScopeOf(user) : req.body?.companyId ? String(req.body.companyId) : DEFAULT_COMPANY_ID;
+  if (!isGeneralAdmin(user) && req.body?.companyId && String(req.body.companyId) !== companyId) return res.status(400).json({ error: 'Escolha uma empresa cadastrada e ativa.' });
+  if (!companiesStore.isActive(companyId)) return res.status(400).json({ error: 'Escolha uma empresa cadastrada e ativa.' });
+  const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.line_add', target: { type: 'whatsapp', id: 'lines' } });
+  if (!step) return;
+  let line: WhatsAppLine;
+  try { line = linesStore.add(name, companyId); }
+  catch (error) { step.error('save_failed'); console.error('[WhatsApp][números] Falha ao gravar número novo:', error); return res.status(500).json({ error: 'Não foi possível salvar o número.' }); }
+  step.ok({ lineId: line.id, companyId });
+  // Número novo já começa a conexão: o QR aparece na tela para parear.
+  lineSession(line.id).connect().catch(error => console.error('[WhatsApp][números] Falha ao iniciar número novo:', publicErrorMessage(error, 'erro ao iniciar')));
+  emitStatus();
+  return res.status(201).json({ line: publicLines().find(item => item.id === line.id) });
+});
+app.patch('/api/whatsapp/lines/:id', (req, res) => {
+  if (!requireLineAdmin(req, res, 'whatsapp.line_update')) return;
+  const line = linesStore.get(String(req.params.id));
+  if (!line) return res.status(404).json({ error: 'Número não encontrado.' });
+  const name = cleanLineName(req.body?.name);
+  if (!name) return res.status(400).json({ error: 'Dê um nome ao número.' });
+  const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.line_update', target: { type: 'whatsapp', id: line.id } });
+  if (!step) return;
+  try { linesStore.update(line.id, { name }); }
+  catch (error) { step.error('save_failed'); console.error('[WhatsApp][números] Falha ao renomear:', error); return res.status(500).json({ error: 'Não foi possível salvar.' }); }
+  step.ok();
+  emitStatus();
+  return res.json({ line: publicLines().find(item => item.id === line.id) });
+});
+app.post('/api/whatsapp/lines/:id/on', async (req, res) => {
+  if (!requireLineAdmin(req, res, 'whatsapp.line_on')) return;
+  const line = linesStore.get(String(req.params.id));
+  if (!line) return res.status(404).json({ error: 'Número não encontrado.' });
+  return connectLine(req, res, line.id, 'whatsapp.line_on');
+});
+app.post('/api/whatsapp/lines/:id/off', (req, res) => {
+  if (!requireLineAdmin(req, res, 'whatsapp.line_off')) return;
+  const line = linesStore.get(String(req.params.id));
+  if (!line) return res.status(404).json({ error: 'Número não encontrado.' });
+  const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.line_off', target: { type: 'whatsapp', id: line.id } });
+  if (!step) return;
+  try { linesStore.update(line.id, { enabled: false }); }
+  catch (error) { step.error('save_failed'); console.error('[WhatsApp][números] Falha ao gravar desligamento:', error); return res.status(500).json({ error: 'Não foi possível salvar.' }); }
+  // Desligar não sai do WhatsApp: as credenciais ficam e "Ligar" volta sem QR.
+  lineSession(line.id).pause();
+  if (!whatsappSummary().connected) io.emit('whatsapp:disconnected', '');
+  step.ok();
+  emitStatus();
+  return res.json({ line: publicLines().find(item => item.id === line.id) });
+});
+app.delete('/api/whatsapp/lines/:id', async (req, res) => {
+  if (!requireLineAdmin(req, res, 'whatsapp.line_remove')) return;
+  const line = linesStore.get(String(req.params.id));
+  if (!line) return res.status(404).json({ error: 'Número não encontrado.' });
+  const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.line_remove', target: { type: 'whatsapp', id: line.id } });
+  if (!step) return;
+  const session = lineSession(line.id);
+  const { logoutFailed } = await session.logout();
+  try {
+    linesStore.remove(line.id);
+    lineSessions.delete(line.id);
+    // As credenciais saem do disco (o principal usa a pasta de sempre, que também é limpa).
+    fs.rmSync(session.authDir, { recursive: true, force: true });
+  } catch (error) {
+    step.error('save_failed');
+    console.error('[WhatsApp][números] Falha ao remover:', error);
+    return res.status(500).json({ error: 'Não foi possível remover o número.' });
+  }
+  if (!whatsappSummary().connected) io.emit('whatsapp:disconnected', '');
+  if (logoutFailed) step.error('logout_failed'); else step.ok();
+  emitStatus();
+  return res.json({ ok: true });
 });
 
 // F1.8 (ADR-002, PR 2b/3): contas dos usuários, geridas só pelo administrador geral. O
@@ -998,7 +917,7 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
 // As contas fazem login (PR 3), mas só acessam os dados do CRM quando o PR 4 aplicar as permissões.
 const usersStore = new UsersStore(path.join(DATA_DIR, 'users.json'), { ownerEmail: process.env.CRM_OWNER_EMAIL || '' });
 const auditLog = new AuditLog(path.join(DATA_DIR, 'audit'));
-configureUserAccounts({ users: usersStore, audit: auditLog });
+configureUserAccounts({ users: usersStore, audit: auditLog, companyActive: id => companiesStore.isActive(id) });
 // F1.8 (PR 5): intenções que ficaram sem resultado (queda no meio da ação) viram `unknown`,
 // nunca sucesso. Falha aqui não impede a partida: a intenção continua no arquivo.
 try {
@@ -1025,13 +944,104 @@ function fillWelcome(text: string, contactName?: string) {
     .replace(/(^|[.!?]\s+)(\p{Ll})/gu, (_m, lead, letter) => lead + letter.toLocaleUpperCase('pt-BR'))
     .trim();
 }
+function startMenuSession(conversationId: string, at: string) {
+  const serviceMenu = serviceMenuOf.get(companyOfId(conversationId));
+  if (!serviceMenu.enabled || Date.now() - Date.parse(at) > 10 * 60 * 1000) return;
+  // A mensagem que abriu o atendimento ("oi") não é resposta ao menu: a próxima é.
+  menuSessions.set(conversationId, { startedAt: at, skipNext: true, replies: 0, fallbacks: 0, done: false, aiReplies: 0 });
+}
+/** Responde à opção escolhida enquanto o atendimento está na fila e ninguém assumiu. */
+async function answerMenu(conversationId: string, text: string) {
+  const session = menuSessions.get(conversationId);
+  if (!session) return;
+  if (session.skipNext) { session.skipNext = false; return; }
+  if (humanTookOver(conversationId, session)) { menuSessions.delete(conversationId); return; }
+  const decision = decideMenuReply(serviceMenuOf.get(companyOfId(conversationId)), session, text);
+  if (decision.ai) { scheduleSdr(conversationId); return; }
+  if (decision.done) menuSessions.delete(conversationId);
+  if (decision.send) await sendAutomatic(conversationId, decision.send, 'menu');
+}
+async function sendAutomatic(conversationId: string, text: string, origin: 'menu' | 'ia-sdr') {
+  const sock = whatsappAccess.socket(conversationId);
+  if (!sock) return false;
+  try {
+    const sent = await sock.sendMessage(jidOf(conversationId), { text });
+    if (sent) cacheMessageForRetry(sent);
+    if (sent?.key?.id) storeSentMessage(conversationId, sent.key.id, text);
+    console.log(`[CRM][${origin}] Resposta automática enviada.`);
+    return true;
+  } catch (error) { console.error(`[CRM][${origin}] Falha ao enviar a resposta automática.`, error); return false; }
+}
+// IA de pré-atendimento (SDR) depois do menu. Espera o cliente terminar de digitar (várias
+// mensagens seguidas viram uma resposta só), responde só com a base de conhecimento e passa
+// para humano no fechamento, quando não sabe ou quando o cliente pede. Para quando alguém assume.
+const SDR_WAIT_MS = 6000;
+const SDR_MAX_REPLIES = 12;
+const sdrTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const sdrStates = new Map<string, SdrState>();
+function scheduleSdr(conversationId: string) {
+  clearTimeout(sdrTimers.get(conversationId));
+  sdrTimers.set(conversationId, setTimeout(() => { sdrTimers.delete(conversationId); void runSdr(conversationId); }, SDR_WAIT_MS));
+}
+function humanTookOver(conversationId: string, session: MenuSession) {
+  const record = assignments.get(conversationId);
+  return !record || record.status !== 'queue' || Boolean(record.assignedTo)
+    || Boolean(record.firstReplyAt && Date.parse(record.firstReplyAt) >= Date.parse(session.startedAt));
+}
+async function runSdr(conversationId: string) {
+  const session = menuSessions.get(conversationId);
+  const conversation = conversations.get(conversationId);
+  if (!session || session.done || !conversation) return;
+  if (humanTookOver(conversationId, session)) { menuSessions.delete(conversationId); return; }
+  let decision: SdrDecision | null = null;
+  if (session.aiReplies >= SDR_MAX_REPLIES) decision = { reply: '', handoff: true, motivo: 'limite', ingresso: 'indefinido', resumo: '', categoria: 'indefinida', curso: '' };
+  else {
+    try {
+      // Só o atendimento atual: mensagens desde a entrada na fila (o "oi" que abriu já conta).
+      const startMs = Date.parse(session.startedAt) - 60_000;
+      const history = conversation.messages.filter(m => !m.at || Date.parse(m.at) >= startMs);
+      const state = sdrStateFor(sdrStates.get(conversationId), session.topic || '');
+      const company = companyOfId(conversationId);
+      const context = sdrContext(state, history, knowledgeOf.get(company).products);
+      decision = (await askSdr({ sdr: (messages, extra) => copilotService.sdr(messages, extra, undefined, company) }, sdrMessages(history), context.text)).decision;
+      if (decision) decision = applyIntent(decision, context.intent);
+      if (decision) sdrStates.set(conversationId, updateSdrState({ ...state, categoria: context.categoria }, decision));
+    } catch { decision = null; }
+    if (!decision) decision = { reply: '', handoff: true, motivo: 'falha_ia', ingresso: 'indefinido', resumo: '', categoria: 'indefinida', curso: '' };
+  }
+  // Um atendente pode ter assumido enquanto a IA pensava: aí ela fica quieta.
+  if (!menuSessions.has(conversationId) || humanTookOver(conversationId, session)) { menuSessions.delete(conversationId); return; }
+  session.aiReplies++;
+  const reply = decision.reply || (decision.handoff ? SDR_HANDOFF_TEXT : '');
+  if (reply) await sendAutomatic(conversationId, reply, 'ia-sdr');
+  if (!decision.handoff) return;
+  session.done = true;
+  menuSessions.delete(conversationId);
+  const final = sdrStates.get(conversationId) ?? emptySdrState();
+  sdrStates.delete(conversationId);
+  // Resumo para o consultor nas observações internas do atendimento (sem copiar mensagens).
+  const record = assignments.get(conversationId);
+  if (record) {
+    const note = `[IA pré-atendimento ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' })}] Passou para humano: ${MOTIVO_LABEL[decision.motivo ?? 'sem_informacao']}. Curso: ${final.curso || 'não definido'}. Ingresso: ${INGRESSO_LABEL[decision.ingresso]}.${(decision.resumo || final.resumo) ? ' ' + (decision.resumo || final.resumo) : ''}`;
+    assignments.set(conversationId, { ...record, observations: [record.observations, note].filter(Boolean).join('\n').slice(-4000) });
+    try { saveAssignments(); } catch { console.error('[CRM][ia-sdr] Falha ao gravar o resumo do pré-atendimento.'); }
+    emitConversationHistory();
+  }
+  console.log('[CRM][ia-sdr] Pré-atendimento passou para humano:', decision.motivo);
+}
 async function sendWelcome(conversationId: string, at: string, contactName?: string) {
-  if (!welcomeSettings.enabled || !welcomeSettings.text.trim() || !sock || !isConnected) return;
+  const serviceMenu = serviceMenuOf.get(companyOfId(conversationId));
+  const welcomeSettings = welcomeOf.get(companyOfId(conversationId));
+  const menuOn = serviceMenu.enabled && menuSessions.has(conversationId);
+  if ((!welcomeSettings.enabled || !welcomeSettings.text.trim()) && !menuOn) return;
+  const sock = whatsappAccess.socket(conversationId);
+  if (!sock) return;
   // Só para conversa que acabou de chegar: histórico antigo sincronizado não recebe boas-vindas.
   if (Date.now() - Date.parse(at) > 10 * 60 * 1000) return;
   try {
-    const text = fillWelcome(welcomeSettings.text.trim(), contactName);
-    const sent = await sock.sendMessage(conversationId, { text });
+    const greeting = welcomeSettings.enabled ? fillWelcome(welcomeSettings.text.trim(), contactName) : '';
+    const text = [greeting, menuOn ? menuText(serviceMenu) : ''].filter(Boolean).join('\n\n');
+    const sent = await sock.sendMessage(jidOf(conversationId), { text });
     if (sent) cacheMessageForRetry(sent);
     if (sent?.key?.id) storeSentMessage(conversationId, sent.key.id, text);
     console.log('[CRM][boas-vindas] Mensagem automática enviada a um novo atendimento.');
@@ -1047,64 +1057,121 @@ app.get('/api/conversations/:id/photo', async (req, res) => {
   if (!conversation || conversationAccess.access(user, conversation) !== 'full') return res.json({ url: null });
   const cached = profilePhotoCache.get(conversation.id);
   if (cached && Date.now() - cached.at < (cached.url ? 6 : 1) * 60 * 60 * 1000) return res.json({ url: cached.url });
-  if (!sock || !isConnected) return res.json({ url: cached?.url ?? null });
+  const sock = whatsappAccess.socket(conversation.id);
+  if (!sock) return res.json({ url: cached?.url ?? null });
   let url: string | null = null;
-  try { url = (await Promise.race([sock.profilePictureUrl(conversation.id, 'image'), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 8000))])) || null; }
+  try { url = (await Promise.race([sock.profilePictureUrl(jidOf(conversation.id), 'image'), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 8000))])) || null; }
   catch { url = null; }
   profilePhotoCache.set(conversation.id, { url, at: Date.now() });
   res.set('Cache-Control', 'private, max-age=3600');
   return res.json({ url });
 });
+// A foto vem de pps.whatsapp.net, mas a CSP do CRM só aceita imagem do próprio servidor
+// (img-src 'self'): o navegador bloqueava e o cartão ficava só com as iniciais. O servidor
+// busca a imagem e devolve os bytes; a URL assinada do WhatsApp nunca chega à tela.
+const profilePhotoBytes = new Map<string, { url: string; type: string; body: Buffer }>();
+const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+app.get('/api/conversations/:id/photo/image', async (req, res) => {
+  const user = currentUser(req);
+  if (!user) return res.status(401).json({ error: 'Não autenticado.' });
+  const conversation = conversations.get(req.params.id) ?? conversations.get(conversationAliases.get(req.params.id) ?? '');
+  if (!conversation || conversationAccess.access(user, conversation) !== 'full') return res.status(404).end();
+  let url = profilePhotoCache.get(conversation.id)?.url ?? null;
+  const sock = whatsappAccess.socket(conversation.id);
+  if (!url && sock) {
+    try { url = (await Promise.race([sock.profilePictureUrl(jidOf(conversation.id), 'image'), new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 8000))])) || null; }
+    catch { url = null; }
+    profilePhotoCache.set(conversation.id, { url, at: Date.now() });
+  }
+  if (!url || !/^https:\/\//i.test(url)) return res.status(404).end();
+  let stored = profilePhotoBytes.get(conversation.id);
+  if (!stored || stored.url !== url) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(8000), redirect: 'follow' });
+      const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!response.ok || !PHOTO_TYPES.has(type)) return res.status(404).end();
+      const body = Buffer.from(await response.arrayBuffer());
+      if (!body.length || body.length > 2 * 1024 * 1024) return res.status(404).end();
+      stored = { url, type, body };
+      profilePhotoBytes.set(conversation.id, stored);
+    } catch { return res.status(404).end(); }
+  }
+  res.set('Content-Type', stored.type);
+  res.set('Cache-Control', 'private, max-age=3600');
+  res.set('X-Content-Type-Options', 'nosniff');
+  return res.send(stored.body);
+});
 app.get('/api/admin/customer-wait', (req, res) => {
-  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
-  return res.json(customerWaitSettings);
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador vê esta configuração.' });
+  return res.json(customerWaitOf.get(companyScopeOf(currentUser(req))));
 });
 app.put('/api/admin/customer-wait', (req, res) => {
-  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera esta configuração.' });
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador altera esta configuração.' });
   const followUpMinutes = Number(req.body?.followUpMinutes);
   const closeMinutes = Number(req.body?.closeMinutes);
   if (!Number.isInteger(followUpMinutes) || !Number.isInteger(closeMinutes) || followUpMinutes < 1 || closeMinutes < 1 || followUpMinutes > 43200 || closeMinutes > 43200) return res.status(400).json({ error: 'Informe minutos inteiros entre 1 e 43200.' });
   if (closeMinutes <= followUpMinutes) return res.status(400).json({ error: 'A sugestão de encerrar precisa vir depois do lembrete de follow-up.' });
-  try { writeJsonAtomically(CUSTOMER_WAIT_FILE, { followUpMinutes, closeMinutes }); }
+  try { return res.json(customerWaitOf.set(companyScopeOf(currentUser(req)), { followUpMinutes, closeMinutes })); }
   catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
-  customerWaitSettings = { followUpMinutes, closeMinutes };
-  return res.json(customerWaitSettings);
+});
+// Produtos ativos para escolher ao registrar uma venda (qualquer conta logada; só o necessário).
+app.get('/api/products', (req, res) => {
+  if (!currentUser(req)) return res.status(401).json({ error: 'Não autenticado.' });
+  return res.json({ products: knowledgeOf.get(companyScopeOf(currentUser(req))).products.filter(item => item.active).map(item => ({ id: item.id, name: item.name, type: item.type, price: item.price })) });
 });
 app.get('/api/admin/knowledge', (req, res) => {
-  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê a base de conhecimento.' });
-  return res.json(knowledgeBase);
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador vê a base de conhecimento.' });
+  return res.json(knowledgeOf.get(companyScopeOf(currentUser(req))));
 });
 app.put('/api/admin/knowledge', (req, res) => {
-  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera a base de conhecimento.' });
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador altera a base de conhecimento.' });
   const next = normalizeKnowledge(req.body);
-  try { writeJsonAtomically(KNOWLEDGE_FILE, next); }
+  try { return res.json(knowledgeOf.set(companyScopeOf(currentUser(req)), next)); }
   catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
-  knowledgeBase = next;
-  return res.json(knowledgeBase);
+});
+app.get('/api/admin/service-menu', (req, res) => {
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador vê esta configuração.' });
+  return res.json(serviceMenuOf.get(companyScopeOf(currentUser(req))));
+});
+app.put('/api/admin/service-menu', (req, res) => {
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador altera o menu de atendimento.' });
+  const next = normalizeMenu(req.body);
+  if (req.body?.enabled === true && !next.enabled) return res.status(400).json({ error: 'Cadastre ao menos uma opção antes de ligar o menu.' });
+  const company = companyScopeOf(currentUser(req));
+  try { serviceMenuOf.set(company, next); }
+  catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
+  // Menu desligado: para só os atendimentos desta empresa.
+  if (!next.enabled) for (const id of [...menuSessions.keys()]) if (companyOfId(id) === company) menuSessions.delete(id);
+  return res.json(next);
 });
 app.get('/api/admin/welcome', (req, res) => {
-  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
-  return res.json(welcomeSettings);
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador vê esta configuração.' });
+  return res.json(welcomeOf.get(companyScopeOf(currentUser(req))));
 });
 app.put('/api/admin/welcome', (req, res) => {
-  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera a mensagem automática.' });
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador altera a mensagem automática.' });
   const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 1000) : '';
   const enabled = req.body?.enabled === true;
   if (enabled && !text) return res.status(400).json({ error: 'Escreva a mensagem antes de ligar.' });
-  try { writeJsonAtomically(WELCOME_FILE, { enabled, text }); }
+  try { return res.json(welcomeOf.set(companyScopeOf(currentUser(req)), { enabled, text })); }
   catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
-  welcomeSettings = { enabled, text };
-  return res.json(welcomeSettings);
 });
 // ADR-002, seção 8 (PR 6c): migração assistida do Kanban que ficava no navegador (só o proprietário).
-app.use(kanbanMigrationRoutes({ file: path.join(DATA_DIR, 'kanban-migrations.json'), conversations: () => [...conversations.values()].filter(c => c.id !== 'demo-1').map(withAssignment), audit: auditLog }));
-app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth, sessions: { revoke: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }, unlock: unlockAccount } }));
+app.use(kanbanMigrationRoutes({ file: path.join(DATA_DIR, 'kanban-migrations.json'), conversations: () => [...conversations.values()].filter(c => c.id !== 'demo-1' && companyOfId(c.id) === DEFAULT_COMPANY_ID).map(withAssignment), audit: auditLog }));
+app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyAdminReauth, companies: companiesStore, sessions: { revoke: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }, unlock: unlockAccount } }));
+app.use(companyRoutes({
+  companies: companiesStore, users: usersStore, audit: auditLog, reauth: verifyOwnerReauth,
+  linesOf: companyId => linesStore.list().filter(line => line.companyId === companyId).length,
+  revokeSessions: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }
+}));
 // Destino de transferência: conta ativa (cadastro lido na hora) ou o administrador geral.
-function assignableUser(id: string): { id: string; name: string } | null {
+/** Conta ativa (ou o administrador geral). Com empresa: só conta dessa empresa. */
+function assignableUser(id: string, companyId?: string): { id: string; name: string } | null {
   const owner = ownerUser();
   if (owner && id === owner.id) return { id: owner.id, name: owner.name };
   try {
     const account = usersStore.get(id);
+    if (companyId !== undefined && account && account.companyId !== companyId) return null;
     return account && account.active ? { id: account.id, name: account.name } : null;
   } catch { return null; }
 }
@@ -1113,7 +1180,7 @@ app.get('/api/users', requireAuth, (req, res) => {
   // só id e nome, nunca e-mail. A gestão completa das contas é /api/admin/users.
   if (!canAssign(actorOf(currentUser(req)))) return res.status(403).json({ error: 'Sua conta não distribui atendimentos.' });
   let accounts: Array<{ id: string; name: string }> = [];
-  try { accounts = usersStore.list().filter(account => account.active).map(account => ({ id: account.id, name: account.name })); } catch { accounts = []; }
+  try { accounts = usersStore.list(companyScopeOf(currentUser(req))).filter(account => account.active).map(account => ({ id: account.id, name: account.name })); } catch { accounts = []; }
   const owner = ownerUser();
   return res.json({ users: owner ? [{ id: owner.id, name: owner.name }, ...accounts] : accounts });
 });
@@ -1125,28 +1192,31 @@ function ensureDealForConversation(conversationId: string, ownerId: string) {
   const conversation = conversations.get(conversationId);
   if (!conversation) return;
   const phone = (conversation.phone || '').replace(/\D/g, '');
-  const exists = dealsStore.list().some(deal => deal.conversationId === conversationId || (phone && (deal.phone || '').replace(/\D/g, '') === phone));
+  // Multiempresa: o negócio é da empresa da conversa; só procura duplicado dentro dela.
+  const company = companyOfId(conversationId);
+  const exists = dealsStore.list().some(deal => dealCompany(deal) === company && (deal.conversationId === conversationId || (phone && (deal.phone || '').replace(/\D/g, '') === phone)));
   if (exists) return;
   const checked = validateNewDeal({ name: (conversation.name || phone || 'Contato do WhatsApp').slice(0, 120), phone: phone || null, origin: 'whatsapp', conversationId });
   if (!checked.ok) { console.error('[CRM][deals] Não foi possível criar o negócio automático:', checked.error); return; }
   const at = new Date().toISOString();
   try {
-    dealsStore.put({ ...checked.value, id: 'd_' + randomBytes(12).toString('base64url'), stage: 'lead_recebido', ownerId, version: 1, createdAt: at, createdBy: ownerId, updatedAt: at, stageHistory: [{ stage: 'lead_recebido', at, by: ownerId }] });
+    dealsStore.put({ ...checked.value, id: 'd_' + randomBytes(12).toString('base64url'), stage: 'lead_recebido', ownerId, version: 1, createdAt: at, createdBy: ownerId, updatedAt: at, stageHistory: [{ stage: 'lead_recebido', at, by: ownerId }], ...(company !== DEFAULT_COMPANY_ID ? { companyId: company } : {}) });
   } catch (error) { console.error('[CRM][deals] Falha ao gravar o negócio automático.', error); }
 }
 // Atendimentos que já estão com alguém (de antes desta regra) também viram negócio.
 for (const [conversationId, record] of assignments) {
   if (record.assignedTo && record.status !== 'closed') ensureDealForConversation(conversationId, record.assignedTo);
 }
-app.use(dealRoutes({ store: dealsStore, audit: auditLog, ownerExists: id => assignableUser(id) !== null }));
+app.use(dealRoutes({ store: dealsStore, audit: auditLog, ownerExists: (id, companyId) => assignableUser(id, companyId) !== null }));
 // Notas e atividades do Cliente (PR 5, issue #128), em data/activities.json.
 const activitiesStore = new ActivitiesStore(path.join(DATA_DIR, 'activities.json'));
 /** Mesma regra de GET /api/contacts: contacts.view_all vê os contatos salvos; senão, só clientes de conversas visíveis. */
 function clientVisible(user: CrmUser, clientKey: string): boolean {
-  if (canViewAllContacts(actorOf(user)) && [...contacts.values()].some(contact => contact.id === clientKey || contact.jid === clientKey || sameClient(clientKey, contact.phone))) return true;
+  const scope = companyScopeOf(user);
+  if (canViewAllContacts(actorOf(user)) && [...contacts.values()].some(contact => companyOfId(contact.id) === scope && ( contact.id === clientKey || contact.jid === clientKey || sameClient(clientKey, contact.phone)))) return true;
   return [...conversations.values()].some(conversation => canViewConversation(user, conversation) && (conversation.id === clientKey || sameClient(clientKey, conversation.phone)));
 }
-app.use(activityRoutes({ store: activitiesStore, deals: dealsStore, audit: auditLog, clientVisible, accountActive: id => assignableUser(id) !== null }));
+app.use(activityRoutes({ store: activitiesStore, deals: dealsStore, audit: auditLog, clientVisible, accountActive: (id, companyId) => assignableUser(id, companyId) !== null }));
 app.use(conversationRoutes({ onAssigned: (id, userId) => ensureDealForConversation(id, userId), conversations, assignments, saveAssignments, emitConversationHistory, withAssignment, visibleConversations, access: conversationAccess, assignableUser, audit: auditLog }));
 
 const aiConfig = readAiConfig(process.env);
@@ -1156,7 +1226,7 @@ const copilotService = createCopilotService({
     ollama: createOllamaProvider(aiConfig.ollama),
     gemini: createGeminiProvider(aiConfig.gemini)
   },
-  knowledge: () => knowledgeForPrompt(knowledgeBase)
+  knowledge: companyId => knowledgeForPrompt(knowledgeOf.get(companyId ?? DEFAULT_COMPANY_ID))
 });
 // Endpoint autenticado: o histórico e as permissões são resolvidos no servidor.
 // O Copiloto permanece inativo por padrão e esta rota nunca envia mensagens ao WhatsApp.
@@ -1187,8 +1257,10 @@ app.get('/api/reports/heatmap', (req, res) => {
   const cells: Record<string, Record<string, number>> = {};
   const heat: Record<string, number> = { quente: 0, morna: 0, fria: 0, sem_analise: 0 };
   let closed = 0;
-  for (const record of assignments.values()) {
-    if (record.status !== 'closed') continue;
+  const scope = companyScopeOf(currentUser(req));
+  for (const [conversationId, record] of assignments) {
+    // Multiempresa: só os atendimentos da empresa em uso.
+    if (record.status !== 'closed' || companyOfId(conversationId) !== scope) continue;
     closed += 1;
     const stage = record.stagePoint || 'sem análise do Copiloto';
     const reason = record.closeReason || 'sem motivo';
@@ -1210,7 +1282,6 @@ liveCopilot = createLiveCopilot({
 
 app.use(mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation, audit: auditLog }));
 
-const whatsappAccess = { socket: () => sock, connected: () => isConnected };
 app.use(contactRoutes({ whatsapp: whatsappAccess, contacts, conversations, upsertContact, persistContacts, resolveRecipientJidFromPhone, canViewConversation, visibleConversations, emitConversationHistory, emitConversationEvent, conversationAliases, audit: auditLog, assignToStarter }));
 app.use(messageRoutes({ recordReply: (conversationId, at, actorId) => {
   const current = assignments.get(conversationId);
@@ -1231,7 +1302,7 @@ app.use(messageRoutes({ recordReply: (conversationId, at, actorId) => {
   assignments.set(conversationId, withReply(record, at));
   saveAssignments();
   if (claimedNow) ensureDealForConversation(conversationId, actorId);
-}, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog, onSent: storeSentMessage }));
+}, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog, onSent: storeSentMessage, signAgentName: process.env.CRM_AGENT_SIGNATURE !== 'off' }));
 
 io.use(async (socket, next) => {
   try {
@@ -1319,7 +1390,7 @@ app.get('/api/sla/clocks', (req, res) => {
   }
   const waiting = clocks.filter(c => c.customerWaitSeconds !== null);
   const waitAvg = waiting.length ? Math.round(waiting.reduce((sum, c) => sum + (c.customerWaitSeconds ?? 0), 0) / waiting.length) : null;
-  return res.json({ scope: canSeeAll ? 'all' : 'own', serverTime: new Date(now).toISOString(), clocks, firstReplyToday: { count: replyCount, averageSeconds: replyCount ? Math.round(replySum / replyCount) : null }, tmaClosedToday: { count: tmaCount, averageSeconds: tmaCount ? Math.round(tmaSum / tmaCount) : null }, customerWaitNow: { count: waiting.length, averageSeconds: waitAvg }, customerWait: customerWaitSettings });
+  return res.json({ scope: canSeeAll ? 'all' : 'own', serverTime: new Date(now).toISOString(), clocks, firstReplyToday: { count: replyCount, averageSeconds: replyCount ? Math.round(replySum / replyCount) : null }, tmaClosedToday: { count: tmaCount, averageSeconds: tmaCount ? Math.round(tmaSum / tmaCount) : null }, customerWaitNow: { count: waiting.length, averageSeconds: waitAvg }, customerWait: customerWaitOf.get(companyScopeOf(user)) });
 });
 const lastSlaSnapshotBySocket = new Map<string, string>();
 function emitSlaAlerts(socket: import('socket.io').Socket) {
@@ -1337,13 +1408,16 @@ function broadcastSlaAlerts() {
   for (const client of io.sockets.sockets.values()) emitSlaAlerts(client);
 }
 io.on('connection', (socket) => {
-  socket.emit('whatsapp:status', {
-    connected: isConnected,
-    connecting: isStarting,
-    status: isConnected ? 'connected' : isStarting ? 'connecting' : 'disconnected'
-  });
+  socket.emit('whatsapp:status', statusFor(socket.data.crmUser as CrmUser | undefined));
 
-  if (latestQr && socket.data.crmUser?.role === 'admin') socket.emit('whatsapp:qr', latestQr);
+  if (socket.data.crmUser?.role === 'admin') {
+    socket.emit('whatsapp:lines', linesFor(socket.data.crmUser as CrmUser));
+  }
+  if (isGeneralAdmin(socket.data.crmUser as CrmUser)) {
+    const legacy = legacyLineId();
+    const legacyQr = legacy ? lineSession(legacy).state().qr : '';
+    if (legacyQr) socket.emit('whatsapp:qr', legacyQr);
+  }
   socket.emit('whatsapp:history', visibleConversations(socket.data.crmUser as CrmUser));
   emitSlaAlerts(socket);
   socket.on('disconnect', () => {
@@ -1399,18 +1473,17 @@ async function startServer() {
       liveCopilot?.dispose();
       storage.mirror?.stop();
     });
-    try {
-      const credsFile = path.join(AUTH_DIR, 'creds.json');
-      if (canResumeWhatsAppSession(process.env) && fs.existsSync(credsFile)) {
-        const saved = JSON.parse(fs.readFileSync(credsFile, 'utf-8'));
-        if (saved?.me?.id) {
-          console.log('[Baileys] Sessão pareada encontrada em .baileys_auth. Reconectando automaticamente...');
-          startWhatsApp().catch((err) => {
-            console.warn('[Baileys] Não foi possível retomar sessão automaticamente:', err?.message || err);
-          });
-        }
+    // Cada número ligado e já pareado volta sozinho; desligado fica parado até "Ligar".
+    if (canResumeWhatsAppSession(process.env)) {
+      for (const line of linesStore.list()) {
+        const session = lineSession(line.id);
+        if (!line.enabled || !session.hasPairedSession()) continue;
+        console.log(`[Baileys][${line.id}] Sessão pareada encontrada. Reconectando automaticamente...`);
+        session.start().catch((err) => {
+          console.warn(`[Baileys][${line.id}] Não foi possível retomar sessão automaticamente:`, err?.message || err);
+        });
       }
-    } catch {}
+    }
   });
 }
 

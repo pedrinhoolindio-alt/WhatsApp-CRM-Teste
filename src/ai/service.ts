@@ -1,6 +1,8 @@
 import type { AiConfig } from './config.js';
 import type { AiCompletionRequest, AiMessage, AiProvider, CopilotInput, CopilotSuggestion } from './contracts.js';
 import { COPILOT_SYSTEM_INSTRUCTION, REPORT_ANALYST_INSTRUCTION } from './prompt.js';
+import { polishCopilotText, readConversation, readingForPrompt } from './conversation-reading.js';
+import { SDR_SYSTEM_INSTRUCTION } from './sdr.js';
 
 export class AiDisabledError extends Error {
   constructor() {
@@ -35,7 +37,8 @@ export function createCopilotService(input: {
   providers: { ollama: AiProvider; gemini: AiProvider };
   now?: () => Date;
   /** Base de conhecimento do negócio (produtos, objeções), já em texto. */
-  knowledge?: () => string;
+  /** Base de conhecimento da empresa (multiempresa; sem empresa = empresa 1). */
+  knowledge?: (companyId?: string) => string;
 }) {
   const now = input.now ?? (() => new Date());
 
@@ -65,15 +68,17 @@ export function createCopilotService(input: {
       }
 
       const messages = normalizeMessages(conversation.messages);
+      const base = input.knowledge?.(conversation.companyId).trim();
+      const parts = [COPILOT_SYSTEM_INSTRUCTION];
+      if (base) parts.push(`BASE DE CONHECIMENTO DO NEGÓCIO (informações oficiais e confiáveis, cadastradas pelo gestor; use-as para responder):\n${base}`);
+      // A leitura vem por último: é o que o modelo deve ter mais "fresco" ao escrever.
+      parts.push(readingForPrompt(readConversation(messages), { hasKnowledge: Boolean(base) }));
       const request: AiCompletionRequest = {
-        systemInstruction: (() => {
-          const base = input.knowledge?.().trim();
-          return base
-            ? `${COPILOT_SYSTEM_INSTRUCTION}\n\nBASE DE CONHECIMENTO DO NEGÓCIO (informações oficiais e confiáveis, cadastradas pelo gestor; use-as para responder):\n${base}`
-            : COPILOT_SYSTEM_INSTRUCTION;
-        })(),
+        systemInstruction: parts.join('\n\n'),
         messages,
-        maxOutputTokens: 800
+        maxOutputTokens: 800,
+        // Um pouco mais solto que o padrão para variar o jeito de escrever entre sugestões.
+        temperature: 0.5
       };
 
       for (const provider of candidates()) {
@@ -82,13 +87,41 @@ export function createCopilotService(input: {
           const text = await provider.generate(request, signal);
           if (!text.trim()) continue;
           return {
-            text: text.trim().slice(0, 4000),
+            text: polishCopilotText(text.trim()).slice(0, 4000),
             provider: provider.name,
             model: provider.model,
             createdAt: now().toISOString()
           };
         } catch {
           // Não registrar conteúdo, credenciais ou mensagens; no modo automático tenta o próximo provedor habilitado.
+        }
+      }
+      throw new AiUnavailableError();
+    },
+
+    /**
+     * Pré-atendimento (SDR): devolve o texto bruto do modelo (JSON pedido no prompt). Sem modo
+     * demonstração: um texto fixo nunca deve ir ao cliente real. Quem chama valida a saída.
+     */
+    async sdr(messages: AiMessage[], context = '', signal?: AbortSignal, companyId?: string): Promise<string> {
+      if (!input.config.enabled || input.config.demoMode) throw new AiDisabledError();
+      const base = input.knowledge?.(companyId).trim();
+      const request: AiCompletionRequest = {
+        systemInstruction: `${SDR_SYSTEM_INSTRUCTION}\n\nBASE DE CONHECIMENTO (única fonte permitida):\n${base || '(vazia: passe para humano)'}${context ? `\n\n${context}` : ''}`,
+        messages: normalizeMessages(messages),
+        maxOutputTokens: 600,
+        json: true
+      };
+      for (const provider of candidates()) {
+        try {
+          if (!await provider.isAvailable(signal)) continue;
+          const text = await provider.generate(request, signal);
+          if (text.trim()) return text;
+          // Resposta vazia: tenta uma vez de novo no mesmo provedor antes do próximo.
+          const retry = await provider.generate(request, signal);
+          if (retry.trim()) return retry;
+        } catch {
+          // Sem registrar conteúdo; tenta o próximo provedor habilitado.
         }
       }
       throw new AiUnavailableError();

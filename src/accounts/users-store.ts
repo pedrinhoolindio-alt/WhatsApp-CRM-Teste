@@ -15,9 +15,13 @@ import { hashOwnerPassword, parseOwnerPasswordHash, verifyOwnerPassword } from '
 import { normalizePermissions, RETIRED_PERMISSIONS, type Permission } from '../domain/access-contract.js';
 import { readJsonStore, writeJsonAtomically, LocalStoreReadError } from '../crm/stores.js';
 import { assertStrongPassword } from './password-policy.js';
+import { DEFAULT_COMPANY_ID, isCompanyId } from './companies-store.js';
 
 export const USERS_FILE_VERSION = 1;
+/** Contas por empresa. */
 export const MAX_USERS = 20;
+/** Teto do arquivo inteiro (todas as empresas). */
+export const MAX_USERS_TOTAL = 500;
 export const TEMP_PASSWORD_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_NAME_LENGTH = 80;
 const MAX_EMAIL_LENGTH = 254;
@@ -28,6 +32,14 @@ export type StoredUser = {
   id: string;
   email: string;
   name: string;
+  /** Empresa da conta (multiempresa). Contas antigas, sem o campo, são da empresa 1. */
+  companyId: string;
+  /**
+   * Administrador da empresa: gere as contas e as configurações SÓ da própria empresa (números,
+   * equipe, textos, menu, base da IA). Não vê outras empresas nem o que é do CRM inteiro
+   * (empresas, auditoria, diagnóstico, horário e limites dos alertas). Contas antigas: false.
+   */
+  companyAdmin: boolean;
   permissions: Permission[];
   active: boolean;
   passwordHash: string;
@@ -91,8 +103,14 @@ function isIsoDate(value: unknown): value is string {
 /** Valida um registro lido do disco. Qualquer desvio torna o arquivo inválido (falha fechada). */
 function validStoredUser(value: any): StoredUser | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  // Conta gravada antes das empresas não tem companyId: pertence à empresa 1.
+  if (!('companyId' in value)) value = { ...value, companyId: DEFAULT_COMPANY_ID };
+  // Conta gravada antes do administrador da empresa: é conta comum.
+  if (!('companyAdmin' in value)) value = { ...value, companyAdmin: false };
+  if (typeof value.companyAdmin !== 'boolean') return null;
   const keys = Object.keys(value).sort().join(',');
-  if (keys !== 'active,createdAt,credentialVersion,email,id,mustChangePassword,name,passwordHash,permissions,tempPasswordExpiresAt,updatedAt') return null;
+  if (keys !== 'active,companyAdmin,companyId,createdAt,credentialVersion,email,id,mustChangePassword,name,passwordHash,permissions,tempPasswordExpiresAt,updatedAt') return null;
+  if (!isCompanyId(value.companyId)) return null;
   if (typeof value.id !== 'string' || !ID_PATTERN.test(value.id)) return null;
   try {
     if (normalizeEmail(value.email) !== value.email) return null;
@@ -120,7 +138,7 @@ export function parseUsersFile(raw: unknown, file: string, ownerEmail: string): 
   if (!data || typeof data !== 'object' || Array.isArray(data) || data.version !== USERS_FILE_VERSION || !Array.isArray(data.users)) {
     throw new LocalStoreReadError(file, 'corrompido');
   }
-  if (data.users.length > MAX_USERS) throw new LocalStoreReadError(file, 'corrompido');
+  if (data.users.length > MAX_USERS_TOTAL) throw new LocalStoreReadError(file, 'corrompido');
   const ids = new Set<string>();
   const emails = new Set<string>();
   const users: StoredUser[] = [];
@@ -188,8 +206,9 @@ export class UsersStore {
     return this.users;
   }
 
-  list(): PublicUser[] {
-    return this.fresh().map(toPublicUser);
+  /** Todas as contas, ou só as de uma empresa. */
+  list(companyId?: string): PublicUser[] {
+    return this.fresh().filter(u => !companyId || u.companyId === companyId).map(toPublicUser);
   }
 
   get(id: string): PublicUser | null {
@@ -197,8 +216,8 @@ export class UsersStore {
     return user ? toPublicUser(user) : null;
   }
 
-  count(): number {
-    return this.fresh().length;
+  count(companyId?: string): number {
+    return this.fresh().filter(u => !companyId || u.companyId === companyId).length;
   }
 
   /**
@@ -290,7 +309,11 @@ export class UsersStore {
   }
 
   /** Cria a conta com senha temporária. A senha volta uma única vez e não é gravada. */
-  create(input: { email: unknown; name: unknown; permissions: unknown }): { user: PublicUser; temporaryPassword: string } {
+  create(input: { email: unknown; name: unknown; permissions: unknown; companyId?: unknown; companyAdmin?: unknown }): { user: PublicUser; temporaryPassword: string } {
+    if (input.companyAdmin !== undefined && typeof input.companyAdmin !== 'boolean') throw new AccountError('invalid', 'Informe se a conta administra a empresa.');
+    const companyAdmin = input.companyAdmin === true;
+    const companyId = input.companyId === undefined || input.companyId === null || input.companyId === '' ? DEFAULT_COMPANY_ID : input.companyId;
+    if (!isCompanyId(companyId)) throw new AccountError('invalid', 'Escolha a empresa da conta.');
     const email = normalizeEmail(input.email);
     const name = normalizeName(input.name);
     const permissions = normalizePermissions(input.permissions);
@@ -298,13 +321,14 @@ export class UsersStore {
     const temporaryPassword = generateTemporaryPassword();
     const passwordHash = hashOwnerPassword(temporaryPassword);
     return this.mutate(users => {
-      if (users.length >= MAX_USERS) throw new AccountError('limit', `O limite é de ${MAX_USERS} contas.`);
+      if (users.length >= MAX_USERS_TOTAL) throw new AccountError('limit', `O limite é de ${MAX_USERS_TOTAL} contas no CRM.`);
+      if (users.filter(u => u.companyId === companyId).length >= MAX_USERS) throw new AccountError('limit', `O limite é de ${MAX_USERS} contas por empresa.`);
       if (users.some(u => u.email === email)) throw new AccountError('duplicate', 'Já existe uma conta com esse e-mail.');
       let id: string;
       do id = 'u_' + randomBytes(8).toString('hex'); while (users.some(u => u.id === id));
       const now = this.now();
       const user: StoredUser = {
-        id, email, name, permissions, active: true, passwordHash,
+        id, email, name, companyId, companyAdmin, permissions, active: true, passwordHash,
         mustChangePassword: true,
         tempPasswordExpiresAt: new Date(now.getTime() + TEMP_PASSWORD_TTL_MS).toISOString(),
         credentialVersion: 1,
@@ -335,6 +359,17 @@ export class UsersStore {
       user.permissions = clean;
       this.touch(user, true);
       return { user: toPublicUser(user), before };
+    });
+  }
+
+  /** Liga ou desliga o administrador da empresa. Muda o acesso: as sessões da conta caem. */
+  setCompanyAdmin(id: string, companyAdmin: boolean): PublicUser {
+    if (typeof companyAdmin !== 'boolean') throw new AccountError('invalid', 'Informe se a conta administra a empresa.');
+    return this.mutate(users => {
+      const user = this.find(users, id);
+      user.companyAdmin = companyAdmin;
+      this.touch(user, true);
+      return toPublicUser(user);
     });
   }
 

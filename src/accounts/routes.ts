@@ -14,9 +14,10 @@
 // - PR 6a: a tela de Configurações (src/ui/AccountsAdmin.tsx) usa estas rotas; a lista de
 //   destinos de transferência é GET /api/users (só id e nome).
 import express from 'express';
-import { currentUser, type ReauthResult } from '../auth.js';
+import { companyScopeOf, currentUser, isGeneralAdmin, type CrmUser, type ReauthResult } from '../auth.js';
 import { InvalidPermissionsError, PERMISSIONS, PERMISSION_LABELS, PERMISSION_REQUIRES, PERMISSION_TEMPLATES } from '../domain/access-contract.js';
 import { AccountError, MAX_USERS, TEMP_PASSWORD_TTL_MS, type UsersStore } from './users-store.js';
+import type { CompaniesStore } from './companies-store.js';
 import { AuditUnavailableError, type AuditAction, type AuditActor, type AuditLog } from '../ops/audit-log.js';
 
 export type AccountRoutesDeps = {
@@ -25,6 +26,8 @@ export type AccountRoutesDeps = {
   reauth: (req: express.Request) => ReauthResult;
   /** Sessões de login (src/auth.ts): encerrar as de uma conta e zerar o limite de tentativas. */
   sessions: { revoke: (userId: string) => number; unlock: (email: string) => boolean };
+  /** Multiempresa: a conta nova precisa ser de uma empresa cadastrada e ativa. */
+  companies?: CompaniesStore;
 };
 
 const ACCOUNT_ERROR_STATUS: Record<AccountError['code'], number> = {
@@ -36,13 +39,35 @@ const ACCOUNT_ERROR_STATUS: Record<AccountError['code'], number> = {
   busy: 503
 };
 
-export function accountRoutes({ users, audit, reauth, sessions }: AccountRoutesDeps) {
+export function accountRoutes({ users, audit, reauth, sessions, companies }: AccountRoutesDeps) {
   const router = express.Router();
 
   function actorOf(req: express.Request): AuditActor {
     const user = currentUser(req);
-    return { id: user.id, kind: user.role === 'admin' ? 'admin' : 'user' };
+    return { id: user.id, kind: isGeneralAdmin(user) ? 'admin' : 'user' };
   }
+
+  /**
+   * Administrador da empresa (conta com role admin): só vê e mexe nas contas comuns da própria
+   * empresa. Conta de outra empresa não existe para ele (404); outro administrador da empresa
+   * (ou ele mesmo) só o administrador geral altera (403).
+   */
+  function companyAdminOf(req: express.Request): CrmUser | null {
+    const user = currentUser(req);
+    return user && !isGeneralAdmin(user) ? user : null;
+  }
+  router.use('/api/admin/users/:id', (req, res, next) => {
+    const admin = companyAdminOf(req);
+    if (!admin) return next();
+    let target;
+    try { target = users.get(req.params.id); } catch (error) { return fail(res, error); }
+    if (!target || target.companyId !== companyScopeOf(admin)) return res.status(404).json({ error: 'Conta não encontrada.' });
+    if (target.companyAdmin || target.id === admin.id) {
+      audit.denied({ actor: actorOf(req), action: 'accounts.access', target: { type: 'account', id: target.id } });
+      return res.status(403).json({ error: 'Só o administrador geral altera a conta de um administrador da empresa.' });
+    }
+    return next();
+  });
 
   // Só o administrador geral. Recusa registrada.
   router.use('/api/admin/users', (req, res, next) => {
@@ -99,14 +124,20 @@ export function accountRoutes({ users, audit, reauth, sessions }: AccountRoutesD
     }
   }
 
-  router.get('/api/admin/users', (_req, res) => {
+  router.get('/api/admin/users', (req, res) => {
     try {
+      const admin = companyAdminOf(req);
+      const scope = admin ? companyScopeOf(admin) : null;
       return res.json({
-        users: users.list(),
+        users: users.list(scope ?? undefined),
+        // Quem está gerindo: o administrador geral (todas as empresas) ou o da empresa (só a dele).
+        manager: admin ? 'company' : 'general',
+        selfId: admin ? admin.id : null,
         limit: MAX_USERS,
         temporaryPasswordHours: TEMP_PASSWORD_TTL_MS / 3_600_000,
         permissions: PERMISSIONS.map(code => ({ code, label: PERMISSION_LABELS[code], requires: PERMISSION_REQUIRES[code] ?? null })),
-        templates: { atendente: [...PERMISSION_TEMPLATES.atendente], supervisor: [...PERMISSION_TEMPLATES.supervisor] }
+        templates: { atendente: [...PERMISSION_TEMPLATES.atendente], supervisor: [...PERMISSION_TEMPLATES.supervisor] },
+        companies: (companies?.list() ?? []).filter(company => !scope || company.id === scope).map(company => ({ id: company.id, name: company.name, active: company.active }))
       });
     } catch (error) {
       return fail(res, error);
@@ -116,8 +147,16 @@ export function accountRoutes({ users, audit, reauth, sessions }: AccountRoutesD
   router.post('/api/admin/users', (req, res) => {
     if (!confirmed(req, res, 'accounts.create', 'nova')) return;
     return audited(req, res, 'accounts.create', 'nova', 201, () => {
-      const { user, temporaryPassword } = users.create({ email: req.body?.email, name: req.body?.name, permissions: req.body?.permissions });
-      return { body: { user, temporaryPassword }, details: { permissionsAfter: user.permissions }, targetId: user.id };
+      const admin = companyAdminOf(req);
+      // O administrador da empresa cadastra só na própria empresa e só contas comuns.
+      if (admin && req.body?.companyAdmin === true) throw new AccountError('invalid', 'Só o administrador geral cria outro administrador da empresa.');
+      if (admin && req.body?.companyId && req.body.companyId !== companyScopeOf(admin)) throw new AccountError('invalid', 'Escolha uma empresa cadastrada e ativa.');
+      const companyId = admin ? companyScopeOf(admin) : req.body?.companyId || undefined;
+      if (companies && companyId !== undefined && !companies.isActive(String(companyId))) {
+        throw new AccountError('invalid', 'Escolha uma empresa cadastrada e ativa.');
+      }
+      const { user, temporaryPassword } = users.create({ email: req.body?.email, name: req.body?.name, permissions: req.body?.permissions, companyId, companyAdmin: admin ? false : req.body?.companyAdmin });
+      return { body: { user, temporaryPassword }, details: { permissionsAfter: user.permissions, companyId: user.companyId, companyAdmin: user.companyAdmin }, targetId: user.id };
     });
   });
 
@@ -131,6 +170,20 @@ export function accountRoutes({ users, audit, reauth, sessions }: AccountRoutesD
       const { user, before } = users.setPermissions(req.params.id, req.body?.permissions);
       sessions.revoke(user.id);
       return { body: { user }, details: { permissionsBefore: before, permissionsAfter: user.permissions, credentialVersion: user.credentialVersion } };
+    });
+  });
+
+  // Liga/desliga o administrador da empresa: só o administrador geral, com confirmação.
+  router.put('/api/admin/users/:id/company-admin', (req, res) => {
+    if (companyAdminOf(req)) {
+      audit.denied({ actor: actorOf(req), action: 'accounts.company_admin', target: { type: 'account', id: req.params.id } });
+      return res.status(403).json({ error: 'Só o administrador geral escolhe o administrador da empresa.' });
+    }
+    if (!confirmed(req, res, 'accounts.company_admin', req.params.id)) return;
+    return audited(req, res, 'accounts.company_admin', req.params.id, 200, () => {
+      const user = users.setCompanyAdmin(req.params.id, req.body?.companyAdmin);
+      sessions.revoke(user.id);
+      return { body: { user }, details: { companyAdmin: user.companyAdmin, credentialVersion: user.credentialVersion } };
     });
   });
 

@@ -96,7 +96,7 @@ export function healthReport(input: HealthInput) {
 /** Pronto para atender: a partida terminou de ler o histórico (ou não há planilhas). */
 export const isReady = (restore: RestoreStatus) => restore.state !== 'lendo';
 
-type UserLike = { role?: string } | undefined;
+type UserLike = { role?: string; kind?: string } | undefined;
 
 export function readyHandler(restore: () => RestoreStatus) {
   return (_req: Request, res: Response) => {
@@ -109,7 +109,7 @@ export function healthDetailsHandler(input: () => HealthInput, currentUser: (req
   return (req: Request, res: Response) => {
     const user = currentUser(req);
     if (!user) return res.status(401).json({ error: 'Sessão expirada. Entre novamente.' });
-    if (user.role !== 'admin') return res.status(403).json({ error: 'Somente o administrador pode ver a saúde do sistema.' });
+    if (user.role !== 'admin' || user.kind === 'user') return res.status(403).json({ error: 'Somente o administrador geral pode ver a saúde do sistema.' });
     return res.json(healthReport(input()));
   };
 }

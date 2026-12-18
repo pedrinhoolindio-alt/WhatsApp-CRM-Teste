@@ -11,6 +11,7 @@
 //
 // PR 5 (seção 7): cada mudança grava a intenção na auditoria antes de acontecer (sem ela,
 // 503 e nada muda) e o resultado depois; recusas de escopo e de permissão viram `denied`.
+import { companyOfId } from '../company-scope.js';
 import express from 'express';
 import { currentUser, type CrmUser } from '../../auth.js';
 import { canAssign, canClaim, decideTransition, STATUSES } from '../../domain/access-contract.js';
@@ -18,7 +19,7 @@ import { actorOf, type ConversationAccessControl, type VisibleConversation } fro
 import type { AssignmentRecord, ConversationStatus, StoredConversation } from '../types.js';
 import type { AuditLog } from '../../ops/audit-log.js';
 import { auditDenied, beginAudit } from '../audited.js';
-import { messageMarkersOf, serviceEventForTransition } from '../../domain/service-timeline.js';
+import { messageMarkersOf, serviceCycles, serviceEventForTransition } from '../../domain/service-timeline.js';
 
 export type ConversationRoutesDeps = {
   /** Atendimento ficou com alguém (Pegar): vira negócio no funil. */
@@ -31,7 +32,7 @@ export type ConversationRoutesDeps = {
   visibleConversations: (user: CrmUser) => VisibleConversation[];
   access: Pick<ConversationAccessControl, 'access' | 'resolve'>;
   /** Destino válido de uma transferência: conta ativa ou o administrador geral. */
-  assignableUser: (id: string) => { id: string; name: string } | null;
+  assignableUser: (id: string, companyId?: string) => { id: string; name: string } | null;
   /** Auditoria (opcional nos testes de unidade). */
   audit?: AuditLog;
 };
@@ -113,6 +114,26 @@ export function conversationRoutes({ onAssigned, assignments, saveAssignments, e
     res.json(visibleConversations(currentUser(req)));
   });
 
+  // Ficha do cliente (DNA do cliente, só leitura): atendimentos anteriores desta conversa, com
+  // entrada, quem atendeu e encerramento. Sem texto de mensagens; mesma regra de acesso da conversa.
+  router.get('/api/conversations/:id/service-history', (req, res) => {
+    const user = currentUser(req);
+    const conversation = access.resolve(String(req.params.id ?? ''));
+    if (!conversation || access.access(user, conversation) !== 'full') {
+      if (conversation) auditDenied(audit, user, 'conversations.history.view', { type: 'conversation', id: conversation.id }, conversation.id);
+      return res.status(404).json(NOT_FOUND);
+    }
+    const record = assignments.get(conversation.id);
+    const reasons = new Map<string, string>(CLOSE_REASONS.map(item => [item.id, item.label]));
+    const cycles = serviceCycles(record?.serviceEvents, record?.closeReason ?? null).map(cycle => ({
+      openedAt: cycle.openedAt,
+      closedAt: cycle.closedAt,
+      attendants: cycle.attendantIds.map(id => assignableUser(id)?.name ?? 'Atendente removido'),
+      closeReason: cycle.closeReason ? reasons.get(cycle.closeReason) ?? null : null
+    }));
+    return res.json({ conversationId: conversation.id, status: record?.status ?? 'queue', cycles });
+  });
+
   // Observações internas: só quem tem acesso completo à conversa pode ler/alterar.
   // A prévia da fila nunca recebe notas, mesmo que o usuário consiga ver o cartão.
   router.put('/api/conversations/:id/observations', (req, res) => {
@@ -178,7 +199,8 @@ export function conversationRoutes({ onAssigned, assignments, saveAssignments, e
       return res.status(403).json({ error: 'Sua conta não pode distribuir nem transferir atendimentos.' });
     }
     const targetId = typeof req.body?.userId === 'string' ? req.body.userId : '';
-    const destination = targetId ? assignableUser(targetId) : null;
+    // Multiempresa: só transfere para alguém da empresa da conversa.
+    const destination = targetId ? assignableUser(targetId, companyOfId(conversation.id)) : null;
     if (targetId && !destination) return res.status(400).json({ error: 'Selecione um atendente ativo válido.' });
     const current = assignments.get(conversation.id);
     const step = beginAudit(audit, res, user, { action: 'conversations.assign', target: auditTarget(conversation), conversationId: conversation.id });
@@ -219,7 +241,9 @@ export function conversationRoutes({ onAssigned, assignments, saveAssignments, e
     }
     const step = beginAudit(audit, res, user, { action: 'conversations.status', target: auditTarget(conversation), conversationId: conversation.id, details: { kind: decision.kind } });
     if (!step) return;
-    if (decision.kind === 'claim') {
+    if (decision.kind === 'claim' || (decision.kind === 'reopen' && status === 'in_progress')) {
+      // Assumir da fila ou reabrir um atendimento finalizado: fica com quem fez a ação, que
+      // passa a poder enviar mensagem. O motivo do encerramento anterior não vai junto.
       put(conversation.id, { assignedTo: user.id, assignedName: user.name, assignedAt: new Date().toISOString(), status: 'in_progress' }, user.id);
     } else if (decision.kind === 'reopen' || decision.kind === 'return') {
       put(conversation.id, { assignedTo: null, assignedName: null, assignedAt: null, status: 'queue' }, user.id);
@@ -233,6 +257,8 @@ export function conversationRoutes({ onAssigned, assignments, saveAssignments, e
     if (!saved(res)) return step.error('save_failed');
     const after = assignments.get(conversation.id);
     step.ok({ kind: decision.kind, statusBefore: describe(current).status, statusAfter: status, assignedBefore: describe(current).assignedTo, assignedAfter: after?.assignedTo ?? null });
+    // Todo atendimento é oportunidade: quem pega ou reabre fica com o card em Negócios.
+    if (status === 'in_progress' && (decision.kind === 'claim' || decision.kind === 'reopen')) onAssigned?.(conversation.id, user.id);
     emitConversationHistory();
     return res.json({ ok: true, conversation: withAssignment(conversation) });
   });

@@ -216,6 +216,8 @@ describe('transições de status (seção 4)', () => {
     'in_progress>closed': 'close',
     'waiting>closed': 'close',
     'closed>queue': 'reopen',
+    // Reabrir direto com quem reabre: depois de finalizar, só se envia mensagem reabrindo.
+    'closed>in_progress': 'reopen',
     'in_progress>queue': 'return',
     'waiting>queue': 'return'
   };
@@ -227,7 +229,7 @@ describe('transições de status (seção 4)', () => {
   });
 
   test('transição inválida é recusada até para o administrador', () => {
-    for (const [from, to] of [['closed', 'in_progress'], ['queue', 'closed'], ['queue', 'waiting'], ['closed', 'waiting'], ['waiting', 'waiting']]) {
+    for (const [from, to] of [['queue', 'closed'], ['queue', 'waiting'], ['closed', 'waiting'], ['waiting', 'waiting']]) {
       assert.deepEqual(decideTransition(ADMIN, { assignedTo: 'x', status: from }, to), { ok: false, reason: 'invalid_transition' }, `${from} → ${to}`);
     }
   });
@@ -331,7 +333,7 @@ describe('prévia da fila', () => {
 
 describe('o contrato cobre o código', () => {
   test('toda rota /api registrada está no contrato, e vice-versa', () => {
-    const files = ['server.ts', 'src/accounts/routes.ts', 'src/ops/audit-routes.ts', ...fs.readdirSync('src/crm/routes').map(f => path.join('src/crm/routes', f))];
+    const files = ['server.ts', 'src/accounts/routes.ts', 'src/accounts/companies-routes.ts', 'src/ops/audit-routes.ts', ...fs.readdirSync('src/crm/routes').map(f => path.join('src/crm/routes', f))];
     const found = new Set();
     for (const file of files) {
       const source = fs.readFileSync(file, 'utf8');
@@ -345,7 +347,7 @@ describe('o contrato cobre o código', () => {
     const found = new Set();
     for (const file of files) {
       const source = fs.readFileSync(file, 'utf8');
-      for (const match of source.matchAll(/\b(?:emit|emitConversationEvent|emitAdminEvent|emitToAdmins\([^,]+,)\s*\(?\s*'(whatsapp:[a-z-]+)'/g)) found.add(match[1]);
+      for (const match of source.matchAll(/\b(?:emit|emitConversationEvent|emitAdminEvent|emitToAdmins\([^,]+,|emitLineEvent\([^,]+,)\s*\(?\s*'(whatsapp:[a-z-]+)'/g)) found.add(match[1]);
     }
     assert.deepEqual([...found].sort(), Object.keys(SOCKET_EVENT_CONTRACT).sort(), 'evento novo precisa de público em SOCKET_EVENT_CONTRACT');
   });

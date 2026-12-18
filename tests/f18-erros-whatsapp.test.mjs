@@ -29,10 +29,16 @@ test('textos fixos não trazem detalhes técnicos', () => {
 
 test('server.ts não emite whatsapp:error nem responde o connect com a mensagem crua do erro', () => {
   const source = fs.readFileSync('server.ts', 'utf8');
+  // Vários números: a sessão de cada número (src/whatsapp/line-session.ts) avisa por onError,
+  // que o server.ts repassa como whatsapp:error. Os textos que chegam lá são fixos.
+  const session = fs.readFileSync('src/whatsapp/line-session.ts', 'utf8');
   const emits = [...source.matchAll(/emit(?:AdminEvent)?\(\s*'whatsapp:error'\s*,([^;]*);/g)].map(m => m[1]);
-  assert.ok(emits.length >= 2, 'as emissões de whatsapp:error continuam no server.ts');
+  assert.ok(emits.length >= 1, 'a emissão de whatsapp:error continua no server.ts');
   for (const args of emits) assert.doesNotMatch(args, /\.message|String\(/, args);
-  const connect = source.slice(source.indexOf("app.post('/api/whatsapp/connect'"), source.indexOf("app.post('/api/whatsapp/disconnect'"));
+  const onErrors = [...session.matchAll(/onError\?\.\(([^;]*)\);/g)].map(m => m[1]);
+  assert.ok(onErrors.length >= 2, 'QR e reinício após pareamento continuam avisando');
+  for (const args of onErrors) assert.match(args, /^WHATSAPP_PUBLIC_ERRORS\.|^publicWhatsAppError\(/, args);
+  const connect = source.slice(source.indexOf('async function connectLine('), source.indexOf("app.post('/api/whatsapp/disconnect'"));
   assert.match(connect, /publicWhatsAppError\(error, WHATSAPP_PUBLIC_ERRORS\.start\)/);
   assert.doesNotMatch(connect, /error\.message/);
 });

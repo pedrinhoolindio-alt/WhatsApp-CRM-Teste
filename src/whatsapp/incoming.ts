@@ -1,5 +1,6 @@
 // Recebimento de mensagens e anexos do WhatsApp. Extraído do server.ts na F1.4 sem mudar
 // comportamento; o estado do CRM e o download do Baileys chegam por injeção.
+import { companyOfId, jidOf, scopedId } from '../crm/company-scope.js';
 import fs from 'fs';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
@@ -19,7 +20,7 @@ export type IncomingDeps = {
   persistMediaIndex: () => void;
   conversations: Map<string, StoredConversation>;
   processingIncomingMessageIds: Set<string>;
-  upsertContact: (input: { jid: string; phone?: string; whatsappName?: string }) => StoredContact;
+  upsertContact: (input: { jid: string; phone?: string; whatsappName?: string; companyId?: string }) => StoredContact;
   emitConversationEvent: (event: string, payload: any, chatId: string) => void;
   /** downloadMediaMessage do Baileys. */
   downloadMediaMessage: (message: any, type: 'stream', options: object, ctx: any) => Promise<any>;
@@ -130,18 +131,25 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
     }
   }
 
-  async function processIncomingMessage(item: any, type: string, currentSocket: any): Promise<void> {
+  /** lineId: número do CRM que recebeu o evento (vários números); a conversa passa a responder por ele. */
+  async function processIncomingMessage(item: any, type: string, currentSocket: any, lineId?: string, companyId?: string): Promise<void> {
     // F1.6: null só quando o horário falta ou é inválido; 0 é um horário válido.
     const timestampMs = messageTimestampMs(item?.messageTimestamp);
     const arrivedAt = Date.now();
     const messageTimestamp = timestampMs ?? arrivedAt;
 
     const jid = item?.key?.remoteJid;
+    if (typeof jid === 'string' && !item?.message && (jid.endsWith('@s.whatsapp.net') || jid.endsWith('@lid'))) {
+      // Mensagem que o WhatsApp entregou sem conteúdo (ex.: não descriptografada num número
+      // recém-conectado). Não entra no CRM; o registro ajuda a explicar "o cliente escreveu e
+      // não apareceu". Sem telefone nem texto no log.
+      console.warn('[WhatsApp][incoming] Mensagem sem conteúdo ignorada', { jidDomain: String(jid).split('@')[1] || 'unknown', stubType: item?.messageStubType ?? null, fromMe: Boolean(item?.key?.fromMe) });
+    }
     if (!item?.message || !jid) return;
     if (jid === 'status@broadcast' || jid.endsWith('@newsletter') || jid.endsWith('@broadcast') || jid.endsWith('@g.us')) return;
 
     const messageId = typeof item.key.id === 'string' && item.key.id ? item.key.id : randomUUID();
-    const processingKey = `${jid}:${messageId}`;
+    const processingKey = `${scopedId(jid, companyId)}:${messageId}`;
     if (processingIncomingMessageIds.has(processingKey)) return;
     processingIncomingMessageIds.add(processingKey);
 
@@ -154,11 +162,15 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
       // conversa já existente desse contato (src/whatsapp/conversation-identity.ts).
       const alternateJid = typeof item.key?.remoteJidAlt === 'string' ? item.key.remoteJidAlt : undefined;
       const phone = phoneFromJid(jid) || (alternateJid ? phoneFromJid(alternateJid) : '');
-      const chatId = resolveConversationId({ jid, alternateJid, phone }, conversations, conversationAliases);
-      if (chatId !== jid) conversationAliases.link(jid, chatId);
-      if (alternateJid && alternateJid !== chatId) conversationAliases.link(alternateJid, chatId);
+      // Multiempresa (src/crm/company-scope.ts): a conversa é da empresa do número que recebeu.
+      // O mesmo cliente falando com duas empresas vira duas conversas separadas.
+      const scopedJid = scopedId(jid, companyId);
+      const scopedAlt = alternateJid ? scopedId(alternateJid, companyId) : undefined;
+      const chatId = resolveConversationId({ jid: scopedJid, alternateJid: scopedAlt, phone, companyId: companyOfId(scopedJid) }, conversations, conversationAliases);
+      if (chatId !== scopedJid) conversationAliases.link(scopedJid, chatId);
+      if (scopedAlt && scopedAlt !== chatId) conversationAliases.link(scopedAlt, chatId);
       // Conversa do próprio número ("Mensagem para mim"): nunca vira atendimento.
-      if (isOwnChat([jid, alternateJid, chatId], currentSocket?.user)) return;
+      if (isOwnChat([jid, alternateJid, jidOf(chatId)], currentSocket?.user)) return;
       const existingConversation = conversations.get(chatId);
       // Reação (👍 etc.): vai para cima da mensagem reagida, como no WhatsApp. Não é mensagem
       // nova: não conta como não lida, não abre fila e não mexe nos relógios de SLA.
@@ -195,7 +207,7 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
         fromMe: Boolean(item.key.fromMe)
       });
 
-      const contact = upsertContact({ jid, phone, whatsappName: '' });
+      const contact = upsertContact({ jid, phone, whatsappName: '', companyId });
       const displayName = contact.whatsappName || contact.crmName || phone || 'Contato do WhatsApp';
       const text = viewOnce
         ? '[Mídia de visualização única — não armazenada]'
@@ -238,7 +250,14 @@ export function createIncomingHandlers({ mediaDir: MEDIA_DIR, maxIncomingMediaBy
         conversation.lastMessage = mediaDescriptor ? '[' + mediaLabel + ']' : text;
         conversation.time = time;
         if (!message.fromMe) conversation.unread += 1;
+        if (lineId) {
+          message.lineId = lineId;
+          conversation.lineId = lineId;
+        }
         conversation.messages.push(message);
+        // Com vários números, a conversa já fica no mapa com o número antes das boas-vindas,
+        // para a mensagem automática sair pelo mesmo número em que o cliente escreveu.
+        if (lineId) conversations.set(chatId, conversation);
         // A primeira mensagem recebida inicia o relógio de espera. Mensagens seguintes não
         // reiniciam o TME; usamos o horário real do WhatsApp já normalizado.
         // Conversa nova entra na fila; conversa existente só volta para a fila se o atendimento

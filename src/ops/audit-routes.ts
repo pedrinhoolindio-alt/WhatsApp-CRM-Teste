@@ -33,7 +33,7 @@ export function auditRoutes({ audit, now = () => new Date() }: { audit: AuditLog
   router.get('/api/admin/audit', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const user = currentUser(req);
-    if (user?.role !== 'admin') {
+    if (user?.role !== 'admin' || user.kind === 'user') {
       audit.denied({ actor: { id: user?.id ?? 'desconhecido', kind: 'user' }, action: 'audit.view', target: { type: 'session', id: 'audit' } });
       return res.status(403).json({ error: 'Somente o administrador geral consulta a auditoria.' });
     }

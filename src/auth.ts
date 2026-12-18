@@ -29,6 +29,7 @@ import { randomBytes, createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Request, Response, NextFunction } from 'express';
+import { DEFAULT_COMPANY_ID } from './accounts/companies-store.js';
 import { parseOwnerPasswordHash, verifyOwnerPassword, sameText, type OwnerPasswordHash } from './owner-credentials.js';
 import { parseTotpSecret, totpStep as totpStepAt, verifyTotp } from './totp.js';
 import type { UsersStore, PublicUser } from './accounts/users-store.js';
@@ -45,7 +46,23 @@ export type CrmRole = 'admin' | 'supervisor' | 'agent';
 export type CrmUser = {
   id: string; name: string; email: string; role: CrmRole; active: boolean;
   kind?: 'user'; permissions?: string[]; mustChangePassword?: boolean;
+  /**
+   * Empresa da conta (multiempresa). O proprietário não tem: é o administrador geral de todas
+   * as empresas (src/accounts/companies-store.ts).
+   */
+  companyId?: string;
+  /** Administrador da empresa (conta com role admin presa à própria empresa). */
+  companyAdmin?: boolean;
 };
+
+/**
+ * Administrador geral = o proprietário (ou o usuário da pré-visualização local). Só ele gere as
+ * empresas e o que vale para o CRM inteiro. O administrador da empresa também tem role admin,
+ * mas é uma conta (kind user) presa à própria empresa.
+ */
+export function isGeneralAdmin(user: Pick<CrmUser, 'role' | 'kind'> | null | undefined): boolean {
+  return !!user && user.role === 'admin' && user.kind !== 'user';
+}
 
 type Env = Record<string, string | undefined>;
 type OwnerConfig = { ok: true; user: CrmUser; password: OwnerPasswordHash; totp: Uint8Array | null } | { ok: false; problems: string[] };
@@ -103,7 +120,11 @@ export const ACCOUNT_FREE_ATTEMPTS = 5;
 const ACCOUNT_WAITS_MS = [60_000, 120_000, 240_000, 480_000, 900_000];
 export const MAX_TRACKED_ACCOUNTS = 10_000;
 
-type AccountsConfig = { users: UsersStore; audit: AuditLog; maxMs: number; idleMs: number };
+type AccountsConfig = {
+  users: UsersStore; audit: AuditLog; maxMs: number; idleMs: number;
+  /** Empresa ativa? Sem a função, toda conta passa (uma empresa só). */
+  companyActive?: (companyId: string) => boolean;
+};
 let accounts: AccountsConfig | null = null;
 
 /**
@@ -116,7 +137,7 @@ function restrictive(raw: string | undefined, fallback: number): number {
 }
 
 /** Liga as contas de usuário ao login. Chamado uma vez na partida, depois de abrir o cadastro. */
-export function configureUserAccounts(input: { users: UsersStore; audit: AuditLog }, env: Env = process.env): void {
+export function configureUserAccounts(input: { users: UsersStore; audit: AuditLog; companyActive?: (companyId: string) => boolean }, env: Env = process.env): void {
   accounts = {
     ...input,
     maxMs: restrictive(env.CRM_USER_SESSION_MAX_MS, USER_SESSION_MAX_MS),
@@ -126,8 +147,9 @@ export function configureUserAccounts(input: { users: UsersStore; audit: AuditLo
 
 function userFromAccount(account: PublicUser): CrmUser {
   return {
-    id: account.id, name: account.name, email: account.email, role: 'agent', active: account.active,
-    kind: 'user', permissions: [...account.permissions], mustChangePassword: account.mustChangePassword
+    id: account.id, name: account.name, email: account.email, role: account.companyAdmin ? 'admin' : 'agent', active: account.active,
+    kind: 'user', permissions: [...account.permissions], mustChangePassword: account.mustChangePassword,
+    companyId: account.companyId, ...(account.companyAdmin ? { companyAdmin: true } : {})
   };
 }
 
@@ -139,7 +161,8 @@ function auditNote(action: AuditAction, actor: { id: string; kind: 'admin' | 'us
 
 // ---------------------------------------------------------------- sessões em memória
 
-type OwnerSession = { kind: 'owner'; userId: string; expiresAt: number };
+/** companyId: empresa em uso pelo administrador geral (troca pelo seletor do topo). */
+type OwnerSession = { kind: 'owner'; userId: string; expiresAt: number; companyId?: string };
 type UserSession = { kind: 'user'; userId: string; credentialVersion: number; expiresAt: number; lastSeen: number };
 const sessions = new Map<string, OwnerSession | UserSession>();
 /** Passo TOTP do último código aceito: o mesmo código não entra duas vezes. */
@@ -199,16 +222,38 @@ function findSession(token: string, touch = false): CrmUser | null {
   if (!session) return null;
   const now = Date.now();
   if (session.expiresAt <= now) { sessions.delete(hash); return null; }
-  if (session.kind === 'owner') return session.userId === OWNER_ID ? ownerConfig.user : null;
+  if (session.kind === 'owner') return session.userId === OWNER_ID ? { ...ownerConfig.user, companyId: session.companyId ?? DEFAULT_COMPANY_ID } : null;
   if (!accounts || now - session.lastSeen >= accounts.idleMs) { sessions.delete(hash); return null; }
   let account: PublicUser | null = null;
   try { account = accounts.users.get(session.userId); } catch { account = null; } // cadastro ilegível: falha fechada
-  if (!account || !account.active || account.credentialVersion !== session.credentialVersion) {
+  if (!account || !account.active || account.credentialVersion !== session.credentialVersion || !companyAllows(account)) {
     sessions.delete(hash);
     return null;
   }
   if (touch) session.lastSeen = now;
   return userFromAccount(account);
+}
+
+/** A empresa da conta está ativa? (empresa suspensa = ninguém dela entra). */
+function companyAllows(account: PublicUser): boolean {
+  if (!accounts?.companyActive) return true;
+  try { return accounts.companyActive(account.companyId); } catch { return false; }
+}
+
+/**
+ * Multiempresa: o administrador geral escolhe a empresa em uso; tudo o que ele vê e faz passa a
+ * ser dessa empresa. Só vale para a sessão do proprietário. Devolve false sem sessão dele.
+ */
+export function setOwnerCompany(req: Request, companyId: string): boolean {
+  const session = sessions.get(tokenHash(cookieToken(req.headers.cookie)));
+  if (!session || session.kind !== 'owner') return false;
+  session.companyId = companyId;
+  return true;
+}
+
+/** Empresa cujos dados a pessoa vê (conta: a sua; administrador geral: a em uso). */
+export function companyScopeOf(user: Pick<CrmUser, 'companyId'> | null | undefined): string {
+  return user?.companyId || DEFAULT_COMPANY_ID;
 }
 
 /** Encerra todas as sessões de uma conta. Devolve quantas havia. */
@@ -465,10 +510,10 @@ function loginUserAccount(req: Request, res: Response, key: string, email: strin
     console.error('[CRM Auth] Cadastro de contas ilegível; login de usuários indisponível.');
     return res.status(503).json({ error: 'Não foi possível concluir o login agora. Tente de novo em instantes.' });
   }
-  if (!account || !account.active) {
+  if (!account || !account.active || !companyAllows(account)) {
     registerFailure(key, now);
     registerAccountFailure(email, now);
-    if (account) auditNote('auth.login', { id: account.id, kind: 'user' }, account.id, 'denied', 'inactive');
+    if (account) auditNote('auth.login', { id: account.id, kind: 'user' }, account.id, 'denied', account.active ? 'company_inactive' : 'inactive');
     console.warn('[CRM Auth] Tentativa de login recusada.');
     return res.status(401).json({ error: INVALID_LOGIN() });
   }
@@ -584,6 +629,29 @@ export function verifyOwnerReauth(req: Request): ReauthResult {
       return { ok: false, status: 503, error: 'Não foi possível confirmar agora. Tente de novo em instantes.' };
     }
     lastTotpStep = totpStep;
+  }
+  return { ok: true };
+}
+
+/**
+ * Confirmação de identidade antes de operações sensíveis de conta: o proprietário confirma senha
+ * + código (verifyOwnerReauth); o administrador da empresa confirma a própria senha, com o mesmo
+ * limite de tentativas do login.
+ */
+export function verifyAdminReauth(req: Request): ReauthResult {
+  const user = currentUser(req);
+  if (!user || user.kind !== 'user') return verifyOwnerReauth(req);
+  if (!accounts) return { ok: false, status: 503, error: 'Cadastro de contas indisponível.' };
+  const now = Date.now();
+  const key = clientKey(req);
+  const wait = Math.max(retryAfterSeconds(key, now), accountRetryAfterSeconds(user.email, now));
+  if (wait > 0) return { ok: false, status: 429, error: `Muitas tentativas. Tente de novo em ${wait} segundos.`, retryAfter: wait };
+  const password = typeof req.body?.confirmPassword === 'string' ? req.body.confirmPassword : '';
+  if (!password) return { ok: false, status: 401, error: 'Confirme sua senha.' };
+  if (!accounts.users.checkCurrentPassword(user.id, password)) {
+    registerFailure(key, now);
+    registerAccountFailure(user.email, now);
+    return { ok: false, status: 401, error: 'Senha de confirmação inválida.' };
   }
   return { ok: true };
 }

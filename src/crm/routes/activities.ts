@@ -17,10 +17,12 @@
 // - Nada é enviado ao cliente (handoff, seção 11).
 import { randomBytes } from 'node:crypto';
 import express from 'express';
-import { currentUser, type CrmUser } from '../../auth.js';
+import { companyScopeOf, currentUser, type CrmUser } from '../../auth.js';
+import { DEFAULT_COMPANY_ID } from '../../accounts/companies-store.js';
+import { dealCompany } from '../../domain/deals.js';
 import { canViewDeal } from '../../domain/access-contract.js';
 import {
-  ACTIVITY_KINDS, CADENCE, cadenceTasks, changedActivityFields, isActivityKind, isClientKey, isOverdue, isStoredActivity,
+  activityCompany, ACTIVITY_KINDS, CADENCE, cadenceTasks, changedActivityFields, isActivityKind, isClientKey, isOverdue, isStoredActivity,
   sameClient, validateActivityPatch, validateNewActivity, type Activity
 } from '../../domain/activities.js';
 import type { Deal } from '../../domain/deals.js';
@@ -104,8 +106,8 @@ export function activityRoutes({ store, deals, audit, clientVisible, accountActi
   audit?: AuditLog;
   /** O usuário já vê este cliente pelo contato ou por uma conversa (regras de /api/contacts). */
   clientVisible: (user: CrmUser, clientKey: string) => boolean;
-  /** Conta ativa ou o administrador geral (lido na hora). */
-  accountActive: (id: string) => boolean;
+  /** Conta ativa ou o administrador geral (lido na hora). Com empresa: só conta dessa empresa. */
+  accountActive: (id: string, companyId?: string) => boolean;
   now?: () => Date;
 }) {
   const router = express.Router();
@@ -115,8 +117,13 @@ export function activityRoutes({ store, deals, audit, clientVisible, accountActi
     if (isAdmin(user)) return true;
     if (clientVisible(user, key)) return true;
     const actor = actorOf(user);
-    return deals.list().some(deal => sameClient(key, deal.phone) && canViewDeal(actor, deal));
+    const scope = companyScopeOf(user);
+    return deals.list().some(deal => dealCompany(deal) === scope && sameClient(key, deal.phone) && canViewDeal(actor, deal));
   }
+  /** Multiempresa: nota/tarefa de outra empresa não existe para quem está nesta. */
+  const inScope = (user: CrmUser, item: Activity) => activityCompany(item) === companyScopeOf(user);
+  /** Carimbo da empresa (empresa 1 fica sem o campo, como os dados antigos). */
+  const stamp = (user: CrmUser) => companyScopeOf(user) !== DEFAULT_COMPANY_ID ? { companyId: companyScopeOf(user) } : {};
 
   /** Há algo deste cliente no CRM? (só então a recusa vira linha de auditoria) */
   function clientExists(key: string): boolean {
@@ -147,7 +154,8 @@ export function activityRoutes({ store, deals, audit, clientVisible, accountActi
   function linkedDeal(raw: unknown, key: string, user: CrmUser, res: express.Response, route: string): { ok: true; deal: Deal | null } | { ok: false } {
     if (raw === undefined || raw === null || raw === '') return { ok: true, deal: null };
     if (typeof raw !== 'string') { res.status(400).json({ error: 'Negócio inválido.' }); return { ok: false }; }
-    const deal = deals.get(raw);
+    const found = deals.get(raw);
+    const deal = found && dealCompany(found) === companyScopeOf(user) ? found : undefined;
     if (!deal || !canViewDeal(actorOf(user), deal)) {
       if (deal) auditDenied(audit, user, route, { type: 'deal', id: raw });
       res.status(404).json({ error: 'Negócio não encontrado.' });
@@ -162,7 +170,7 @@ export function activityRoutes({ store, deals, audit, clientVisible, accountActi
     if (raw === undefined) return { ok: true, id: user.id };
     if (raw === null) { res.status(400).json({ error: 'Tarefa precisa de um responsável.' }); return { ok: false }; }
     if (typeof raw !== 'string' || !raw) { res.status(400).json({ error: 'Responsável inválido.' }); return { ok: false }; }
-    if (raw !== user.id && !accountActive(raw)) { res.status(400).json({ error: 'Responsável não é uma conta ativa.' }); return { ok: false }; }
+    if (raw !== user.id && !accountActive(raw, companyScopeOf(user))) { res.status(400).json({ error: 'Responsável não é uma conta ativa.' }); return { ok: false }; }
     return { ok: true, id: raw };
   }
 
@@ -173,7 +181,7 @@ export function activityRoutes({ store, deals, audit, clientVisible, accountActi
     if (client && (!isClientKey(client) || !canSeeClient(user, client))) return denyClient(res, user, client, 'activities.list');
     const seen = new Map<string, boolean>();
     const visible = (key: string) => { if (!seen.has(key)) seen.set(key, canSeeClient(user, key)); return seen.get(key)!; };
-    const activities = store.list().filter(item => (client ? item.clientKey === client : visible(item.clientKey))).sort(byAgenda).map(view);
+    const activities = store.list().filter(item => inScope(user, item) && (client ? item.clientKey === client : visible(item.clientKey))).sort(byAgenda).map(view);
     return res.json({ activities, cadence: CADENCE, kinds: ACTIVITY_KINDS });
   });
 
@@ -199,7 +207,7 @@ export function activityRoutes({ store, deals, audit, clientVisible, accountActi
     const at = now().toISOString();
     const activity: Activity = {
       ...checked.value, id: newActivityId(), clientKey: key, dealId: link.deal?.id ?? null, assigneeId, kind, cadenceStep: null,
-      doneAt: null, doneBy: null, version: 1, createdAt: at, createdBy: user.id, updatedAt: at
+      doneAt: null, doneBy: null, version: 1, createdAt: at, createdBy: user.id, updatedAt: at, ...stamp(user)
     };
     const step = beginAudit(audit, res, user, { action: 'activities.create', target: { type: 'activity', id: activity.id } });
     if (!step) return;
@@ -223,13 +231,13 @@ export function activityRoutes({ store, deals, audit, clientVisible, accountActi
     }
     const dealId = link.deal?.id ?? null;
     // Uma cadência em andamento por cliente e negócio: outra só depois de concluir a anterior.
-    const open = store.list().filter(item => item.clientKey === key && item.dealId === dealId && item.cadenceStep !== null && !item.doneAt);
+    const open = store.list().filter(item => inScope(user, item) && item.clientKey === key && item.dealId === dealId && item.cadenceStep !== null && !item.doneAt);
     if (open.length) return res.status(409).json({ error: 'Já existe uma cadência em andamento para este cliente.', code: 'cadence_open', activities: open.sort(byAgenda).map(view) });
     if (store.size() + CADENCE.length > MAX_ACTIVITIES) return res.status(507).json({ error: 'Limite de atividades do arquivo atingido. Fale com o administrador.' });
     const at = now().toISOString();
     const created: Activity[] = cadenceTasks(start).map(task => ({
       ...task, id: newActivityId(), clientKey: key, dealId, assigneeId: assignee.id, kind: 'task', doneAt: null, doneBy: null,
-      version: 1, createdAt: at, createdBy: user.id, updatedAt: at
+      version: 1, createdAt: at, createdBy: user.id, updatedAt: at, ...stamp(user)
     }));
     const step = beginAudit(audit, res, user, { action: 'activities.cadence', target: { type: 'contact', id: key } });
     if (!step) return;
@@ -240,7 +248,8 @@ export function activityRoutes({ store, deals, audit, clientVisible, accountActi
   /** Atividade visível, ou 404 (com auditoria quando existe). */
   function visibleActivity(req: express.Request, res: express.Response, user: CrmUser, route: string): Activity | null {
     const id = String(req.params.id ?? '');
-    const activity = store.get(id);
+    const found = store.get(id);
+    const activity = found && inScope(user, found) ? found : undefined;
     if (!activity || !canSeeClient(user, activity.clientKey)) {
       if (activity) auditDenied(audit, user, route, { type: 'activity', id });
       res.status(404).json({ error: 'Atividade não encontrada.' });

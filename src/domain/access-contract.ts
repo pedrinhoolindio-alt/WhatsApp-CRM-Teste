@@ -173,6 +173,8 @@ export function conversationAccess(actor: Actor, assignment: AssignmentView | un
 
 /** Enviar mensagem ou anexo. */
 export function canReply(actor: Actor, assignment: AssignmentView | undefined): boolean {
+  // Atendimento finalizado: ninguém envia (nem o administrador) sem reabrir antes.
+  if (assignment?.status === 'closed') return false;
   if (actor.kind === 'admin') return true;
   if (isOwn(actor, assignment)) return true;
   return has(actor, 'conversations.reply_any') && has(actor, 'conversations.view_all');
@@ -254,7 +256,8 @@ export const STATUSES: readonly ConversationStatus[] = Object.freeze(['queue', '
 
 /**
  * Transições válidas. 'claim' e 'return' indicam a ação que a produz: assumir (queue →
- * in_progress) e devolver para a fila (qualquer estado → queue). Reabrir é closed → queue.
+ * in_progress) e devolver para a fila (qualquer estado → queue). Reabrir é closed → queue
+ * (volta para a fila) ou closed → in_progress (quem reabre fica com o atendimento e pode enviar).
  */
 export type TransitionKind = 'claim' | 'status' | 'close' | 'reopen' | 'return';
 
@@ -263,7 +266,7 @@ export function transitionKind(from: ConversationStatus, to: ConversationStatus)
   if (from === 'queue' && to === 'in_progress') return 'claim';
   if ((from === 'in_progress' && to === 'waiting') || (from === 'waiting' && to === 'in_progress')) return 'status';
   if ((from === 'in_progress' || from === 'waiting') && to === 'closed') return 'close';
-  if (from === 'closed' && to === 'queue') return 'reopen';
+  if (from === 'closed' && (to === 'queue' || to === 'in_progress')) return 'reopen';
   if (to === 'queue') return 'return';
   return null;
 }
@@ -283,7 +286,10 @@ export function decideTransition(actor: Actor, assignment: AssignmentView | unde
     case 'claim':
       return canClaim(actor, assignment) ? { ok: true, kind } : { ok: false, reason: 'not_allowed' };
     case 'reopen':
-      return has(actor, 'conversations.reopen') ? { ok: true, kind } : { ok: false, reason: 'not_allowed' };
+      if (has(actor, 'conversations.reopen')) return { ok: true, kind };
+      // O próprio atendente reabre o atendimento que finalizou, para voltar a falar com o cliente.
+      if (to === 'in_progress' && isOwn(actor, assignment)) return { ok: true, kind };
+      return { ok: false, reason: 'not_allowed' };
     case 'status':
     case 'close':
     case 'return':
@@ -364,7 +370,8 @@ export function queuePreview(conversation: QueuePreviewSource, previewId: string
 
 /**
  * public: sem sessão. session: qualquer sessão válida, sem dado de conversa.
- * admin: só o administrador geral. scoped: sessão + regra por recurso (fora do escopo = 404).
+ * admin: administrador (o geral, ou o da empresa dentro da própria empresa; ver
+ * GENERAL_ADMIN_ONLY_ROUTES). scoped: sessão + regra por recurso (fora do escopo = 404).
  * disabled: desligada (410) até o PR de contas.
  */
 export type RouteScope =
@@ -379,6 +386,7 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/auth/login': { access: 'public' },
   'POST /api/auth/logout': { access: 'public' },
   'POST /api/auth/change-password': { access: 'session' },
+  'POST /api/auth/company': { access: 'admin', capability: 'accounts.manage' },
   'GET /api/auth/me': { access: 'session' },
   'GET /api/users': { access: 'scoped', rule: 'canAssign: só id e nome das contas ativas e do administrador geral (destinos de transferência)' },
   'POST /api/users': { access: 'disabled' },
@@ -389,6 +397,14 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'GET /api/whatsapp/status': { access: 'admin', capability: 'diagnostics.view' },
   'POST /api/whatsapp/connect': { access: 'admin', capability: 'whatsapp.manage' },
   'POST /api/whatsapp/disconnect': { access: 'admin', capability: 'whatsapp.manage' },
+  // Vários números (Configurações > WhatsApp): gestão e QR só do administrador.
+  'GET /api/whatsapp/lines': { access: 'admin', capability: 'whatsapp.manage' },
+  'POST /api/whatsapp/lines': { access: 'admin', capability: 'whatsapp.manage' },
+  'PATCH /api/whatsapp/lines/:id': { access: 'admin', capability: 'whatsapp.manage' },
+  'POST /api/whatsapp/lines/:id/on': { access: 'admin', capability: 'whatsapp.manage' },
+  'POST /api/whatsapp/lines/:id/off': { access: 'admin', capability: 'whatsapp.manage' },
+  'DELETE /api/whatsapp/lines/:id': { access: 'admin', capability: 'whatsapp.manage' },
+  'GET /api/whatsapp/line-names': { access: 'session' },
   'GET /api/conversations': { access: 'scoped', rule: 'conversationAccess: full inteira; preview só com queuePreview; none fica de fora' },
   'POST /api/conversations/:id/claim': { access: 'scoped', rule: 'canClaim; atômico (409 ao segundo)' },
   'POST /api/conversations/:id/assign': { access: 'scoped', rule: 'canAssign; destino = usuário ativo ou fila' },
@@ -409,6 +425,15 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/admin/users/:id/reset-password': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/admin/users/:id/revoke-sessions': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/admin/users/:id/unlock': { access: 'admin', capability: 'accounts.manage' },
+  'PUT /api/admin/users/:id/company-admin': { access: 'admin', capability: 'accounts.manage' },
+  // Multiempresa (etapa 2): cadastro de empresas, só o administrador geral.
+  'GET /api/admin/companies': { access: 'admin', capability: 'accounts.manage' },
+  'POST /api/admin/companies': { access: 'admin', capability: 'accounts.manage' },
+  'PUT /api/admin/companies/:id/name': { access: 'admin', capability: 'accounts.manage' },
+  'POST /api/admin/companies/:id/deactivate': { access: 'admin', capability: 'accounts.manage' },
+  'POST /api/admin/companies/:id/reactivate': { access: 'admin', capability: 'accounts.manage' },
+  'GET /api/company': { access: 'session' },
+  'PUT /api/admin/company': { access: 'admin', capability: 'settings.manage' },
   'POST /api/kanban-migration/preview': { access: 'admin', capability: 'kanban.migrate' },
   'POST /api/kanban-migration/confirm': { access: 'admin', capability: 'kanban.migrate' },
   'GET /api/admin/audit': { access: 'admin', capability: 'audit.view' },
@@ -419,8 +444,12 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'GET /api/admin/knowledge': { access: 'admin', capability: 'settings.manage' },
   'PUT /api/admin/knowledge': { access: 'admin', capability: 'settings.manage' },
   'GET /api/conversations/:id/photo': { access: 'scoped', rule: 'conversationAccess full; sem acesso full devolve url nulo' },
+  'GET /api/conversations/:id/photo/image': { access: 'scoped', rule: 'conversationAccess full; o servidor busca a foto e devolve os bytes (CSP img-src self); fora do alcance 404' },
+  'GET /api/conversations/:id/service-history': { access: 'scoped', rule: 'conversationAccess full; ciclos de atendimento (entrada, responsável, encerramento), sem texto de mensagens; fora do alcance 404' },
   'GET /api/admin/welcome': { access: 'admin', capability: 'settings.manage' },
   'PUT /api/admin/welcome': { access: 'admin', capability: 'settings.manage' },
+  'GET /api/admin/service-menu': { access: 'admin', capability: 'settings.manage' },
+  'PUT /api/admin/service-menu': { access: 'admin', capability: 'settings.manage' },
   'GET /api/reports/heatmap': { access: 'admin', capability: 'reports.view' },
   'GET /api/sla/clocks': { access: 'scoped', rule: 'admin ou alerts.view_all vê todos; demais só conversas com acesso full' },
   'POST /api/conversations/:id/read': { access: 'scoped', rule: 'canViewConversation, senão 404' },
@@ -428,12 +457,39 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/deals': { access: 'scoped', rule: 'canCreateDeal; responsável = quem cria, ou outra conta ativa com deals.manage' },
   'PUT /api/deals/:id': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); fora do alcance = 404; troca de responsável exige deals.manage' },
   'POST /api/deals/:id/stage': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); fora do alcance = 404' },
+  'POST /api/deals/:id/sale': { access: 'scoped', rule: 'canEditDeal e expectedVersion (409); produto + preço em centavos; fora do alcance = 404' },
+  'GET /api/products': { access: 'session' },
   'GET /api/activities': { access: 'scoped', rule: 'só de clientes visíveis (contato/conversa ou negócio visível do mesmo telefone); ?client fora do alcance = 404' },
   'POST /api/clients/:key/activities': { access: 'scoped', rule: 'cliente visível; negócio opcional visível e do mesmo cliente; responsável = conta ativa' },
   'POST /api/clients/:key/cadence': { access: 'scoped', rule: 'cliente visível; uma cadência em andamento por cliente e negócio (409)' },
   'PUT /api/activities/:id': { access: 'scoped', rule: 'cliente visível + expectedVersion (409); dados: autor ou admin; concluir/reabrir: responsável, autor ou admin' },
   'DELETE /api/activities/:id': { access: 'scoped', rule: 'só nota; autor ou admin; expectedVersion (409); fora do alcance = 404' }
 });
+
+/**
+ * Rotas de administrador que valem para o CRM inteiro: só o administrador geral (o proprietário).
+ * O administrador da empresa recebe 403 nelas. As outras rotas `admin` ele usa, mas só com os
+ * dados e as configurações da própria empresa.
+ */
+export const GENERAL_ADMIN_ONLY_ROUTES: readonly string[] = Object.freeze([
+  'POST /api/auth/company',
+  'GET /api/health/details',
+  'GET /api/storage/status',
+  'GET /api/whatsapp/status',
+  'POST /api/whatsapp/connect',
+  'POST /api/whatsapp/disconnect',
+  'PUT /api/admin/users/:id/company-admin',
+  'GET /api/admin/companies',
+  'POST /api/admin/companies',
+  'PUT /api/admin/companies/:id/name',
+  'POST /api/admin/companies/:id/deactivate',
+  'POST /api/admin/companies/:id/reactivate',
+  'POST /api/kanban-migration/preview',
+  'POST /api/kanban-migration/confirm',
+  'GET /api/admin/audit',
+  'GET /api/admin/settings',
+  'PUT /api/admin/settings'
+]);
 
 /** all: todo socket autenticado. admin: só o administrador. conversation: quem tem acesso full. */
 export type EventScope = { audience: 'all' | 'admin' | 'conversation' | 'per_user'; note: string };
@@ -444,6 +500,8 @@ export const SOCKET_EVENT_CONTRACT: Readonly<Record<string, EventScope>> = Objec
   'whatsapp:disconnected': { audience: 'all', note: 'motivo em texto' },
   'whatsapp:error': { audience: 'all', note: 'texto fixo (D5)' },
   'whatsapp:qr': { audience: 'admin', note: 'QR de pareamento' },
+  'whatsapp:line-qr': { audience: 'admin', note: 'QR de pareamento de um número ({lineId, qr})' },
+  'whatsapp:lines': { audience: 'admin', note: 'números, telefone e estado de cada um' },
   'whatsapp:history': { audience: 'per_user', note: 'conversas full + prévias da fila, calculadas por usuário' },
   'whatsapp:message': { audience: 'conversation', note: 'mensagem' },
   'whatsapp:message-updated': { audience: 'conversation', note: 'atualização de mensagem' },

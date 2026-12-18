@@ -10,7 +10,14 @@ export type UiDeal = {
   admissionType: string | null; nextStep: string | null; nextStepAt: string | null; conversationId: string | null;
   stage: string; ownerId: string | null; version: number; createdAt: string; updatedAt: string;
   stageHistory: Array<{ stage: string; at: string; by: string }>;
+  /** Venda vinculada ao atendimento (produto + preço em centavos). */
+  sale?: { product: string; priceCents: number; at: string; by: string };
 };
+
+/** Faturamento das vendas registradas nos negócios visíveis. */
+export function revenueOf(deals: readonly UiDeal[]): { count: number; cents: number } {
+  return deals.reduce((sum, deal) => deal.sale ? { count: sum.count + 1, cents: sum.cents + deal.sale.priceCents } : sum, { count: 0, cents: 0 });
+}
 
 export type OwnerFilter = 'all' | 'mine' | 'none';
 export type DealFilters = { text: string; owner: OwnerFilter; origin: string; course: string };

@@ -55,7 +55,7 @@ describe('regras da tela de contas', () => {
 
   test('a tela pede confirmação exatamente nas rotas em que o servidor exige', () => {
     const source = fs.readFileSync('src/accounts/routes.ts', 'utf8');
-    const routeAction = { '/api/admin/users': 'create', '/api/admin/users/:id/name': 'rename', '/api/admin/users/:id/permissions': 'permissions', '/api/admin/users/:id/deactivate': 'deactivate', '/api/admin/users/:id/reactivate': 'reactivate', '/api/admin/users/:id/reset-password': 'reset_password', '/api/admin/users/:id/revoke-sessions': 'revoke_sessions', '/api/admin/users/:id/unlock': 'unlock' };
+    const routeAction = { '/api/admin/users': 'create', '/api/admin/users/:id/name': 'rename', '/api/admin/users/:id/permissions': 'permissions', '/api/admin/users/:id/deactivate': 'deactivate', '/api/admin/users/:id/reactivate': 'reactivate', '/api/admin/users/:id/reset-password': 'reset_password', '/api/admin/users/:id/revoke-sessions': 'revoke_sessions', '/api/admin/users/:id/unlock': 'unlock', '/api/admin/users/:id/company-admin': 'company_admin' };
     const blocks = source.split(/router\.(?:post|put)\('/).slice(1);
     assert.equal(blocks.length, Object.keys(routeAction).length);
     for (const block of blocks) {
@@ -74,8 +74,9 @@ describe('regras da tela de contas', () => {
 
   test('Configurações mostra a tela de contas só para o administrador geral', () => {
     const app = fs.readFileSync('src/App.tsx', 'utf8');
-    assert.ok(app.includes('{isAdmin && <div className="module-section" style={{marginTop:24}}><h2>Equipe de atendimento</h2>'));
-    assert.ok(app.includes('<AccountsAdmin/>'));
+    const tabs = fs.readFileSync('src/ui/settings-tabs.ts', 'utf8');
+    assert.match(tabs, /\{ id: 'team', label: 'Equipe e acessos'[^}]*adminOnly: true/);
+    assert.ok(fs.readFileSync('src/ui/SettingsPage.tsx', 'utf8').includes('<AccountsAdmin/>'));
     assert.ok(!app.includes('o cadastro de atendentes está desativado'));
     const screen = fs.readFileSync('src/ui/AccountsAdmin.tsx', 'utf8');
     assert.ok(!/window\.(confirm|alert|prompt)\(|\balert\(/.test(screen), 'sem diálogos do navegador');

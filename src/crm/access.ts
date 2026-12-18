@@ -3,7 +3,8 @@
 // server.ts injeta nas rotas: acesso a uma conversa, lista visível (conversas completas +
 // prévias da fila), resposta e resolução do id da prévia.
 import { randomBytes } from 'node:crypto';
-import type { CrmUser } from '../auth.js';
+import { companyScopeOf, type CrmUser } from '../auth.js';
+import { companyOfId } from './company-scope.js';
 import {
   conversationAccess, canReply, isPermission, queuePreview, queuePreviewId,
   type Actor, type AssignmentView, type ConversationAccess, type Permission, type QueuePreview
@@ -16,6 +17,8 @@ import type { AssignmentRecord, StoredConversation } from './types.js';
  */
 export function actorOf(user: CrmUser | undefined | null): Actor {
   if (!user) return { kind: 'user', id: '', active: false, permissions: new Set() };
+  // Administrador da empresa: admin, mas só dentro da própria empresa (o escopo vem de companyScopeOf).
+  if (user.kind === 'user' && user.role === 'admin' && user.active === true) return { kind: 'admin', id: user.id };
   if (user.kind === 'user') {
     return { kind: 'user', id: user.id, active: user.active === true, permissions: new Set((user.permissions ?? []).filter(isPermission) as Permission[]) };
   }
@@ -23,7 +26,8 @@ export function actorOf(user: CrmUser | undefined | null): Actor {
   return { kind: 'user', id: user.id, active: false, permissions: new Set() };
 }
 
-export type ReplyAccess = 'ok' | 'forbidden' | 'none';
+/** closed = vê a conversa, mas o atendimento foi finalizado: só envia depois de reabrir. */
+export type ReplyAccess = 'ok' | 'forbidden' | 'none' | 'closed';
 export type VisibleConversation = StoredConversation | QueuePreview;
 
 export type ConversationAccessControl = ReturnType<typeof createConversationAccess>;
@@ -42,6 +46,8 @@ export function createConversationAccess(input: {
     return assignments.get(conversation.id);
   }
   function access(user: CrmUser, conversation: StoredConversation): ConversationAccess {
+    // Multiempresa: conversa de outra empresa não existe para quem está nesta (nem em prévia).
+    if (companyOfId(conversation.id) !== companyScopeOf(user)) return 'none';
     return conversationAccess(actorOf(user), assignmentOf(conversation));
   }
   function previewIdOf(conversation: StoredConversation): string {
@@ -57,6 +63,7 @@ export function createConversationAccess(input: {
     /** ok: pode enviar. forbidden: vê, mas não pode responder (403). none: não vê (404). */
     replyAccess(user: CrmUser, conversation: StoredConversation): ReplyAccess {
       if (access(user, conversation) !== 'full') return 'none';
+      if (assignmentOf(conversation)?.status === 'closed') return 'closed';
       return canReply(actorOf(user), assignmentOf(conversation)) ? 'ok' : 'forbidden';
     },
     /** Conversas completas e prévias da fila (sem texto, sem telefone), por usuário. */

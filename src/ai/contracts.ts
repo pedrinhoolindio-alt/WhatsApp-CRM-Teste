@@ -9,6 +9,10 @@ export type AiCompletionRequest = {
   systemInstruction: string;
   messages: AiMessage[];
   maxOutputTokens?: number;
+  /** 0 a 1. Sem valor, o provedor usa 0.2 (respostas estáveis). */
+  temperature?: number;
+  /** Pede ao provedor saída em JSON (Gemini: responseMimeType; Ollama: format). */
+  json?: boolean;
 };
 
 export interface AiProvider {
@@ -27,4 +31,6 @@ export type CopilotSuggestion = {
 
 export type CopilotInput = {
   messages: AiMessage[];
+  /** Empresa da conversa: a sugestão usa a base de conhecimento dela. */
+  companyId?: string;
 };

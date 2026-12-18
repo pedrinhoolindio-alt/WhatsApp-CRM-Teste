@@ -31,6 +31,7 @@ const ROUTES = [
   ['POST', '/api/auth/login', 'publica'],
   ['POST', '/api/auth/logout', 'publica'],
   ['POST', '/api/auth/change-password', 'sessao'],
+  ['POST', '/api/auth/company', 'admin'],
   ['GET', '/api/auth/me', 'sessao'],
   ['GET', '/api/users', 'sessao'],
   ['POST', '/api/users', 'desativada'],
@@ -41,6 +42,13 @@ const ROUTES = [
   ['GET', '/api/whatsapp/status', 'admin'],
   ['POST', '/api/whatsapp/connect', 'admin'],
   ['POST', '/api/whatsapp/disconnect', 'admin'],
+  ['GET', '/api/whatsapp/lines', 'admin'],
+  ['POST', '/api/whatsapp/lines', 'admin'],
+  ['PATCH', '/api/whatsapp/lines/:id', 'admin'],
+  ['POST', '/api/whatsapp/lines/:id/on', 'admin'],
+  ['POST', '/api/whatsapp/lines/:id/off', 'admin'],
+  ['DELETE', '/api/whatsapp/lines/:id', 'admin'],
+  ['GET', '/api/whatsapp/line-names', 'sessao'],
   ['GET', '/api/conversations', 'sessao'],
   ['POST', '/api/conversations/:id/claim', 'sessao'],
   ['POST', '/api/conversations/:id/assign', 'sessao'],
@@ -61,6 +69,14 @@ const ROUTES = [
   ['POST', '/api/admin/users/:id/reset-password', 'admin'],
   ['POST', '/api/admin/users/:id/revoke-sessions', 'admin'],
   ['POST', '/api/admin/users/:id/unlock', 'admin'],
+  ['PUT', '/api/admin/users/:id/company-admin', 'admin'],
+  ['GET', '/api/admin/companies', 'admin'],
+  ['POST', '/api/admin/companies', 'admin'],
+  ['PUT', '/api/admin/companies/:id/name', 'admin'],
+  ['POST', '/api/admin/companies/:id/deactivate', 'admin'],
+  ['POST', '/api/admin/companies/:id/reactivate', 'admin'],
+  ['GET', '/api/company', 'session'],
+  ['PUT', '/api/admin/company', 'admin'],
   ['POST', '/api/kanban-migration/preview', 'admin'],
   ['POST', '/api/kanban-migration/confirm', 'admin'],
   ['GET', '/api/admin/audit', 'admin'],
@@ -71,8 +87,12 @@ const ROUTES = [
   ['GET', '/api/admin/knowledge', 'admin'],
   ['PUT', '/api/admin/knowledge', 'admin'],
   ['GET', '/api/conversations/:id/photo', 'sessao'],
+  ['GET', '/api/conversations/:id/photo/image', 'sessao'],
+  ['GET', '/api/conversations/:id/service-history', 'sessao'],
   ['GET', '/api/admin/welcome', 'admin'],
   ['PUT', '/api/admin/welcome', 'admin'],
+  ['GET', '/api/admin/service-menu', 'admin'],
+  ['PUT', '/api/admin/service-menu', 'admin'],
   ['GET', '/api/reports/heatmap', 'sessao'],
   ['GET', '/api/sla/clocks', 'sessao'],
   ['POST', '/api/conversations/:id/read', 'sessao'],
@@ -80,6 +100,8 @@ const ROUTES = [
   ['POST', '/api/deals', 'sessao'],
   ['PUT', '/api/deals/:id', 'sessao'],
   ['POST', '/api/deals/:id/stage', 'sessao'],
+  ['POST', '/api/deals/:id/sale', 'sessao'],
+  ['GET', '/api/products', 'sessao'],
   ['GET', '/api/activities', 'sessao'],
   ['POST', '/api/clients/:key/activities', 'sessao'],
   ['POST', '/api/clients/:key/cadence', 'sessao'],
@@ -90,7 +112,7 @@ const PUBLIC = new Set(ROUTES.filter(([, , access]) => access === 'publica').map
 
 describe('F1.8 — inventário de rotas confere com o código', () => {
   test('toda rota /api registrada no servidor está no inventário, e vice-versa', () => {
-    const files = ['server.ts', 'src/accounts/routes.ts', 'src/ops/audit-routes.ts', ...fs.readdirSync('src/crm/routes').map(f => path.join('src/crm/routes', f))];
+    const files = ['server.ts', 'src/accounts/routes.ts', 'src/accounts/companies-routes.ts', 'src/ops/audit-routes.ts', ...fs.readdirSync('src/crm/routes').map(f => path.join('src/crm/routes', f))];
     const found = new Set();
     for (const file of files) {
       const source = fs.readFileSync(file, 'utf8');
