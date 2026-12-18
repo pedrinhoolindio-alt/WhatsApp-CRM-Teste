@@ -1909,3 +1909,15 @@ html[data-contrast="high"] .app-shell .chat-panel .chat-sla-bar{border-bottom-wi
 .wa-lines-message{margin:0;font-size:15px;font-weight:600;color:var(--ink);padding:10px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--line-strong)}
 .wa-lines .cfg-row button{display:inline-flex;align-items:center;gap:6px;min-height:44px}
 .chat-line-tag{display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:700;padding:2px 8px;border-radius:999px;border:1px solid var(--line-strong);color:var(--ink);background:var(--surface)}
+
+/* Cara da empresa no menu lateral e em Configurações > Sua empresa */
+.company-brand{display:flex;align-items:center;gap:10px;margin:4px 12px 10px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:12px;background:var(--surface);color:var(--ink);min-width:0}
+.company-brand img,.company-brand-initial{width:36px;height:36px;border-radius:8px;object-fit:contain;flex:0 0 auto;background:#fff}
+.company-brand-initial{display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;background:var(--accent, #2563eb);color:#fff}
+.company-brand b{font-size:15px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sidebar-collapsed .company-brand{justify-content:center;margin:4px 6px 10px;padding:6px}
+.sidebar-collapsed .company-brand b{display:none}
+.brand-logo-row{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.brand-logo-preview{width:88px;height:88px;border:1px dashed var(--line-strong);border-radius:12px;display:flex;align-items:center;justify-content:center;background:#fff;overflow:hidden}
+.brand-logo-preview img{max-width:100%;max-height:100%;object-fit:contain}
+.cfg-admin-tag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;border:1px solid currentColor;font-size:13px;font-weight:700}

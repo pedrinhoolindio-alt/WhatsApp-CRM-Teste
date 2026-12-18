@@ -32,11 +32,13 @@ export const AUDIT_ACTIONS = [
   'accounts.reset_password',
   'accounts.revoke_sessions',
   'accounts.unlock',
+  'accounts.company_admin',
   // Multiempresa (etapa 2): só o administrador geral cria, renomeia, suspende e reativa.
   'companies.create',
   'companies.rename',
   'companies.deactivate',
   'companies.reactivate',
+  'companies.brand',
   'auth.login',
   'auth.logout',
   'auth.password_change',
@@ -79,7 +81,7 @@ export const AUDIT_ACTIONS = [
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 /** Campos de detalhe permitidos. Qualquer outro é descartado antes de gravar. */
-const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched', 'characters', 'changed', 'stageBefore', 'stageAfter', 'ownerBefore', 'ownerAfter', 'done', 'period', 'kpis', 'dimension', 'sample', 'provider', 'companyId']);
+const DETAIL_KEYS = new Set(['permissionsBefore', 'permissionsAfter', 'active', 'code', 'credentialVersion', 'messageId', 'statusBefore', 'statusAfter', 'assignedBefore', 'assignedAfter', 'kind', 'route', 'cardsSame', 'cardsSuggestion', 'cardsUnmatched', 'characters', 'changed', 'stageBefore', 'stageAfter', 'ownerBefore', 'ownerAfter', 'done', 'period', 'kpis', 'dimension', 'sample', 'provider', 'companyId', 'companyAdmin']);
 
 export type AuditEvent = {
   id: string;

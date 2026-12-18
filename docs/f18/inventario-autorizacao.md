@@ -71,11 +71,14 @@ Retrato do código da `main` em 08/12/2026 (após #82). Testes: `tests/f18-autor
 | POST | /api/admin/users/:id/reset-password | admin + confirmação; auditada | src/accounts/routes.ts |
 | POST | /api/admin/users/:id/revoke-sessions | admin (sem confirmação, corta acesso); auditada (PR 3) | src/accounts/routes.ts |
 | POST | /api/admin/users/:id/unlock | admin + confirmação (zera a espera de tentativas); auditada (PR 3) | src/accounts/routes.ts |
+| PUT | /api/admin/users/:id/company-admin | só o administrador geral + confirmação (liga/desliga o administrador da empresa); auditada | src/accounts/routes.ts |
 | GET | /api/admin/companies | admin (lista de empresas com contas e números de cada uma) | src/accounts/companies-routes.ts |
 | POST | /api/admin/companies | admin (cadastra empresa); auditada | src/accounts/companies-routes.ts |
 | PUT | /api/admin/companies/:id/name | admin (renomeia empresa); auditada | src/accounts/companies-routes.ts |
 | POST | /api/admin/companies/:id/deactivate | admin (suspende a empresa e encerra as sessões das contas dela); auditada | src/accounts/companies-routes.ts |
 | POST | /api/admin/companies/:id/reactivate | admin + confirmação (reativa a empresa); auditada | src/accounts/companies-routes.ts |
+| GET | /api/company | sessão (nome e logo da empresa da pessoa, para o topo) | src/accounts/companies-routes.ts |
+| PUT | /api/admin/company | admin da empresa em uso (geral) ou administrador da empresa: nome e logo; auditada | src/accounts/companies-routes.ts |
 | POST | /api/kanban-migration/preview | admin (compara o Kanban antigo do navegador; não grava) | src/crm/routes/kanban-migration.ts |
 | POST | /api/kanban-migration/confirm | admin (registra a migração; idempotente); auditada (PR 6c) | src/crm/routes/kanban-migration.ts |
 | GET | /api/admin/audit | admin (consulta paginada da auditoria; recusa vira `audit.view` denied) | src/ops/audit-routes.ts |

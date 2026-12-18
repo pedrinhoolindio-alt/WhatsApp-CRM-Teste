@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Request, Response } from 'express';
 
-type UserLike = { role?: string } | undefined;
+type UserLike = { role?: string; kind?: string } | undefined;
 
 /**
  * S2/S8: fecha a árvore inteira: pastas 0700 e arquivos 0600, recursivamente.
@@ -38,17 +38,17 @@ export function whatsappStatusHandler(getStatus: () => WhatsAppStatus, currentUs
   return (req: Request, res: Response) => {
     const user = currentUser(req);
     if (!user) return res.status(401).json({ error: 'Sessão expirada. Entre novamente.' });
-    if (user.role !== 'admin') return res.status(403).json({ error: 'Somente o administrador pode ver o diagnóstico do WhatsApp.' });
+    if (user.role !== 'admin' || user.kind === 'user') return res.status(403).json({ error: 'Somente o administrador pode ver o diagnóstico do WhatsApp.' });
     return res.json(getStatus());
   };
 }
 
 type SocketLike = { data: { crmUser?: UserLike }; emit: (event: string, payload?: unknown) => unknown };
 
-/** S7: eventos sensíveis (como o QR Code, que permite parear o número) só para administradores. */
+/** S7: eventos sensíveis (como o QR Code, que permite parear o número) só para o administrador geral. */
 export function emitToAdmins(sockets: Iterable<SocketLike>, event: string, payload?: unknown) {
   for (const client of sockets) {
-    if (client.data.crmUser?.role === 'admin') client.emit(event, payload);
+    if (client.data.crmUser?.role === 'admin' && client.data.crmUser.kind !== 'user') client.emit(event, payload);
   }
 }
 

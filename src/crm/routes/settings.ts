@@ -63,7 +63,7 @@ export function settingsRoutes({ store, audit, now = () => new Date() }: { store
   function ownerOnly(req: express.Request, res: express.Response, route: string) {
     res.setHeader('Cache-Control', 'no-store');
     const user = currentUser(req);
-    if (user?.role === 'admin') return user;
+    if (user?.role === 'admin' && user.kind !== 'user') return user;
     if (user) auditDenied(audit, user, route, { type: 'settings', id: 'sla' });
     res.status(403).json({ error: 'Só o administrador geral altera o horário e os limites dos alertas.' });
     return null;

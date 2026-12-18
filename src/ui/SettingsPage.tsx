@@ -1,7 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { Bot, Building2, CheckCircle2, Clock3, MessageSquareText, ScrollText, Smartphone, Users, XCircle, type LucideIcon } from 'lucide-react';
+import { Bot, BadgeCheck, Building2, CheckCircle2, Clock3, MessageSquareText, ScrollText, Smartphone, Users, XCircle, type LucideIcon } from 'lucide-react';
 import { AccountsAdmin } from './AccountsAdmin';
 import { AuditViewer } from './AuditViewer';
+import { BrandSettings } from './BrandSettings';
 import { CompaniesAdmin } from './CompaniesAdmin';
 import { KnowledgeSettings } from './KnowledgeSettings';
 import { CustomerWaitSettings } from './SlaClocks';
@@ -9,12 +10,12 @@ import { ServiceMenuSettings } from './ServiceMenuSettings';
 import { SlaSettings } from './SlaSettings';
 import { WelcomeSettings } from './WelcomeSettings';
 import { WhatsAppLines } from './WhatsAppLines';
-import { nextSettingsTab, resolveSettingsTab, visibleSettingsTabs, type SettingsTab } from './settings-tabs';
+import { nextSettingsTab, resolveSettingsTab, visibleSettingsTabs, type SettingsTab, type SettingsViewer } from './settings-tabs';
 
 type ApiFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 const ICONS: Record<SettingsTab, LucideIcon> = {
-  whatsapp: Smartphone, companies: Building2, team: Users, service: MessageSquareText, times: Clock3, copilot: Bot, audit: ScrollText,
+  whatsapp: Smartphone, companies: Building2, brand: BadgeCheck, team: Users, service: MessageSquareText, times: Clock3, copilot: Bot, audit: ScrollText,
 };
 
 const STORAGE_KEY = 'crm.settings.tab';
@@ -24,7 +25,8 @@ function readSavedTab(): string | null {
 }
 
 export function SettingsPage({ isAdmin, demo, connected, onConnect, onDisconnect, apiFetch }: {
-  isAdmin: boolean;
+  /** true = administrador geral; 'company' = administrador da empresa; false = atendente. */
+  isAdmin: SettingsViewer;
   demo: boolean;
   connected: boolean;
   onConnect: () => void;
@@ -47,12 +49,14 @@ export function SettingsPage({ isAdmin, demo, connected, onConnect, onDisconnect
     body = <div className="module-empty"><b>Indisponível na demonstração</b><span>Este preview apresenta somente o layout e dados fictícios. Contas, auditoria e integrações reais permanecem protegidas.</span></div>;
   } else if (current.id === 'whatsapp') {
     // Administrador: vários números, cada um com Ligar/Desligar. Demais: só o estado geral.
-    body = isAdmin ? <WhatsAppLines apiFetch={apiFetch}/> : <div className="module-setting-row settings-connection cfg-card">
+    body = isAdmin ? <WhatsAppLines apiFetch={apiFetch} general={isAdmin === true}/> : <div className="module-setting-row settings-connection cfg-card">
       <span><b>Conexão WhatsApp</b><small>Estado atual dos números de atendimento.</small></span>
       <strong className={connected ? 'is-on' : 'is-off'}>{connected ? <CheckCircle2 size={18} aria-hidden/> : <XCircle size={18} aria-hidden/>} {connected ? 'Conectado' : 'Desconectado'}</strong>
     </div>;
   } else if (current.id === 'companies') {
     body = <CompaniesAdmin/>;
+  } else if (current.id === 'brand') {
+    body = <BrandSettings/>;
   } else if (current.id === 'team') {
     body = <AccountsAdmin/>;
   } else if (current.id === 'service') {
@@ -62,7 +66,7 @@ export function SettingsPage({ isAdmin, demo, connected, onConnect, onDisconnect
     </>;
   } else if (current.id === 'times') {
     body = <div className="cfg-stack">
-      <SlaSettings/>
+      {isAdmin === true && <SlaSettings/>}
       <CustomerWaitSettings apiFetch={apiFetch}/>
     </div>;
   } else if (current.id === 'copilot') {

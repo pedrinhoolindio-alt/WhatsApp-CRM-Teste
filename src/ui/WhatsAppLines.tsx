@@ -26,7 +26,8 @@ const ICONS: Record<LineStatus, typeof CheckCircle2> = {
  * desliga sozinho. Desligar não desfaz o pareamento; remover sai do WhatsApp e apaga a sessão.
  * Estado sempre em texto e ícone, nunca só por cor.
  */
-export function WhatsAppLines({ apiFetch }: { apiFetch: ApiFetch }) {
+/** general: administrador geral (escolhe a empresa do número). O da empresa cadastra só na dele. */
+export function WhatsAppLines({ apiFetch, general = true }: { apiFetch: ApiFetch; general?: boolean }) {
   const [lines, setLines] = useState<Line[] | null>(null);
   const [max, setMax] = useState(10);
   const [loadError, setLoadError] = useState('');
@@ -57,7 +58,7 @@ export function WhatsAppLines({ apiFetch }: { apiFetch: ApiFetch }) {
     alive.current = true;
     void load();
     // Multiempresa: com mais de uma empresa, cada número novo escolhe a sua.
-    apiFetch('/api/admin/companies').then(r => r.ok ? r.json() : null).then(data => {
+    if (general) apiFetch('/api/admin/companies').then(r => r.ok ? r.json() : null).then(data => {
       if (alive.current && Array.isArray(data?.companies)) setCompanies(data.companies.map((c: CompanyOption) => ({ id: c.id, name: c.name, active: c.active })));
     }).catch(() => undefined);
     // Estado ao vivo (QR, conectando, conectado) sem precisar recarregar a página.

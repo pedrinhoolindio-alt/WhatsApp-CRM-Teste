@@ -212,6 +212,6 @@ describe('tela dos números', async () => {
   });
   test('Configurações > WhatsApp usa a tela de números para o administrador', () => {
     const page = fs.readFileSync('src/ui/SettingsPage.tsx', 'utf8');
-    assert.match(page, /isAdmin \? <WhatsAppLines apiFetch=\{apiFetch\}\/>/);
+    assert.match(page, /isAdmin \? <WhatsAppLines apiFetch=\{apiFetch\} general=\{isAdmin === true\}\/>/);
   });
 });

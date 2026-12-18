@@ -16,12 +16,17 @@ export const DEFAULT_COMPANY_NAME = 'Empresa principal';
 export const MAX_COMPANIES = 50;
 export const MAX_COMPANY_NAME = 60;
 export const COMPANIES_FILE_VERSION = 1;
+/** Logo: imagem PNG, JPEG ou WebP em data URL, até ~200 KB. */
+export const MAX_LOGO_CHARS = 280_000;
+const LOGO_PATTERN = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 
 export type Company = {
   id: string;
   name: string;
   /** Suspensa: ninguém da empresa entra; os dados continuam guardados. */
   active: boolean;
+  /** Logo da empresa (data URL) mostrado no topo do CRM dela. Sem logo: null. */
+  logo: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -47,9 +52,17 @@ export function cleanCompanyName(value: unknown): string {
   return name;
 }
 
+export function cleanCompanyLogo(value: unknown): string | null {
+  if (value === null || value === '') return null;
+  if (typeof value !== 'string' || value.length > MAX_LOGO_CHARS || !LOGO_PATTERN.test(value)) {
+    throw new CompanyError('invalid', 'Envie o logo em PNG, JPEG ou WebP com até 200 KB.');
+  }
+  return value;
+}
+
 export function defaultCompanies(): Company[] {
   const epoch = new Date(0).toISOString();
-  return [{ id: DEFAULT_COMPANY_ID, name: DEFAULT_COMPANY_NAME, active: true, createdAt: epoch, updatedAt: epoch }];
+  return [{ id: DEFAULT_COMPANY_ID, name: DEFAULT_COMPANY_NAME, active: true, logo: null, createdAt: epoch, updatedAt: epoch }];
 }
 
 function isIsoDate(value: unknown): value is string {
@@ -69,8 +82,10 @@ export function parseCompaniesFile(raw: unknown): Company[] {
     let name: string;
     try { name = cleanCompanyName(item.name); } catch { throw new Error('data/companies.json tem empresas inválidas ou repetidas.'); }
     if (typeof item.active !== 'boolean' || !isIsoDate(item.createdAt) || !isIsoDate(item.updatedAt)) throw new Error('data/companies.json tem empresas inválidas ou repetidas.');
+    let logo: string | null;
+    try { logo = item.logo === undefined ? null : cleanCompanyLogo(item.logo); } catch { throw new Error('data/companies.json tem empresas inválidas ou repetidas.'); }
     ids.add(item.id);
-    list.push({ id: item.id, name, active: item.active, createdAt: item.createdAt, updatedAt: item.updatedAt });
+    list.push({ id: item.id, name, active: item.active, logo, createdAt: item.createdAt, updatedAt: item.updatedAt });
   }
   // A empresa 1 sempre existe e sempre está ativa.
   const first = list.find(company => company.id === DEFAULT_COMPANY_ID);
@@ -113,7 +128,7 @@ export class CompaniesStore {
     let id: string;
     do id = 'c-' + randomBytes(5).toString('hex'); while (this.companies.some(company => company.id === id));
     const stamp = this.now().toISOString();
-    const company: Company = { id, name, active: true, createdAt: stamp, updatedAt: stamp };
+    const company: Company = { id, name, active: true, logo: null, createdAt: stamp, updatedAt: stamp };
     this.save([...this.companies, company]);
     return { ...company };
   }
@@ -124,6 +139,18 @@ export class CompaniesStore {
     if (!current) throw new CompanyError('not_found', 'Empresa não encontrada.');
     if (this.companies.some(company => company.id !== id && company.name.toLowerCase() === name.toLowerCase())) throw new CompanyError('duplicate', 'Já existe uma empresa com esse nome.');
     const updated = { ...current, name, updatedAt: this.now().toISOString() };
+    this.save(this.companies.map(company => company.id === id ? updated : company));
+    return { ...updated };
+  }
+
+  /** Cara da empresa: nome e logo (undefined = não muda). */
+  setBrand(id: string, input: { name?: unknown; logo?: unknown }): Company {
+    const current = this.companies.find(company => company.id === id);
+    if (!current) throw new CompanyError('not_found', 'Empresa não encontrada.');
+    const name = input.name === undefined ? current.name : cleanCompanyName(input.name);
+    const logo = input.logo === undefined ? current.logo : cleanCompanyLogo(input.logo);
+    if (this.companies.some(company => company.id !== id && company.name.toLowerCase() === name.toLowerCase())) throw new CompanyError('duplicate', 'Já existe uma empresa com esse nome.');
+    const updated = { ...current, name, logo, updatedAt: this.now().toISOString() };
     this.save(this.companies.map(company => company.id === id ? updated : company));
     return { ...updated };
   }

@@ -8,7 +8,7 @@
 //   ser recusado até a empresa voltar. Os dados ficam guardados.
 // - Cada alteração grava a intenção na auditoria ANTES de executar; sem auditoria, nada muda.
 import express from 'express';
-import { currentUser, type ReauthResult } from '../auth.js';
+import { companyScopeOf, currentUser, isGeneralAdmin, type ReauthResult } from '../auth.js';
 import { CompanyError, MAX_COMPANIES, type Company, type CompaniesStore } from './companies-store.js';
 import { MAX_USERS, type UsersStore } from './users-store.js';
 import { AuditUnavailableError, type AuditAction, type AuditActor, type AuditLog } from '../ops/audit-log.js';
@@ -31,12 +31,12 @@ export function companyRoutes({ companies, users, audit, reauth, linesOf, revoke
 
   function actorOf(req: express.Request): AuditActor {
     const user = currentUser(req);
-    return { id: user?.id ?? 'anon', kind: user?.role === 'admin' ? 'admin' : 'user' };
+    return { id: user?.id ?? 'anon', kind: user?.role === 'admin' && user.kind !== 'user' ? 'admin' : 'user' };
   }
 
   router.use('/api/admin/companies', (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
-    if (currentUser(req)?.role === 'admin') return next();
+    if (isGeneralAdmin(currentUser(req))) return next();
     audit.denied({ actor: actorOf(req), action: 'accounts.access', target: { type: 'company', id: '*' } });
     return res.status(403).json({ error: 'Somente o administrador geral gere as empresas.' });
   });
@@ -51,7 +51,8 @@ export function companyRoutes({ companies, users, audit, reauth, linesOf, revoke
   function summary(company: Company) {
     let userCount = 0;
     try { userCount = users.count(company.id); } catch { userCount = 0; }
-    return { ...company, users: userCount, lines: linesOf(company.id) };
+    const { logo, ...rest } = company;
+    return { ...rest, hasLogo: !!logo, users: userCount, lines: linesOf(company.id) };
   }
 
   function audited(req: express.Request, res: express.Response, action: AuditAction, targetId: string, status: number,
@@ -73,6 +74,31 @@ export function companyRoutes({ companies, users, audit, reauth, linesOf, revoke
       return fail(res, error);
     }
   }
+
+  // Cara da empresa em uso (nome e logo), para o topo do CRM. Qualquer sessão; só a própria empresa.
+  router.get('/api/company', (req, res) => {
+    const user = currentUser(req);
+    if (!user) return res.status(401).json({ error: 'Não autenticado.' });
+    const company = companies.get(companyScopeOf(user));
+    if (!company) return res.status(404).json({ error: 'Empresa não encontrada.' });
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ company: { id: company.id, name: company.name, logo: company.logo } });
+  });
+
+  // O administrador (o geral, na empresa em uso, ou o da empresa) muda o nome e o logo dela.
+  router.put('/api/admin/company', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const user = currentUser(req);
+    const scope = companyScopeOf(user);
+    if (user?.role !== 'admin') {
+      audit.denied({ actor: actorOf(req), action: 'companies.brand', target: { type: 'company', id: scope } });
+      return res.status(403).json({ error: 'Só o administrador muda o nome e o logo da empresa.' });
+    }
+    return audited(req, res, 'companies.brand', scope, 200, () => {
+      const company = companies.setBrand(scope, { name: req.body?.name, logo: req.body?.logo });
+      return { company, details: { changed: [req.body?.name !== undefined ? 'name' : '', req.body?.logo !== undefined ? 'logo' : ''].filter(Boolean).join(',') } };
+    });
+  });
 
   router.get('/api/admin/companies', (_req, res) => {
     return res.json({ companies: companies.list().map(summary), limit: MAX_COMPANIES, usersPerCompany: MAX_USERS });

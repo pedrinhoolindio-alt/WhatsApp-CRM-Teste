@@ -55,7 +55,7 @@ describe('regras da tela de contas', () => {
 
   test('a tela pede confirmação exatamente nas rotas em que o servidor exige', () => {
     const source = fs.readFileSync('src/accounts/routes.ts', 'utf8');
-    const routeAction = { '/api/admin/users': 'create', '/api/admin/users/:id/name': 'rename', '/api/admin/users/:id/permissions': 'permissions', '/api/admin/users/:id/deactivate': 'deactivate', '/api/admin/users/:id/reactivate': 'reactivate', '/api/admin/users/:id/reset-password': 'reset_password', '/api/admin/users/:id/revoke-sessions': 'revoke_sessions', '/api/admin/users/:id/unlock': 'unlock' };
+    const routeAction = { '/api/admin/users': 'create', '/api/admin/users/:id/name': 'rename', '/api/admin/users/:id/permissions': 'permissions', '/api/admin/users/:id/deactivate': 'deactivate', '/api/admin/users/:id/reactivate': 'reactivate', '/api/admin/users/:id/reset-password': 'reset_password', '/api/admin/users/:id/revoke-sessions': 'revoke_sessions', '/api/admin/users/:id/unlock': 'unlock', '/api/admin/users/:id/company-admin': 'company_admin' };
     const blocks = source.split(/router\.(?:post|put)\('/).slice(1);
     assert.equal(blocks.length, Object.keys(routeAction).length);
     for (const block of blocks) {

@@ -16,8 +16,18 @@ export function isGeneralAdmin(user: UiUser): boolean {
   return user.role === 'admin' && user.kind !== 'user';
 }
 
+/** Administrador da empresa: conta com role admin, que administra só a própria empresa. */
+export function isCompanyAdmin(user: UiUser): boolean {
+  return user.role === 'admin' && user.kind === 'user';
+}
+
+/** Administrador (geral ou da empresa): dentro da empresa em uso, pode tudo. */
+export function isAnyAdmin(user: UiUser): boolean {
+  return user.role === 'admin';
+}
+
 export function can(user: UiUser, permission: string): boolean {
-  return isGeneralAdmin(user) || Boolean(user.permissions?.includes(permission));
+  return isAnyAdmin(user) || Boolean(user.permissions?.includes(permission));
 }
 
 /**
@@ -28,7 +38,7 @@ export function can(user: UiUser, permission: string): boolean {
 export const ADMIN_ONLY_MODULES: readonly UiModule[] = ['reports', 'automation', 'settings'];
 
 export function moduleAllowed(user: UiUser, module: UiModule): boolean {
-  if (ADMIN_ONLY_MODULES.includes(module)) return isGeneralAdmin(user);
+  if (ADMIN_ONLY_MODULES.includes(module)) return isAnyAdmin(user);
   return true;
 }
 
@@ -57,7 +67,7 @@ export function canChangeStatus(user: UiUser, conversation: UiConversation, to: 
   const from: UiStatus = conversation.status ?? 'queue';
   const kind = transitionKind(from, to);
   if (!kind) return false;
-  if (isGeneralAdmin(user)) return true;
+  if (isAnyAdmin(user)) return true;
   switch (kind) {
     case 'claim':
       return !conversation.assignedTo && can(user, 'queue.view') && can(user, 'queue.claim');

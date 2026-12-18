@@ -370,7 +370,8 @@ export function queuePreview(conversation: QueuePreviewSource, previewId: string
 
 /**
  * public: sem sessão. session: qualquer sessão válida, sem dado de conversa.
- * admin: só o administrador geral. scoped: sessão + regra por recurso (fora do escopo = 404).
+ * admin: administrador (o geral, ou o da empresa dentro da própria empresa; ver
+ * GENERAL_ADMIN_ONLY_ROUTES). scoped: sessão + regra por recurso (fora do escopo = 404).
  * disabled: desligada (410) até o PR de contas.
  */
 export type RouteScope =
@@ -424,12 +425,15 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'POST /api/admin/users/:id/reset-password': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/admin/users/:id/revoke-sessions': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/admin/users/:id/unlock': { access: 'admin', capability: 'accounts.manage' },
+  'PUT /api/admin/users/:id/company-admin': { access: 'admin', capability: 'accounts.manage' },
   // Multiempresa (etapa 2): cadastro de empresas, só o administrador geral.
   'GET /api/admin/companies': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/admin/companies': { access: 'admin', capability: 'accounts.manage' },
   'PUT /api/admin/companies/:id/name': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/admin/companies/:id/deactivate': { access: 'admin', capability: 'accounts.manage' },
   'POST /api/admin/companies/:id/reactivate': { access: 'admin', capability: 'accounts.manage' },
+  'GET /api/company': { access: 'session' },
+  'PUT /api/admin/company': { access: 'admin', capability: 'settings.manage' },
   'POST /api/kanban-migration/preview': { access: 'admin', capability: 'kanban.migrate' },
   'POST /api/kanban-migration/confirm': { access: 'admin', capability: 'kanban.migrate' },
   'GET /api/admin/audit': { access: 'admin', capability: 'audit.view' },
@@ -461,6 +465,31 @@ export const ROUTE_CONTRACT: Readonly<Record<string, RouteScope>> = Object.freez
   'PUT /api/activities/:id': { access: 'scoped', rule: 'cliente visível + expectedVersion (409); dados: autor ou admin; concluir/reabrir: responsável, autor ou admin' },
   'DELETE /api/activities/:id': { access: 'scoped', rule: 'só nota; autor ou admin; expectedVersion (409); fora do alcance = 404' }
 });
+
+/**
+ * Rotas de administrador que valem para o CRM inteiro: só o administrador geral (o proprietário).
+ * O administrador da empresa recebe 403 nelas. As outras rotas `admin` ele usa, mas só com os
+ * dados e as configurações da própria empresa.
+ */
+export const GENERAL_ADMIN_ONLY_ROUTES: readonly string[] = Object.freeze([
+  'POST /api/auth/company',
+  'GET /api/health/details',
+  'GET /api/storage/status',
+  'GET /api/whatsapp/status',
+  'POST /api/whatsapp/connect',
+  'POST /api/whatsapp/disconnect',
+  'PUT /api/admin/users/:id/company-admin',
+  'GET /api/admin/companies',
+  'POST /api/admin/companies',
+  'PUT /api/admin/companies/:id/name',
+  'POST /api/admin/companies/:id/deactivate',
+  'POST /api/admin/companies/:id/reactivate',
+  'POST /api/kanban-migration/preview',
+  'POST /api/kanban-migration/confirm',
+  'GET /api/admin/audit',
+  'GET /api/admin/settings',
+  'PUT /api/admin/settings'
+]);
 
 /** all: todo socket autenticado. admin: só o administrador. conversation: quem tem acesso full. */
 export type EventScope = { audience: 'all' | 'admin' | 'conversation' | 'per_user'; note: string };

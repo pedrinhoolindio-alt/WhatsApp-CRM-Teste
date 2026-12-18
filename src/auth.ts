@@ -51,7 +51,18 @@ export type CrmUser = {
    * as empresas (src/accounts/companies-store.ts).
    */
   companyId?: string;
+  /** Administrador da empresa (conta com role admin presa à própria empresa). */
+  companyAdmin?: boolean;
 };
+
+/**
+ * Administrador geral = o proprietário (ou o usuário da pré-visualização local). Só ele gere as
+ * empresas e o que vale para o CRM inteiro. O administrador da empresa também tem role admin,
+ * mas é uma conta (kind user) presa à própria empresa.
+ */
+export function isGeneralAdmin(user: Pick<CrmUser, 'role' | 'kind'> | null | undefined): boolean {
+  return !!user && user.role === 'admin' && user.kind !== 'user';
+}
 
 type Env = Record<string, string | undefined>;
 type OwnerConfig = { ok: true; user: CrmUser; password: OwnerPasswordHash; totp: Uint8Array | null } | { ok: false; problems: string[] };
@@ -136,9 +147,9 @@ export function configureUserAccounts(input: { users: UsersStore; audit: AuditLo
 
 function userFromAccount(account: PublicUser): CrmUser {
   return {
-    id: account.id, name: account.name, email: account.email, role: 'agent', active: account.active,
+    id: account.id, name: account.name, email: account.email, role: account.companyAdmin ? 'admin' : 'agent', active: account.active,
     kind: 'user', permissions: [...account.permissions], mustChangePassword: account.mustChangePassword,
-    companyId: account.companyId
+    companyId: account.companyId, ...(account.companyAdmin ? { companyAdmin: true } : {})
   };
 }
 
@@ -618,6 +629,29 @@ export function verifyOwnerReauth(req: Request): ReauthResult {
       return { ok: false, status: 503, error: 'Não foi possível confirmar agora. Tente de novo em instantes.' };
     }
     lastTotpStep = totpStep;
+  }
+  return { ok: true };
+}
+
+/**
+ * Confirmação de identidade antes de operações sensíveis de conta: o proprietário confirma senha
+ * + código (verifyOwnerReauth); o administrador da empresa confirma a própria senha, com o mesmo
+ * limite de tentativas do login.
+ */
+export function verifyAdminReauth(req: Request): ReauthResult {
+  const user = currentUser(req);
+  if (!user || user.kind !== 'user') return verifyOwnerReauth(req);
+  if (!accounts) return { ok: false, status: 503, error: 'Cadastro de contas indisponível.' };
+  const now = Date.now();
+  const key = clientKey(req);
+  const wait = Math.max(retryAfterSeconds(key, now), accountRetryAfterSeconds(user.email, now));
+  if (wait > 0) return { ok: false, status: 429, error: `Muitas tentativas. Tente de novo em ${wait} segundos.`, retryAfter: wait };
+  const password = typeof req.body?.confirmPassword === 'string' ? req.body.confirmPassword : '';
+  if (!password) return { ok: false, status: 401, error: 'Confirme sua senha.' };
+  if (!accounts.users.checkCurrentPassword(user.id, password)) {
+    registerFailure(key, now);
+    registerAccountFailure(user.email, now);
+    return { ok: false, status: 401, error: 'Senha de confirmação inválida.' };
   }
   return { ok: true };
 }

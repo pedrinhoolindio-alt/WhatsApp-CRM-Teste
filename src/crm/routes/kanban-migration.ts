@@ -74,7 +74,7 @@ export function kanbanMigrationRoutes({ file, conversations, audit, now = () => 
   function ownerOnly(req: express.Request, res: express.Response, route: string) {
     res.setHeader('Cache-Control', 'no-store');
     const user = currentUser(req);
-    if (user?.role === 'admin') return user;
+    if (user?.role === 'admin' && user.kind !== 'user') return user;
     if (user) auditDenied(audit, user, route, { type: 'session', id: 'kanban-migration' });
     res.status(403).json({ error: 'Só o administrador geral migra o Kanban antigo.' });
     return null;

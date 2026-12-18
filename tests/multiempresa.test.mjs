@@ -193,7 +193,8 @@ describe('empresas no servidor real', () => {
 describe('tela de empresas', () => {
   test('aba Empresas só para o administrador, antes de Equipe e acessos', () => {
     const ids = SETTINGS_TABS.map(tab => tab.id);
-    assert.equal(ids.indexOf('companies') + 1, ids.indexOf('team'));
+    assert.equal(ids.indexOf('companies') + 2, ids.indexOf('team'));
+    assert.equal(ids.indexOf('brand') + 1, ids.indexOf('team'));
     assert.ok(!visibleSettingsTabs(false).some(tab => tab.id === 'companies'));
   });
 
@@ -209,7 +210,7 @@ describe('tela de empresas', () => {
 
   test('seletor de empresa em uso no topo, só para o administrador geral', () => {
     const app = fs.readFileSync('src/App.tsx', 'utf8');
-    assert.match(app, /isAdmin && user\.kind !== 'user' && <CompanySwitcher/);
+    assert.match(app, /generalAdmin && <CompanySwitcher/);
     const switcher = fs.readFileSync('src/ui/CompanySwitcher.tsx', 'utf8');
     assert.match(switcher, /\/api\/auth\/company/);
     assert.match(switcher, /companies\.length < 2\) return null/);

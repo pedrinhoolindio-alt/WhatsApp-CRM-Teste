@@ -4,12 +4,11 @@
 // null: a ação não acontece (falha fechada). O objeto devolvido grava o resultado depois.
 // denied() registra recusas de escopo (uma linha `denied`), sem impedir a resposta.
 import type express from 'express';
-import type { CrmUser } from '../auth.js';
+import { isGeneralAdmin, type CrmUser } from '../auth.js';
 import { AuditUnavailableError, type AuditAction, type AuditActor, type AuditLog, type AuditTarget } from '../ops/audit-log.js';
-import { actorOf } from './access.js';
 
 export function auditActorOf(user: CrmUser): AuditActor {
-  return { id: user.id, kind: actorOf(user).kind === 'admin' ? 'admin' : 'user' };
+  return { id: user.id, kind: isGeneralAdmin(user) ? 'admin' : 'user' };
 }
 
 export type AuditedStep = {

@@ -17,6 +17,8 @@ import type { AssignmentRecord, StoredConversation } from './types.js';
  */
 export function actorOf(user: CrmUser | undefined | null): Actor {
   if (!user) return { kind: 'user', id: '', active: false, permissions: new Set() };
+  // Administrador da empresa: admin, mas só dentro da própria empresa (o escopo vem de companyScopeOf).
+  if (user.kind === 'user' && user.role === 'admin' && user.active === true) return { kind: 'admin', id: user.id };
   if (user.kind === 'user') {
     return { kind: 'user', id: user.id, active: user.active === true, permissions: new Set((user.permissions ?? []).filter(isPermission) as Permission[]) };
   }

@@ -48,7 +48,7 @@ import { fillGreetingGender } from './src/crm/name-gender.js';
 import { EMPTY_KNOWLEDGE, knowledgeForPrompt, normalizeKnowledge, type KnowledgeBase } from './src/crm/knowledge.js';
 import { EMPTY_MENU, decideMenuReply, menuText, normalizeMenu, type MenuSession, type ServiceMenu } from './src/crm/service-menu.js';
 import { publicWhatsAppError, WHATSAPP_PUBLIC_ERRORS } from './src/whatsapp/public-error.js';
-import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, socketSessionUser, login as loginUser, logout as logoutUser, whoAmI, createUser, ownerUser, currentUser, verifyOwnerReauth, changePassword, configureUserAccounts, companyScopeOf, setOwnerCompany, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
+import { assertOwnerAuthForStartup, authOptions, authenticateRequest, authenticateSocket, socketSessionUser, login as loginUser, logout as logoutUser, whoAmI, createUser, ownerUser, currentUser, verifyOwnerReauth, verifyAdminReauth, isGeneralAdmin, changePassword, configureUserAccounts, companyScopeOf, setOwnerCompany, revokeUserSessions, unlockAccount, type CrmUser } from './src/auth.js';
 import { UsersStore } from './src/accounts/users-store.js';
 import { accountRoutes } from './src/accounts/routes.js';
 import { companyRoutes } from './src/accounts/companies-routes.js';
@@ -479,15 +479,19 @@ function applyRestoredHistory(result: RestoreResult) {
   return applied;
 }
 
-function whatsappSummary() {
-  const states = [...lineSessions.values()].map(session => session.state());
+/** Estado geral dos números; com empresa, só dos números dela (o que a equipe dela vê no topo). */
+function whatsappSummary(companyId?: string) {
+  const states = [...lineSessions.entries()].filter(([lineId]) => !companyId || lineCompany(lineId) === companyId).map(([, session]) => session.state());
   const connected = states.some(state => state.connected);
   const connecting = !connected && states.some(state => state.connecting);
   return { connected, connecting, status: connected ? 'connected' : connecting ? 'connecting' : 'disconnected' };
 }
 function emitStatus() {
-  io.emit('whatsapp:status', whatsappSummary());
-  emitAdminEvent('whatsapp:lines', publicLines());
+  for (const client of io.sockets.sockets.values()) client.emit('whatsapp:status', statusFor(client.data.crmUser as CrmUser | undefined));
+  for (const client of io.sockets.sockets.values()) {
+    const user = client.data.crmUser as CrmUser | undefined;
+    if (user?.role === 'admin') client.emit('whatsapp:lines', linesFor(user));
+  }
 }
 
 const resolveRecipientJidFromPhone = createRecipientResolver({ socket: () => anyConnectedSocket(), connected: () => anyConnectedSocket() !== null });
@@ -613,7 +617,7 @@ function lineSession(lineId: string): LineSession {
     onChange: () => emitStatus(),
     onQr: qr => {
       // O QR permite parear o número: só administradores.
-      emitAdminEvent('whatsapp:line-qr', { lineId, qr });
+      emitLineEvent(lineCompany(lineId), 'whatsapp:line-qr', { lineId, qr });
       if (legacyLineId() === lineId) emitAdminEvent('whatsapp:qr', qr);
     },
     onError: text => emitAdminEvent('whatsapp:error', text),
@@ -689,6 +693,24 @@ function lineStatusText(state: ReturnType<LineSession['state']>, enabled: boolea
   return 'disconnected';
 }
 /** Lista para o administrador: nome, número, estado e QR pendente. */
+/** Administrador geral vê o estado de todos os números; os demais, só os da própria empresa. */
+function statusFor(user: CrmUser | undefined) {
+  return isGeneralAdmin(user) ? whatsappSummary() : whatsappSummary(companyScopeOf(user));
+}
+/** Números que a pessoa gere: o administrador geral vê todos; o da empresa, só os dela. */
+function linesFor(user: CrmUser | undefined | null) {
+  const all = publicLines();
+  if (!user || user.role !== 'admin') return [];
+  return isGeneralAdmin(user) ? all : all.filter(line => line.companyId === companyScopeOf(user));
+}
+/** Evento de número só para quem o gere: administrador geral e administradores da empresa do número. */
+function emitLineEvent(companyId: string, event: string, payload?: unknown) {
+  for (const client of io.sockets.sockets.values()) {
+    const user = client.data.crmUser as CrmUser | undefined;
+    if (user?.role !== 'admin') continue;
+    if (isGeneralAdmin(user) || companyScopeOf(user) === companyId) client.emit(event, payload);
+  }
+}
 function publicLines() {
   return linesStore.list().map(line => {
     const state = lineSession(line.id).state();
@@ -758,7 +780,7 @@ async function connectLine(req: express.Request, res: express.Response, lineId: 
 }
 
 app.post('/api/whatsapp/connect', async (req, res) => {
-  if (currentUser(req).role !== 'admin') {
+  if (!isGeneralAdmin(currentUser(req))) {
     auditDenied(auditLog, currentUser(req), 'whatsapp.connect', { type: 'whatsapp', id: 'session' });
     return res.status(403).json({ error: 'Somente o administrador pode conectar o WhatsApp.' });
   }
@@ -768,7 +790,7 @@ app.post('/api/whatsapp/connect', async (req, res) => {
 });
 
 app.post('/api/whatsapp/disconnect', async (req, res) => {
-  if (currentUser(req).role !== 'admin') {
+  if (!isGeneralAdmin(currentUser(req))) {
     auditDenied(auditLog, currentUser(req), 'whatsapp.disconnect', { type: 'whatsapp', id: 'session' });
     return res.status(403).json({ error: 'Somente o administrador pode desconectar o WhatsApp.' });
   }
@@ -786,8 +808,14 @@ app.post('/api/whatsapp/disconnect', async (req, res) => {
 });
 
 // Gestão dos números (Configurações > WhatsApp), só do administrador.
+// O administrador da empresa só mexe nos números da própria empresa (número de outra = 404).
 function requireLineAdmin(req: express.Request, res: express.Response, action: string): boolean {
-  if (currentUser(req)?.role === 'admin') return true;
+  const user = currentUser(req);
+  if (user?.role === 'admin' && req.params.id && !isGeneralAdmin(user)) {
+    const line = linesStore.get(String(req.params.id));
+    if (!line || line.companyId !== companyScopeOf(user)) { res.status(404).json({ error: 'Número não encontrado.' }); return false; }
+  }
+  if (user?.role === 'admin') return true;
   auditDenied(auditLog, currentUser(req), action as any, { type: 'whatsapp', id: String(req.params.id ?? 'lines') });
   res.status(403).json({ error: 'Somente o administrador gerencia os números de WhatsApp.' });
   return false;
@@ -795,7 +823,7 @@ function requireLineAdmin(req: express.Request, res: express.Response, action: s
 app.get('/api/whatsapp/lines', (req, res) => {
   if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Somente o administrador vê os números de WhatsApp.' });
   res.setHeader('Cache-Control', 'no-store');
-  return res.json({ lines: publicLines(), max: MAX_LINES });
+  return res.json({ lines: linesFor(currentUser(req)), max: MAX_LINES });
 });
 // Nomes dos números (sem telefone nem estado), para a tela mostrar por qual número a conversa chegou.
 app.get('/api/whatsapp/line-names', (req, res) => {
@@ -809,7 +837,10 @@ app.post('/api/whatsapp/lines', async (req, res) => {
   if (!name) return res.status(400).json({ error: 'Dê um nome ao número (ex.: Vendas, Suporte).' });
   if (linesStore.list().length >= MAX_LINES) return res.status(409).json({ error: `O CRM aceita até ${MAX_LINES} números.` });
   // Cada número é de uma empresa; sem escolha, fica com a empresa 1.
-  const companyId = req.body?.companyId ? String(req.body.companyId) : DEFAULT_COMPANY_ID;
+  // O administrador da empresa cadastra só na própria empresa.
+  const user = currentUser(req);
+  const companyId = !isGeneralAdmin(user) ? companyScopeOf(user) : req.body?.companyId ? String(req.body.companyId) : DEFAULT_COMPANY_ID;
+  if (!isGeneralAdmin(user) && req.body?.companyId && String(req.body.companyId) !== companyId) return res.status(400).json({ error: 'Escolha uma empresa cadastrada e ativa.' });
   if (!companiesStore.isActive(companyId)) return res.status(400).json({ error: 'Escolha uma empresa cadastrada e ativa.' });
   const step = beginAudit(auditLog, res, currentUser(req), { action: 'whatsapp.line_add', target: { type: 'whatsapp', id: 'lines' } });
   if (!step) return;
@@ -1071,11 +1102,11 @@ app.get('/api/conversations/:id/photo/image', async (req, res) => {
   return res.send(stored.body);
 });
 app.get('/api/admin/customer-wait', (req, res) => {
-  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador vê esta configuração.' });
   return res.json(customerWaitOf.get(companyScopeOf(currentUser(req))));
 });
 app.put('/api/admin/customer-wait', (req, res) => {
-  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera esta configuração.' });
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador altera esta configuração.' });
   const followUpMinutes = Number(req.body?.followUpMinutes);
   const closeMinutes = Number(req.body?.closeMinutes);
   if (!Number.isInteger(followUpMinutes) || !Number.isInteger(closeMinutes) || followUpMinutes < 1 || closeMinutes < 1 || followUpMinutes > 43200 || closeMinutes > 43200) return res.status(400).json({ error: 'Informe minutos inteiros entre 1 e 43200.' });
@@ -1089,21 +1120,21 @@ app.get('/api/products', (req, res) => {
   return res.json({ products: knowledgeOf.get(companyScopeOf(currentUser(req))).products.filter(item => item.active).map(item => ({ id: item.id, name: item.name, type: item.type, price: item.price })) });
 });
 app.get('/api/admin/knowledge', (req, res) => {
-  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê a base de conhecimento.' });
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador vê a base de conhecimento.' });
   return res.json(knowledgeOf.get(companyScopeOf(currentUser(req))));
 });
 app.put('/api/admin/knowledge', (req, res) => {
-  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera a base de conhecimento.' });
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador altera a base de conhecimento.' });
   const next = normalizeKnowledge(req.body);
   try { return res.json(knowledgeOf.set(companyScopeOf(currentUser(req)), next)); }
   catch { return res.status(500).json({ error: 'Não foi possível salvar.' }); }
 });
 app.get('/api/admin/service-menu', (req, res) => {
-  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador vê esta configuração.' });
   return res.json(serviceMenuOf.get(companyScopeOf(currentUser(req))));
 });
 app.put('/api/admin/service-menu', (req, res) => {
-  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera o menu de atendimento.' });
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador altera o menu de atendimento.' });
   const next = normalizeMenu(req.body);
   if (req.body?.enabled === true && !next.enabled) return res.status(400).json({ error: 'Cadastre ao menos uma opção antes de ligar o menu.' });
   const company = companyScopeOf(currentUser(req));
@@ -1114,11 +1145,11 @@ app.put('/api/admin/service-menu', (req, res) => {
   return res.json(next);
 });
 app.get('/api/admin/welcome', (req, res) => {
-  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral vê esta configuração.' });
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador vê esta configuração.' });
   return res.json(welcomeOf.get(companyScopeOf(currentUser(req))));
 });
 app.put('/api/admin/welcome', (req, res) => {
-  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador geral altera a mensagem automática.' });
+  if (currentUser(req)?.role !== 'admin') return res.status(403).json({ error: 'Só o administrador altera a mensagem automática.' });
   const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 1000) : '';
   const enabled = req.body?.enabled === true;
   if (enabled && !text) return res.status(400).json({ error: 'Escreva a mensagem antes de ligar.' });
@@ -1127,7 +1158,7 @@ app.put('/api/admin/welcome', (req, res) => {
 });
 // ADR-002, seção 8 (PR 6c): migração assistida do Kanban que ficava no navegador (só o proprietário).
 app.use(kanbanMigrationRoutes({ file: path.join(DATA_DIR, 'kanban-migrations.json'), conversations: () => [...conversations.values()].filter(c => c.id !== 'demo-1' && companyOfId(c.id) === DEFAULT_COMPANY_ID).map(withAssignment), audit: auditLog }));
-app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyOwnerReauth, companies: companiesStore, sessions: { revoke: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }, unlock: unlockAccount } }));
+app.use(accountRoutes({ users: usersStore, audit: auditLog, reauth: verifyAdminReauth, companies: companiesStore, sessions: { revoke: id => { const count = revokeUserSessions(id); revalidateSockets(); return count; }, unlock: unlockAccount } }));
 app.use(companyRoutes({
   companies: companiesStore, users: usersStore, audit: auditLog, reauth: verifyOwnerReauth,
   linesOf: companyId => linesStore.list().filter(line => line.companyId === companyId).length,
@@ -1377,10 +1408,12 @@ function broadcastSlaAlerts() {
   for (const client of io.sockets.sockets.values()) emitSlaAlerts(client);
 }
 io.on('connection', (socket) => {
-  socket.emit('whatsapp:status', whatsappSummary());
+  socket.emit('whatsapp:status', statusFor(socket.data.crmUser as CrmUser | undefined));
 
   if (socket.data.crmUser?.role === 'admin') {
-    socket.emit('whatsapp:lines', publicLines());
+    socket.emit('whatsapp:lines', linesFor(socket.data.crmUser as CrmUser));
+  }
+  if (isGeneralAdmin(socket.data.crmUser as CrmUser)) {
     const legacy = legacyLineId();
     const legacyQr = legacy ? lineSession(legacy).state().qr : '';
     if (legacyQr) socket.emit('whatsapp:qr', legacyQr);

@@ -3,11 +3,11 @@
 // zerar a espera de tentativas, sem terminal. Tudo passa por /api/admin/users (auditado).
 import { useEffect, useRef, useState } from 'react';
 import {
-  ACCOUNT_STATE_LABELS, ACTIONS_NEEDING_CONFIRMATION, accountCompanyName, accountRequest, accountState, successMessage, templateOf, togglePermission,
+  ACCOUNT_STATE_LABELS, ACTIONS_NEEDING_CONFIRMATION, accountCompanyName, canManageAccount, accountRequest, accountState, successMessage, templateOf, togglePermission,
   type AccountAction, type AccountsCatalog, type AdminAccount
 } from './accounts-admin';
 
-type Pending = { action: AccountAction; account?: AdminAccount; name?: string; email?: string; permissions?: string[]; companyId?: string };
+type Pending = { action: AccountAction; account?: AdminAccount; name?: string; email?: string; permissions?: string[]; companyId?: string; companyAdmin?: boolean };
 
 
 async function request(method: string, url: string, body?: unknown) {
@@ -47,6 +47,7 @@ export function AccountsAdmin() {
   const [newEmail, setNewEmail] = useState('');
   const [newPermissions, setNewPermissions] = useState<string[]>([]);
   const [newCompany, setNewCompany] = useState('');
+  const [newCompanyAdmin, setNewCompanyAdmin] = useState(false);
   const [companyFilter, setCompanyFilter] = useState('');
   const [editing, setEditing] = useState<{ id: string; name: string; permissions: string[] } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -87,7 +88,7 @@ export function AccountsAdmin() {
   async function run(next: Pending, confirm?: { password: string; code: string }) {
     setBusy(true); setError('');
     try {
-      const req = accountRequest(next.action, { id: next.account?.id, email: next.email, name: next.name, permissions: next.permissions, companyId: next.companyId }, confirm);
+      const req = accountRequest(next.action, { id: next.account?.id, email: next.email, name: next.name, permissions: next.permissions, companyId: next.companyId, companyAdmin: next.companyAdmin }, confirm);
       const result = await request(req.method, req.url, req.body);
       if (!result.ok) {
         // Senha de confirmação errada: o painel continua aberto para tentar de novo.
@@ -99,7 +100,7 @@ export function AccountsAdmin() {
       if (typeof result.data.temporaryPassword === 'string') {
         setTemporary({ name, email: result.data.user?.email ?? '', password: result.data.temporaryPassword, hours: catalog?.temporaryPasswordHours ?? 24 });
       }
-      if (next.action === 'create') { setNewName(''); setNewEmail(''); setNewPermissions([...(catalog?.templates.atendente ?? [])]); }
+      if (next.action === 'create') { setNewCompanyAdmin(false); setNewName(''); setNewEmail(''); setNewPermissions([...(catalog?.templates.atendente ?? [])]); }
       if (next.action === 'permissions' || next.action === 'rename') setEditing(null);
       setPending(null); setConfirmPassword(''); setConfirmCode(''); setArmedDeactivate('');
       await load();
@@ -114,6 +115,9 @@ export function AccountsAdmin() {
   if (!catalog) return <p>Carregando contas...</p>;
 
   const now = Date.now();
+  const general = catalog.manager !== 'company';
+  // Administrador da empresa confirma só com a própria senha (o código é do administrador geral).
+  const askCode = general && codeRequired;
   const companies = catalog.companies ?? [];
   const manyCompanies = companies.length > 1;
   const activeCompanies = companies.filter(company => company.active);
@@ -136,10 +140,10 @@ export function AccountsAdmin() {
 
     {pending && <form ref={confirmPanel} className="cfg-card cfg-attention" data-testid="confirm-panel" onSubmit={event => { event.preventDefault(); run(pending, { password: confirmPassword, code: confirmCode }); }}>
       <div className="cfg-card-head"><h3>Confirme que é você</h3>
-        <p>Para {pending.action === 'create' ? 'criar a conta' : pending.action === 'permissions' ? 'mudar as permissões' : pending.action === 'reactivate' ? 'reativar a conta' : pending.action === 'reset_password' ? 'gerar nova senha' : 'zerar a espera'}{pending.account ? ` de ${pending.account.name}` : pending.name ? ` de ${pending.name}` : ''}, digite a sua senha de administrador{codeRequired ? ' e o código do autenticador' : ''}.</p></div>
+        <p>Para {pending.action === 'create' ? 'criar a conta' : pending.action === 'permissions' ? 'mudar as permissões' : pending.action === 'reactivate' ? 'reativar a conta' : pending.action === 'reset_password' ? 'gerar nova senha' : pending.action === 'company_admin' ? 'mudar o acesso de administrador da empresa' : 'zerar a espera'}{pending.account ? ` de ${pending.account.name}` : pending.name ? ` de ${pending.name}` : ''}, digite a sua senha de administrador{askCode ? ' e o código do autenticador' : ''}.</p></div>
       <div className="cfg-row">
         <label className="cfg-field"><span>Sua senha</span><input ref={confirmInput} type="password" autoComplete="current-password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} required /></label>
-        {codeRequired && <label className="cfg-field"><span>Código</span><input inputMode="numeric" autoComplete="one-time-code" value={confirmCode} onChange={e => setConfirmCode(e.target.value)} required /></label>}
+        {askCode && <label className="cfg-field"><span>Código</span><input inputMode="numeric" autoComplete="one-time-code" value={confirmCode} onChange={e => setConfirmCode(e.target.value)} required /></label>}
       </div>
       <div className="cfg-actions">
         <button type="submit" disabled={busy}>Confirmar</button>
@@ -160,11 +164,11 @@ export function AccountsAdmin() {
         const isEditing = editing?.id === account.id;
         return <div key={account.id} className={'cfg-account' + (account.active ? '' : ' inactive')} data-testid="account-row">
           <div className="cfg-account-head">
-            <span><b>{account.name}</b> <small>{account.email}</small>{manyCompanies && <small className="cfg-company-tag"> · Empresa: {accountCompanyName(account, companies)}</small>}</span>
+            <span><b>{account.name}</b> <small>{account.email}</small>{account.companyAdmin && <small className="cfg-admin-tag">Administrador da empresa</small>}{manyCompanies && <small className="cfg-company-tag"> · Empresa: {accountCompanyName(account, companies)}</small>}</span>
             <strong className="cfg-badge">{ACCOUNT_STATE_LABELS[state]}</strong>
           </div>
           <small><b>Pode:</b> {account.permissions.length ? account.permissions.map(code => catalog.permissions.find(p => p.code === code)?.label ?? code).join(' · ') : 'nenhuma caixa marcada'}</small>
-          {isEditing ? <div className="cfg-stack">
+          {!canManageAccount(account, catalog) ? <small>{account.id === catalog.selfId ? 'Esta é a sua conta.' : 'Só o administrador geral altera a conta de um administrador da empresa.'}</small> : isEditing ? <div className="cfg-stack">
             <div className="cfg-row"><label className="cfg-field"><span>Nome</span><input value={editing.name} onChange={e => setEditing({ ...editing, name: e.target.value })} maxLength={100} /></label>
               <button type="button" className="cfg-secondary" disabled={busy || !editing.name.trim() || editing.name.trim() === account.name} onClick={() => start({ action: 'rename', account, name: editing.name.trim() })}>Salvar nome</button></div>
             <PermissionBoxes catalog={catalog} value={editing.permissions} onChange={permissions => setEditing({ ...editing, permissions })} disabled={busy} />
@@ -177,6 +181,7 @@ export function AccountsAdmin() {
             {account.active && <button type="button" className="cfg-secondary" disabled={busy} onClick={() => start({ action: 'reset_password', account })}>Gerar nova senha</button>}
             {account.active && <button type="button" className="cfg-secondary" disabled={busy} onClick={() => start({ action: 'revoke_sessions', account })}>Encerrar sessões</button>}
             {account.active && <button type="button" className="cfg-secondary" disabled={busy} onClick={() => start({ action: 'unlock', account })}>Zerar espera de tentativas</button>}
+            {general && account.active && <button type="button" className="cfg-secondary" disabled={busy} onClick={() => start({ action: 'company_admin', account, companyAdmin: !account.companyAdmin })}>{account.companyAdmin ? 'Tirar administrador da empresa' : 'Tornar administrador da empresa'}</button>}
             {account.active
               ? (armedDeactivate === account.id
                 ? <><button type="button" className="cfg-danger" disabled={busy} onClick={() => start({ action: 'deactivate', account })}>Confirmar desativação</button><button type="button" className="cfg-secondary" onClick={() => setArmedDeactivate('')}>Cancelar</button></>
@@ -187,7 +192,7 @@ export function AccountsAdmin() {
       })}
     </section>
 
-    <form className="cfg-card" aria-labelledby="cfg-new-account-title" onSubmit={event => { event.preventDefault(); start({ action: 'create', name: newName.trim(), email: newEmail.trim(), permissions: newPermissions, companyId: manyCompanies ? chosenCompany : undefined }); }}>
+    <form className="cfg-card" aria-labelledby="cfg-new-account-title" onSubmit={event => { event.preventDefault(); start({ action: 'create', name: newName.trim(), email: newEmail.trim(), permissions: newPermissions, companyId: manyCompanies && general ? chosenCompany : undefined, companyAdmin: general && newCompanyAdmin }); }}>
       <div className="cfg-card-head"><h3 id="cfg-new-account-title">Cadastrar novo atendente</h3>
         <p>O CRM gera uma senha temporária para você entregar ao atendente.</p></div>
       <div className="cfg-row cfg-grow">
@@ -198,6 +203,10 @@ export function AccountsAdmin() {
             {activeCompanies.map(company => <option key={company.id} value={company.id}>{company.name}</option>)}
           </select></label>}
       </div>
+      {general && <label className="cfg-check">
+        <input type="checkbox" checked={newCompanyAdmin} onChange={e => setNewCompanyAdmin(e.target.checked)} disabled={busy} data-testid="new-account-company-admin"/>
+        <span>Administrador da empresa <small>(cadastra os atendentes e configura a empresa dele, sem ver as outras)</small></span>
+      </label>}
       <PermissionBoxes catalog={catalog} value={newPermissions} onChange={setNewPermissions} disabled={busy} />
       <div className="cfg-actions"><button type="submit" disabled={busy || (manyCompanies ? inChosen : catalog.users.length) >= catalog.limit}>Cadastrar e gerar senha temporária</button></div>
     </form>
