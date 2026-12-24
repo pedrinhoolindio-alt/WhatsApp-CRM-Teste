@@ -7,7 +7,7 @@ import path from 'node:path';
 import { startServer, json } from './helpers/server.mjs';
 import { OWNER_ENV, TEST_OWNER } from './helpers/owner.mjs';
 import { DEFAULT_SLA_SETTINGS, changedSections, validateSlaSettings, isValidDate } from '../src/domain/sla-settings.ts';
-import { readSettingsFile } from '../src/crm/routes/settings.ts';
+import { readSettingsFile, SettingsStore } from '../src/crm/routes/settings.ts';
 import { formError, formOf, settingsOf } from '../src/ui/sla-settings-view.ts';
 
 const NO_TOTP = { CRM_OWNER_EMAIL: OWNER_ENV.CRM_OWNER_EMAIL, CRM_OWNER_NAME: OWNER_ENV.CRM_OWNER_NAME, CRM_OWNER_PASSWORD_HASH: OWNER_ENV.CRM_OWNER_PASSWORD_HASH };
@@ -102,6 +102,35 @@ describe('validação do horário e dos limites (regras puras)', () => {
     form.thresholds.tme.attention = '5';
     form.holidaysText = '2026-12-25\n2026-13-01';
     assert.match(formError(form), /2026-13-01/);
+  });
+});
+
+describe('isolamento de configurações SLA por empresa', () => {
+  test('cada empresa lê e grava seu próprio arquivo, preservando o legado da empresa principal', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-sla-multi-'));
+    try {
+      const file = path.join(root, 'settings.json');
+      const store = new SettingsStore(file);
+      const companyB = 'c-0123456789';
+      const companyC = 'c-abcdef0123';
+      const a = copy(DEFAULT_SLA_SETTINGS);
+      a.thresholds.tme = { attention: 4, breach: 12 };
+      const b = copy(DEFAULT_SLA_SETTINGS);
+      b.thresholds.tme = { attention: 7, breach: 20 };
+      store.save(a, 'owner', new Date('2026-12-14T12:00:00.000Z'), 'empresa-1');
+      store.save(b, 'owner', new Date('2026-12-14T12:01:00.000Z'), companyB);
+      assert.deepEqual(store.get('empresa-1').settings, a);
+      assert.deepEqual(store.get(companyB).settings, b);
+      assert.deepEqual(store.get(companyC).settings, DEFAULT_SLA_SETTINGS);
+      assert.ok(fs.existsSync(file));
+      assert.ok(fs.existsSync(path.join(root, 'empresas', companyB, 'settings.json')));
+      assert.equal(fs.existsSync(path.join(root, 'empresas', companyC, 'settings.json')), false);
+      const reopened = new SettingsStore(file);
+      assert.deepEqual(reopened.get('empresa-1').settings, a);
+      assert.deepEqual(reopened.get(companyB).settings, b);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

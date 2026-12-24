@@ -10,7 +10,10 @@
 //   sem os valores). Salvar sem mudança não grava nem audita.
 // - Arquivo ausente = valores iniciais da seção 8A (24 horas por dia).
 import express from 'express';
-import { currentUser } from '../../auth.js';
+import path from 'node:path';
+import { companyScopeOf, currentUser } from '../../auth.js';
+import { DEFAULT_COMPANY_ID } from '../../accounts/companies-store.js';
+import { companySettingsFile } from '../company-settings.js';
 import { changedSections, DEFAULT_SLA_SETTINGS, validateSlaSettings, type SlaSettings } from '../../domain/sla-settings.js';
 import type { AuditLog } from '../../ops/audit-log.js';
 import { auditDenied, beginAudit } from '../audited.js';
@@ -40,20 +43,29 @@ export function readSettingsFile(file: string): StoredSettings {
   return { settings: checked.value, updatedAt, updatedBy };
 }
 
-/** Configurações em memória, lidas na partida (falha fechada) e gravadas só por aqui. */
+/** Configurações em memória, isoladas por empresa. Empresa principal mantém settings.json. */
 export class SettingsStore {
-  private current: StoredSettings;
+  private readonly current = new Map<string, StoredSettings>();
   constructor(readonly file: string) {
-    this.current = readSettingsFile(file);
+    // Valida o arquivo legado na partida: corrupção continua impedindo o servidor de subir.
+    this.current.set(DEFAULT_COMPANY_ID, readSettingsFile(file));
   }
-  get(): StoredSettings {
-    return { settings: clone(this.current.settings), updatedAt: this.current.updatedAt, updatedBy: this.current.updatedBy };
+  private fileFor(companyId: string) {
+    return companySettingsFile(path.dirname(this.file), companyId, path.basename(this.file));
+  }
+  get(companyId = DEFAULT_COMPANY_ID): StoredSettings {
+    let value = this.current.get(companyId);
+    if (!value) {
+      value = readSettingsFile(this.fileFor(companyId));
+      this.current.set(companyId, value);
+    }
+    return { settings: clone(value.settings), updatedAt: value.updatedAt, updatedBy: value.updatedBy };
   }
   /** Grava primeiro no disco; a memória só muda se a gravação der certo. */
-  save(settings: SlaSettings, by: string, at: Date) {
+  save(settings: SlaSettings, by: string, at: Date, companyId = DEFAULT_COMPANY_ID) {
     const next: StoredSettings = { settings: clone(settings), updatedAt: at.toISOString(), updatedBy: by };
-    writeJsonAtomically(this.file, { version: SETTINGS_FILE_VERSION, ...next });
-    this.current = next;
+    writeJsonAtomically(this.fileFor(companyId), { version: SETTINGS_FILE_VERSION, ...next });
+    this.current.set(companyId, next);
   }
 }
 
@@ -70,8 +82,10 @@ export function settingsRoutes({ store, audit, now = () => new Date() }: { store
   }
 
   router.get('/api/admin/settings', (req, res) => {
-    if (!ownerOnly(req, res, 'settings.view')) return;
-    return res.json({ ...store.get(), defaults: DEFAULT_SLA_SETTINGS });
+    const user = ownerOnly(req, res, 'settings.view');
+    if (!user) return;
+    const companyId = companyScopeOf(user);
+    return res.json({ ...store.get(companyId), defaults: DEFAULT_SLA_SETTINGS });
   });
 
   router.put('/api/admin/settings', (req, res) => {
@@ -79,20 +93,21 @@ export function settingsRoutes({ store, audit, now = () => new Date() }: { store
     if (!user) return;
     const checked = validateSlaSettings(req.body?.settings);
     if (!checked.ok) return res.status(400).json({ error: checked.error });
-    const before = store.get();
+    const companyId = companyScopeOf(user);
+    const before = store.get(companyId);
     const changed = changedSections(before.settings, checked.value);
     if (changed.length === 0) return res.json({ ok: true, unchanged: true, ...before });
-    const step = beginAudit(audit, res, user, { action: 'settings.update', target: { type: 'settings', id: 'sla' } });
+    const step = beginAudit(audit, res, user, { action: 'settings.update', target: { type: 'settings', id: `sla:${companyId}` } });
     if (!step) return;
     try {
-      store.save(checked.value, user.id, now());
+      store.save(checked.value, user.id, now(), companyId);
     } catch {
       console.error('[CRM][settings] Falha ao gravar data/settings.json; nada foi alterado.');
       step.error('save_failed');
       return res.status(500).json({ error: 'Não foi possível salvar as configurações. Nada foi alterado.' });
     }
     step.ok({ changed });
-    return res.json({ ok: true, unchanged: false, ...store.get() });
+    return res.json({ ok: true, unchanged: false, ...store.get(companyId) });
   });
 
   return router;

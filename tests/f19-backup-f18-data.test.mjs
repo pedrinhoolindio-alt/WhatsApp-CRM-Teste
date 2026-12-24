@@ -46,6 +46,16 @@ test('F1.9: backup e restauração preservam dados F1.8 que os stores conseguem 
       updatedAt: '2026-12-09T00:00:00.000Z',
       updatedBy: 'owner'
     }));
+    const companyBSettings = {
+      ...DEFAULT_SLA_SETTINGS,
+      thresholds: { ...DEFAULT_SLA_SETTINGS.thresholds, tme: { attention: 8, breach: 24 } }
+    };
+    write(data, 'empresas/c-0123456789/settings.json', JSON.stringify({
+      version: 1,
+      settings: companyBSettings,
+      updatedAt: '2026-12-09T01:00:00.000Z',
+      updatedBy: 'owner'
+    }));
     write(data, 'owner-totp.json', JSON.stringify({ lastStep: 123456 }));
     write(data, 'contacts.json', '[]');
     write(data, 'conversation-assignments.json', '{}');
@@ -113,7 +123,7 @@ test('F1.9: backup e restauração preservam dados F1.8 que os stores conseguem 
     const manifest = createBackup({ dataDir: data, target: backup, authDir: path.join(data, '.baileys_auth') });
     const backedUp = new Set(manifest.files.map(file => file.path));
     for (const relative of [
-      'users.json', 'settings.json', 'audit/audit-2026-12.log',
+      'users.json', 'settings.json', 'empresas/c-0123456789/settings.json', 'audit/audit-2026-12.log',
       'owner-totp.json', 'contacts.json', 'conversation-assignments.json',
       'media-index.json', 'planilhas-espelho.json', 'deals.json', 'activities.json', 'media/anexo-sintetico.txt'
     ]) assert.ok(backedUp.has(relative), relative);
@@ -137,6 +147,7 @@ test('F1.9: backup e restauração preservam dados F1.8 que os stores conseguem 
 
     const settingsAfter = new SettingsStore(path.join(restored, 'settings.json'));
     assert.deepEqual(settingsAfter.get().settings, DEFAULT_SLA_SETTINGS);
+    assert.deepEqual(settingsAfter.get('c-0123456789').settings, companyBSettings);
 
     const auditAfter = new AuditLog(path.join(restored, 'audit'));
     const auditQuery = auditAfter.query({ month: '2026-12', action: 'accounts.create' });

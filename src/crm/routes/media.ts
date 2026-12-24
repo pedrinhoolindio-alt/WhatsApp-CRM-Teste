@@ -2,7 +2,8 @@
 // tamanho e hash do arquivo antes de entregar.
 import express from 'express';
 import { verifyMediaFile } from '../media-integrity.js';
-import { currentUser, type CrmUser } from '../../auth.js';
+import { companyScopeOf, currentUser, type CrmUser } from '../../auth.js';
+import { companyOfId } from '../company-scope.js';
 import { actorOf } from '../access.js';
 import type { StoredConversation, StoredMediaAttachment } from '../types.js';
 import type { AuditLog } from '../../ops/audit-log.js';
@@ -29,14 +30,19 @@ export function mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, ca
     const media = mediaFiles.get(id);
     if (!media) return res.status(404).json({ error: 'Anexo não encontrado.' });
     const actor = currentUser(req);
-    // F1.8 (PR 4): anexo só para quem vê a conversa dele por completo; fora disso, 404.
-    // O administrador geral também baixa anexo cuja conversa não existe mais.
-    if (actorOf(actor).kind !== 'admin') {
-      const owningConversation = [...conversations.values()].find(conversation => conversation.messages.some(message => message.attachment?.id === id));
-      if (!owningConversation || !canViewConversation(actor, owningConversation)) {
-        if (owningConversation) auditDenied(audit, actor, 'media.get', { type: 'media', id }, owningConversation.id);
-        return res.status(404).json({ error: 'Anexo não encontrado.' });
-      }
+    // Anexo só pode ser entregue quando sua conversa proprietária existe e pertence
+    // à empresa em uso. Isso vale também para o administrador geral: a troca de empresa
+    // não pode transformar o seletor em um bypass de isolamento.
+    const owningConversation = [...conversations.values()].find(conversation =>
+      conversation.messages.some(message => message.attachment?.id === id)
+    );
+    if (!owningConversation || companyOfId(owningConversation.id) !== companyScopeOf(actor)) {
+      if (owningConversation) auditDenied(audit, actor, 'media.get', { type: 'media', id }, owningConversation.id);
+      return res.status(404).json({ error: 'Anexo não encontrado.' });
+    }
+    if (actorOf(actor).kind !== 'admin' && !canViewConversation(actor, owningConversation)) {
+      auditDenied(audit, actor, 'media.get', { type: 'media', id }, owningConversation.id);
+      return res.status(404).json({ error: 'Anexo não encontrado.' });
     }
 
     // F1.6: abre o arquivo uma vez (sem seguir link), confere tamanho e hash e envia exatamente
