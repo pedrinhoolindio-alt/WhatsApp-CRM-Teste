@@ -92,7 +92,9 @@ export function createQuasarStudioConnector(options: QuasarConnectorOptions = {}
       'renovar quasar',
       'revenda quasar',
       'creditos quasar',
-      'créditos quasar'
+      'créditos quasar',
+      'ja paguei',
+      'já paguei'
     ],
     isConfigured() {
       return Boolean(baseUrl && apiKey);
@@ -147,6 +149,25 @@ export function createQuasarStudioConnector(options: QuasarConnectorOptions = {}
         plano: input.plan,
         meses: input.months,
         creditos: input.credits
+      });
+    },
+    async checkAlreadyPaid(clientId: string) {
+      return postFunction<{
+        situacao: 'aberta' | 'paga' | 'vencida' | 'cancelada' | 'conferir' | 'nenhuma';
+        tipo?: 'plano' | 'creditos';
+        plano?: PlanCode;
+        meses?: number;
+        creditos?: number;
+        vence_em?: string | null;
+        expira_em?: string | null;
+      }>('mercado-pago', {
+        acao: 'ja_paguei',
+        cliente_id: clientId
+      });
+    },
+    async reconcilePayments() {
+      return postFunction<{ ok: boolean; falhas: number; avisos: number }>('mercado-pago', {
+        acao: 'conferir'
       });
     },
     async listExpiryReminders(): Promise<AppExpiryReminderItem[]> {

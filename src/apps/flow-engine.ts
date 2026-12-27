@@ -75,7 +75,7 @@ export function formatPixMessage(appName: string, pix: AppPixCharge): string {
   } else if (pix.ticket_url) {
     linhas.push('', pix.ticket_url);
   }
-  linhas.push('', 'Assim que o pagamento for confirmado pelo Mercado Pago, seu acesso é liberado automaticamente e eu te aviso aqui! ✅');
+  linhas.push('', 'O PIX vale por 24 horas. Assim que for confirmado pelo Mercado Pago, seu acesso libera automaticamente e eu te aviso aqui! ✅ _(Se já pagou e quiser conferir na hora, digite *já paguei*.)_');
   return linhas.join('\n');
 }
 
@@ -242,6 +242,27 @@ export class AppFlowEngine {
 
     if (lookup.encontrado && lookup.cliente) {
       const c = lookup.cliente;
+
+      if (normTrigger.includes('ja paguei')) {
+        try {
+          const check = await connector.checkAlreadyPaid(c.id);
+          const reply = check.situacao === 'paga'
+            ? `✅ Pagamento confirmado no *${connector.name}*! Seu acesso já está liberado${check.vence_em ? ` até *${formatDateBr(check.vence_em)}*` : ''}.`
+            : check.situacao === 'aberta'
+              ? '⏳ Conferi agora no Mercado Pago e o PIX ainda aparece pendente. Assim que compensar, seu acesso é liberado automaticamente e eu te aviso aqui!'
+              : check.situacao === 'conferir'
+                ? '🔍 Recebemos seu aviso e o pagamento está em conferência manual pela nossa equipe. Já vamos te dar retorno por aqui!'
+                : check.situacao === 'vencida' || check.situacao === 'cancelada'
+                  ? '⚠️ O último PIX venceu ou foi cancelado. Mande *Assinar Quasar* ou *Revenda Quasar* para gerar um PIX novo na hora.'
+                  : 'Não encontrei nenhuma cobrança PIX aberta para o seu cadastro. Mande *Quasar* para ver as opções.';
+          await this.sendText({ conversationId, phone, text: reply });
+        } catch (err) {
+          const msg = err instanceof AppConnectorError ? err.message : 'Não consegui consultar o Mercado Pago agora. Tente novamente em 1 minuto.';
+          await this.sendText({ conversationId, phone, text: msg });
+        }
+        return;
+      }
+
       const statusTexto = c.situacao === 'bloqueado'
         ? 'Acesso pausado'
         : c.situacao === 'vencido'

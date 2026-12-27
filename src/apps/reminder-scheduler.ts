@@ -4,16 +4,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AppRegistry } from './registry.js';
-import type { AppExpiryReminderItem, AppPaymentWebhookPayload, PlanCode } from './types.js';
+import type { AppExpiryReminderItem, AppOwnerAlertPayload, AppPaymentWebhookPayload, PlanCode } from './types.js';
 
 export type SendReminderTextFn = (input: { phone: string; text: string }) => Promise<boolean>;
 
 export type ReminderSchedulerDeps = {
   enabled: boolean;
+  reconcileEnabled?: boolean;
   registry: AppRegistry;
   stateFile: string;
   sendToPhone: SendReminderTextFn;
   intervalMs?: number;
+  reconcileIntervalMs?: number;
   now?: () => number;
 };
 
@@ -21,6 +23,16 @@ const PLAN_LABELS: Record<PlanCode, string> = {
   imagem: 'P1 · Imagem',
   video: 'P2 · Vídeo com animação',
   narracao: 'P3 · Vídeo com narração'
+};
+
+const OWNER_ALERT_LABELS: Record<string, string> = {
+  valor_diferente: 'Valor pago diferente do esperado',
+  pagamento_em_dobro: 'Pagamento em dobro detectado',
+  sem_cadastro: 'Pagamento recebido sem cadastro correspondente',
+  pagou_bloqueado: 'Cliente bloqueado realizou um pagamento',
+  devolucao: 'Pagamento devolvido (estorno total)',
+  devolucao_parcial: 'Devolução parcial registrada',
+  contestacao: 'Contestação / mediação aberta no Mercado Pago'
 };
 
 function formatDateBr(iso: string | null | undefined): string {
@@ -35,6 +47,21 @@ function formatDateBr(iso: string | null | undefined): string {
 
 function formatMoneyBr(centavos: number): string {
   return (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+export function formatOwnerAlertMessage(appName: string, event: AppOwnerAlertPayload): string {
+  const motivoTexto = OWNER_ALERT_LABELS[event.motivo] ?? event.motivo;
+  const linhas = [
+    `⚠️ *Alerta administrativo — ${appName}*`,
+    `*Motivo:* ${motivoTexto}`,
+    `*Pagamento MP:* ${event.pagamento_id}`
+  ];
+  if (event.nome) linhas.push(`*Cliente:* ${event.nome}${event.email ? ` (${event.email})` : ''}`);
+  if (typeof event.valor_centavos === 'number' && event.valor_centavos > 0) {
+    linhas.push(`*Valor:* ${formatMoneyBr(event.valor_centavos)}${typeof event.valor_esperado === 'number' ? ` (esperado: ${formatMoneyBr(event.valor_esperado)})` : ''}`);
+  }
+  linhas.push('', 'Confira no painel administrativo do Quasar Studio antes de liberar ou estornar.');
+  return linhas.join('\n');
 }
 
 export function formatPaymentApprovedMessage(appName: string, event: AppPaymentWebhookPayload): string {
@@ -120,21 +147,27 @@ export function classifyReminderStage(item: AppExpiryReminderItem): { stage: str
 
 export class AppReminderScheduler {
   private readonly enabled: boolean;
+  private readonly reconcileEnabled: boolean;
   private readonly registry: AppRegistry;
   private readonly stateFile: string;
   private readonly sendToPhone: SendReminderTextFn;
   private readonly intervalMs: number;
+  private readonly reconcileIntervalMs: number;
   private readonly now: () => number;
   private readonly sentKeys = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  private reconcileTimer: ReturnType<typeof setInterval> | null = null;
   private running = false;
+  private reconciling = false;
 
   constructor(deps: ReminderSchedulerDeps) {
     this.enabled = deps.enabled;
+    this.reconcileEnabled = deps.reconcileEnabled ?? deps.enabled;
     this.registry = deps.registry;
     this.stateFile = deps.stateFile;
     this.sendToPhone = deps.sendToPhone;
     this.intervalMs = deps.intervalMs ?? 30 * 60_000;
+    this.reconcileIntervalMs = deps.reconcileIntervalMs ?? 5 * 60_000;
     this.now = deps.now ?? (() => Date.now());
     this.load();
   }
@@ -175,17 +208,56 @@ export class AppReminderScheduler {
   }
 
   start(): void {
-    if (!this.enabled || this.timer) return;
-    this.timer = setInterval(() => {
-      void this.runOnce();
-    }, this.intervalMs);
-    this.timer.unref();
+    if (this.enabled && !this.timer) {
+      this.timer = setInterval(() => {
+        void this.runOnce();
+      }, this.intervalMs);
+      this.timer.unref();
+    }
+    if (this.reconcileEnabled && !this.reconcileTimer) {
+      this.reconcileTimer = setInterval(() => {
+        void this.reconcileOnce();
+      }, this.reconcileIntervalMs);
+      this.reconcileTimer.unref();
+    }
   }
 
   stop(): void {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
+    }
+    if (this.reconcileTimer) {
+      clearInterval(this.reconcileTimer);
+      this.reconcileTimer = null;
+    }
+  }
+
+  async reconcileOnce(targetAppId?: string): Promise<{ apps: number; falhas: number; avisos: number }> {
+    if (this.reconciling) return { apps: 0, falhas: 0, avisos: 0 };
+    this.reconciling = true;
+    let apps = 0;
+    let falhas = 0;
+    let avisos = 0;
+    try {
+      const connectors = targetAppId
+        ? [this.registry.get(targetAppId)].filter((c): c is NonNullable<typeof c> => Boolean(c))
+        : this.registry.list();
+      for (const connector of connectors) {
+        if (!connector.isConfigured()) continue;
+        try {
+          const r = await connector.reconcilePayments();
+          apps++;
+          falhas += Number(r.falhas || 0);
+          avisos += Number(r.avisos || 0);
+        } catch (err) {
+          falhas++;
+          console.error('[CRM][reconcile] Falha ao conferir pagamentos abertos:', err);
+        }
+      }
+      return { apps, falhas, avisos };
+    } finally {
+      this.reconciling = false;
     }
   }
 

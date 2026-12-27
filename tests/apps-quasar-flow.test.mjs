@@ -322,6 +322,123 @@ test('agendador de disparos e webhook Mercado Pago validam chave e deduplicam en
     });
     const d2 = await ok2.json();
     assert.equal(d2.repetido, true);
+    assert.equal(d2.whatsapp_enviado, true);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});
+
+test('ja_paguei, conferir periódico e aviso_dono exclusivo para o telefone do dono', async () => {
+  const sent = [];
+  const mpActions = [];
+  const connector = createQuasarStudioConnector({
+    supabaseUrl: 'https://fake.supabase.co',
+    apiKey: 'chave-super-secreta',
+    fetchImpl: makeMockQuasarFetch(({ fn, body }) => {
+      if (fn === 'mercado-pago') {
+        mpActions.push(body.acao);
+        if (body.acao === 'ja_paguei') return { data: { situacao: 'paga', vence_em: '2027-01-27T00:00:00Z' } };
+        if (body.acao === 'conferir') return { data: { ok: true, falhas: 0, avisos: 2 } };
+      }
+      if (body.acao === 'crm_consultar') {
+        return {
+          data: {
+            encontrado: true,
+            ja_testou: true,
+            cliente: {
+              id: '44444444-4444-4444-4444-444444444444',
+              nome: 'Roberto Direto',
+              email: 'roberto@direto.com',
+              fone: '85997776655',
+              ativo: true,
+              revendedor: false,
+              eh_direto: true,
+              revendedor_pai: null,
+              plano: 'teste',
+              vence_em: '2026-12-27T00:00:00Z',
+              creditos: 0,
+              teste_videos: 0,
+              senha_criada: true,
+              ultimo_acesso: null,
+              link_ate: null,
+              situacao: 'vencido'
+            }
+          }
+        };
+      }
+      return { data: {} };
+    })
+  });
+
+  const registry = new AppRegistry([connector]);
+  const engine = new AppFlowEngine({
+    enabled: true,
+    registry,
+    stateFile: tempFile('flows-japaguei.json'),
+    sendText: async (m) => { sent.push(m); return true; }
+  });
+
+  // 1) Cliente digita "Já paguei" -> chama acao: 'ja_paguei'
+  await engine.handleIncomingText({ conversationId: '5585997776655@s.whatsapp.net', phone: '5585997776655', text: 'Já paguei' });
+  assert.equal(mpActions[0], 'ja_paguei');
+  assert.match(sent.at(-1).text, /Pagamento confirmado/i);
+
+  // 2) Reconciliação periódica chama acao: 'conferir'
+  const scheduler = new AppReminderScheduler({
+    enabled: false,
+    reconcileEnabled: true,
+    registry,
+    stateFile: tempFile('reminders-v2.json'),
+    sendToPhone: async (m) => { sent.push(m); return true; }
+  });
+  const rec = await scheduler.reconcileOnce('quasar-studio');
+  assert.deepEqual(rec, { apps: 1, falhas: 0, avisos: 2 });
+  assert.equal(mpActions[1], 'conferir');
+
+  // 3) aviso_dono vai SOMENTE para o dono (QUASAR_OWNER_PHONE), nunca para o fone do cliente,
+  // e usa chave evento+motivo+pagamento_id (não colide com pagamento_aprovado do mesmo pagamento_id)
+  const app = express();
+  app.use(express.json());
+  app.use(appRoutes({
+    registry,
+    scheduler,
+    autoFlowEnabled: () => true,
+    remindersEnabled: () => true,
+    ownerPhone: () => '5585991000001',
+    sendToPhone: async (m) => { sent.push(m); return true; }
+  }));
+  const srv = http.createServer(app);
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const port = srv.address().port;
+  try {
+    // Primeiro: pagamento_aprovado do mp-888 vai para o cliente
+    const rAprov = await fetch(`http://127.0.0.1:${port}/api/apps/webhook/quasar-studio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Quasar-Crm-Key': 'chave-super-secreta' },
+      body: JSON.stringify({ evento: 'pagamento_aprovado', tipo: 'plano', pagamento_id: 'mp-888', nome: 'Roberto', fone: '85997776655', plano: 'imagem', meses: 1, vence_em: '2027-01-27T00:00:00Z', valor_centavos: 2990 })
+    });
+    assert.equal(rAprov.status, 200);
+    assert.equal(sent.at(-1).phone, '85997776655');
+
+    // Depois: devolucao (aviso_dono) do MESMO mp-888 vai SOMENTE para o dono
+    const rDev = await fetch(`http://127.0.0.1:${port}/api/apps/webhook/quasar-studio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Quasar-Crm-Key': 'chave-super-secreta' },
+      body: JSON.stringify({ evento: 'aviso_dono', motivo: 'devolucao', pagamento_id: 'mp-888', nome: 'Roberto', fone: '85997776655', valor_centavos: 2990 })
+    });
+    assert.equal(rDev.status, 200);
+    assert.equal(sent.at(-1).phone, '5585991000001');
+    assert.match(sent.at(-1).text, /Alerta administrativo/);
+    assert.match(sent.at(-1).text, /estorno total/i);
+
+    // Repetição da mesma devolucao é deduplicada
+    const rDev2 = await fetch(`http://127.0.0.1:${port}/api/apps/webhook/quasar-studio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Quasar-Crm-Key': 'chave-super-secreta' },
+      body: JSON.stringify({ evento: 'aviso_dono', motivo: 'devolucao', pagamento_id: 'mp-888', nome: 'Roberto', fone: '85997776655', valor_centavos: 2990 })
+    });
+    const dDev2 = await rDev2.json();
+    assert.equal(dDev2.repetido, true);
   } finally {
     await new Promise((resolve) => srv.close(resolve));
   }

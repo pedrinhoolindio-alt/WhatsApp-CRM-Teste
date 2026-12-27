@@ -48,6 +48,7 @@ export type AppTrialConfirmed = {
 };
 
 export type AppPixCharge = {
+  cobranca_id?: string;
   pagamento_id: string;
   status: string;
   valor_centavos: number;
@@ -70,14 +71,15 @@ export type AppExpiryReminderItem = {
   dias_restantes: number;
 };
 
-export type AppPaymentWebhookPayload = {
+export type AppPaymentApprovedPayload = {
   evento: 'pagamento_aprovado';
-  app: string;
+  app?: string;
   tipo: 'plano' | 'creditos';
+  origem?: string;
   pagamento_id: string;
-  cliente_id: string;
+  cliente_id?: string;
   nome: string;
-  email: string;
+  email?: string;
   fone: string | null;
   plano?: PlanCode;
   meses?: number;
@@ -85,6 +87,45 @@ export type AppPaymentWebhookPayload = {
   creditos?: number;
   saldo?: number;
   valor_centavos: number;
+};
+
+export type AppOwnerAlertMotivo =
+  | 'valor_diferente'
+  | 'pagamento_em_dobro'
+  | 'sem_cadastro'
+  | 'pagou_bloqueado'
+  | 'devolucao'
+  | 'devolucao_parcial'
+  | 'contestacao';
+
+export type AppOwnerAlertPayload = {
+  evento: 'aviso_dono';
+  motivo: AppOwnerAlertMotivo | string;
+  pagamento_id: string;
+  cobranca_id?: string;
+  cliente_id?: string;
+  nome?: string;
+  email?: string;
+  fone?: string | null;
+  tipo?: 'plano' | 'creditos';
+  plano?: PlanCode;
+  meses?: number;
+  creditos?: number;
+  valor_centavos?: number;
+  valor_esperado?: number;
+};
+
+export type AppWebhookPayload = AppPaymentApprovedPayload | AppOwnerAlertPayload;
+export type AppPaymentWebhookPayload = AppPaymentApprovedPayload;
+
+export type AppChargeCheckResult = {
+  situacao: 'aberta' | 'paga' | 'vencida' | 'cancelada' | 'conferir' | 'nenhuma';
+  tipo?: 'plano' | 'creditos';
+  plano?: PlanCode;
+  meses?: number;
+  creditos?: number;
+  vence_em?: string | null;
+  expira_em?: string | null;
 };
 
 export interface AppConnector {
@@ -105,6 +146,8 @@ export interface AppConnector {
     months?: number;
     credits?: number;
   }): Promise<AppPixCharge>;
+  checkAlreadyPaid(clientId: string): Promise<AppChargeCheckResult>;
+  reconcilePayments(): Promise<{ ok: boolean; falhas: number; avisos: number }>;
   listExpiryReminders(): Promise<AppExpiryReminderItem[]>;
 }
 

@@ -5,21 +5,23 @@ import express from 'express';
 import { currentUser } from '../auth.js';
 import type { AppRegistry } from './registry.js';
 import { formatPixMessage } from './flow-engine.js';
-import { formatPaymentApprovedMessage, type AppReminderScheduler } from './reminder-scheduler.js';
-import { AppConnectorError, type AppPaymentWebhookPayload, type PlanCode } from './types.js';
+import { formatOwnerAlertMessage, formatPaymentApprovedMessage, type AppReminderScheduler } from './reminder-scheduler.js';
+import { AppConnectorError, type AppOwnerAlertPayload, type AppPaymentWebhookPayload, type AppWebhookPayload, type PlanCode } from './types.js';
 
 export type AppRoutesDeps = {
   registry: AppRegistry;
   scheduler: AppReminderScheduler;
   autoFlowEnabled: () => boolean;
   remindersEnabled: () => boolean;
+  ownerPhone?: () => string;
   sendToPhone: (input: { phone: string; text: string }) => Promise<boolean>;
 };
 
-export function appRoutes({ registry, scheduler, autoFlowEnabled, remindersEnabled, sendToPhone }: AppRoutesDeps) {
+export function appRoutes({ registry, scheduler, autoFlowEnabled, remindersEnabled, ownerPhone = () => '', sendToPhone }: AppRoutesDeps) {
   const router = express.Router();
 
   // Webhook servidor ↔ servidor (isento de cookie de login, validado por chave secreta em tempo constante)
+  // Suporta `pagamento_aprovado` (avisa o cliente) e `aviso_dono` (avisa SOMENTE o Pedro, nunca o cliente).
   router.post('/api/apps/webhook/:appId', async (req, res) => {
     const connector = registry.get(req.params.appId);
     if (!connector || !connector.isConfigured()) {
@@ -29,20 +31,41 @@ export function appRoutes({ registry, scheduler, autoFlowEnabled, remindersEnabl
     if (!connector.verifyWebhookKey(receivedKey)) {
       return res.status(401).json({ error: 'Chave de integração inválida.' });
     }
-    const body = (req.body ?? {}) as Partial<AppPaymentWebhookPayload>;
-    if (body.evento !== 'pagamento_aprovado' || !body.pagamento_id || !body.tipo) {
+    const body = (req.body ?? {}) as Partial<AppWebhookPayload>;
+    if ((body.evento !== 'pagamento_aprovado' && body.evento !== 'aviso_dono') || !body.pagamento_id) {
       return res.status(400).json({ error: 'Payload de webhook inválido.' });
     }
-    const dedupeKey = `webhook:${connector.id}:${body.pagamento_id}`;
+    const motivo = body.evento === 'aviso_dono' ? String((body as Partial<AppOwnerAlertPayload>).motivo ?? '') : '';
+    if (body.evento === 'pagamento_aprovado' && !(body as Partial<AppPaymentWebhookPayload>).tipo) {
+      return res.status(400).json({ error: 'Payload de pagamento sem tipo.' });
+    }
+    if (body.evento === 'aviso_dono' && !motivo) {
+      return res.status(400).json({ error: 'Payload de aviso_dono sem motivo.' });
+    }
+
+    const dedupeKey = `webhook:${connector.id}:${body.evento}:${motivo}:${body.pagamento_id}`;
     if (scheduler.hasSent(dedupeKey)) {
-      return res.json({ ok: true, repetido: true });
+      return res.json({ ok: true, repetido: true, whatsapp_enviado: true });
     }
+
     let enviado = false;
-    if (body.fone) {
-      const text = formatPaymentApprovedMessage(connector.name, body as AppPaymentWebhookPayload);
-      enviado = await sendToPhone({ phone: body.fone, text });
+    if (body.evento === 'aviso_dono') {
+      // Nunca envia aviso_dono ao cliente — roteia exclusivamente para QUASAR_OWNER_PHONE.
+      const destinoDono = ownerPhone().replace(/\D/g, '');
+      if (destinoDono) {
+        const text = formatOwnerAlertMessage(connector.name, body as AppOwnerAlertPayload);
+        enviado = await sendToPhone({ phone: destinoDono, text });
+      }
+      if (enviado) scheduler.markSent(dedupeKey);
+      return res.json({ ok: true, whatsapp_enviado: enviado });
     }
-    if (enviado || !body.fone) {
+
+    const pag = body as AppPaymentWebhookPayload;
+    if (pag.fone) {
+      const text = formatPaymentApprovedMessage(connector.name, pag);
+      enviado = await sendToPhone({ phone: pag.fone, text });
+    }
+    if (enviado || !pag.fone) {
       scheduler.markSent(dedupeKey);
     }
     return res.json({ ok: true, whatsapp_enviado: enviado });

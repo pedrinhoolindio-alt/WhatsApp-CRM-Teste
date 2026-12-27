@@ -1006,6 +1006,7 @@ appFlowEngine = new AppFlowEngine({
 
 const appReminderScheduler = new AppReminderScheduler({
   enabled: quasarRemindersEnabled,
+  reconcileEnabled: quasarAutoFlowEnabled || quasarRemindersEnabled,
   registry: appRegistry,
   stateFile: path.join(DATA_DIR, 'app-reminders.json'),
   sendToPhone: ({ phone, text }) => sendAutomatedWhatsAppText({ phone, text })
@@ -1017,6 +1018,7 @@ app.use(appRoutes({
   scheduler: appReminderScheduler,
   autoFlowEnabled: () => quasarAutoFlowEnabled,
   remindersEnabled: () => quasarRemindersEnabled,
+  ownerPhone: () => (process.env.QUASAR_OWNER_PHONE ?? '').trim(),
   sendToPhone: ({ phone, text }) => sendAutomatedWhatsAppText({ phone, text })
 }));
 
