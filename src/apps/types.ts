@@ -72,9 +72,14 @@ export type AppExpiryReminderItem = {
   fone: string | null;
   plano: 'teste' | PlanCode;
   revendedor: boolean;
-  vence_em: string;
+  vence_em: string | null;
   teste_videos: number;
-  dias_restantes: number;
+  dias_restantes: number | null;
+  mensalidade_em_dia?: boolean;
+  creditos?: number;
+  creditos_por_plano?: Record<PlanCode, number>;
+  creditos_valem_ate?: string | null;
+  dias_creditos?: number | null;
 };
 
 export type AppPaymentApprovedPayload = {
@@ -121,7 +126,19 @@ export type AppOwnerAlertPayload = {
   valor_esperado?: number;
 };
 
-export type AppWebhookPayload = AppPaymentApprovedPayload | AppOwnerAlertPayload;
+export type AppAbuseAlertPayload = {
+  evento: 'alerta_uso_indevido';
+  app?: string;
+  alerta_id: string;
+  motivo: string;
+  cliente_id?: string;
+  nome?: string;
+  email?: string | null;
+  fone?: string | null;
+  detalhe?: string | null;
+};
+
+export type AppWebhookPayload = AppPaymentApprovedPayload | AppOwnerAlertPayload | AppAbuseAlertPayload;
 export type AppPaymentWebhookPayload = AppPaymentApprovedPayload;
 
 export type AppChargeCheckResult = {

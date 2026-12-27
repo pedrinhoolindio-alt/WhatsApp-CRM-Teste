@@ -8,6 +8,7 @@ import type { AppRegistry } from './registry.js';
 import { AppConnectorError, type AppClientRecord, type AppPixCharge, type PlanCode } from './types.js';
 
 export const RESELLER_POLICY_VERSION = '1.0';
+export const MIN_CREDIT_PURCHASE = 10;
 
 export type FlowStep =
   | 'pedir_nome'
@@ -53,11 +54,14 @@ export type AppFlowEngineDeps = {
   stateFile: string;
   policyLogFile?: string;
   sendText: SendTextFn;
+  isBotPaused?: (conversationId: string) => boolean;
+  onHumanHandoff?: (info: { conversationId: string; phone: string; reason: string }) => void | Promise<void>;
   sessionTtlMs?: number;
   now?: () => number;
 };
 
 const ESCAPE_WORDS = new Set(['sair', 'cancelar', 'parar', 'atendente', 'humano', '0']);
+const HUMAN_HANDOFF_WORDS = new Set(['atendente', 'humano', '0']);
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const CREDIT_PLAN_INFO: Record<PlanCode, { num: string; rotulo: string; precoTexto: string }> = {
@@ -110,11 +114,11 @@ export function resellerPolicyMessage(version = RESELLER_POLICY_VERSION): string
     `📜 *Política de Uso — Revendedores Quasar IA (v${version})*`,
     '',
     'Olá! Para ativar sua revenda Quasar IA, confirme que leu e aceita a Política de Uso de Revendedores:',
-    '• Mensalidade em dia habilita a compra de tokens e novas ativações;',
-    '• Somente a Quasar IA cadastra revendedores (não é permitido cadastrar sub-revendedores);',
-    '• Crédito só ativa cliente real validado; é proibido usar crédito na própria conta;',
-    '• Cada crédito ativa apenas o seu plano (padrão P1 Imagem) e toda movimentação fica registrada;',
-    '• Créditos têm validade definida e não possuem devolução nem reembolso.',
+    '• Mensalidade em dia habilita compra de tokens, vendas e cadastros (vencida bloqueia vendas automaticamente);',
+    '• Somente a Quasar IA cadastra revendedores e tokens são intransferíveis;',
+    '• Compra mínima de 10 tokens por pedido, validade de 3 meses e sem devolução nem reembolso;',
+    '• Crédito só ativa cliente real validado; proibido auto-uso, duplicidade ou spam no WhatsApp;',
+    '• Chargeback/fraude cancela créditos e ativações correspondentes; a carteira pertence à Quasar IA.',
     '',
     'Responda *ACEITO* para registrar o seu aceite e continuar (ou *sair* para cancelar).'
   ].join('\n');
@@ -178,6 +182,8 @@ export class AppFlowEngine {
   private readonly stateFile: string;
   private readonly policyLogFile: string;
   private readonly sendText: SendTextFn;
+  private readonly isBotPaused?: (conversationId: string) => boolean;
+  private readonly onHumanHandoff?: (info: { conversationId: string; phone: string; reason: string }) => void | Promise<void>;
   private readonly sessionTtlMs: number;
   private readonly now: () => number;
   private readonly sessions = new Map<string, FlowSession>();
@@ -188,6 +194,8 @@ export class AppFlowEngine {
     this.stateFile = deps.stateFile;
     this.policyLogFile = deps.policyLogFile ?? path.join(path.dirname(deps.stateFile), 'reseller-policy-acceptances.json');
     this.sendText = deps.sendText;
+    this.isBotPaused = deps.isBotPaused;
+    this.onHumanHandoff = deps.onHumanHandoff;
     this.sessionTtlMs = deps.sessionTtlMs ?? 30 * 60_000;
     this.now = deps.now ?? (() => Date.now());
     this.load();
@@ -263,6 +271,7 @@ export class AppFlowEngine {
 
   async handleIncomingText(input: { conversationId: string; phone: string; text: string }): Promise<{ handled: boolean }> {
     if (!this.enabled) return { handled: false };
+    if (this.isBotPaused?.(input.conversationId)) return { handled: false };
     const cleanText = input.text.trim();
     if (!cleanText) return { handled: false };
 
@@ -271,10 +280,17 @@ export class AppFlowEngine {
 
     if (active && ESCAPE_WORDS.has(norm)) {
       this.clearSession(input.conversationId);
+      if (HUMAN_HANDOFF_WORDS.has(norm)) {
+        await this.onHumanHandoff?.({
+          conversationId: input.conversationId,
+          phone: input.phone,
+          reason: 'Cliente solicitou atendimento humano'
+        });
+      }
       await this.sendText({
         conversationId: input.conversationId,
         phone: input.phone,
-        text: 'Tudo certo! Encerrei o atendimento automático por aqui. Se precisar de um atendente humano, pode escrever sua dúvida que já te respondemos.'
+        text: 'Tudo certo! Encerrei o atendimento automático por aqui e chamei um atendente humano. Pode escrever sua dúvida que já te respondemos.'
       });
       return { handled: true };
     }
@@ -413,7 +429,7 @@ export class AppFlowEngine {
     await this.sendText({
       conversationId,
       phone,
-      text: `🪙 *Créditos ${info.rotulo} (${info.precoTexto})* — 1 crédito = 1 cliente/mês (sem reembolso).\n\nQuantos créditos você quer comprar agora? (Ex.: *5*, *10*, *20* ou *50*)`
+      text: `🪙 *Créditos ${info.rotulo} (${info.precoTexto})* — 1 crédito = 1 cliente/mês (compra mínima de *${MIN_CREDIT_PURCHASE} créditos*, validade de 3 meses, sem reembolso).\n\nQuantos créditos você quer comprar agora? (Ex.: *10*, *20*, *30* ou *50*)`
     });
   }
 
@@ -732,7 +748,7 @@ export class AppFlowEngine {
       await this.sendText({
         conversationId,
         phone: session.phone,
-        text: `🪙 *Créditos ${info.rotulo} (${info.precoTexto})* — 1 crédito = 1 cliente/mês.\n\nQuantos créditos você quer comprar agora? (Ex.: *5*, *10*, *20* ou *50*)`
+        text: `🪙 *Créditos ${info.rotulo} (${info.precoTexto})* — 1 crédito = 1 cliente/mês (compra mínima de *${MIN_CREDIT_PURCHASE} créditos*, validade de 3 meses, sem reembolso).\n\nQuantos créditos você quer comprar agora? (Ex.: *10*, *20*, *30* ou *50*)`
       });
       return;
     }
@@ -757,11 +773,11 @@ export class AppFlowEngine {
       const qty = Number(cleanText.replace(/\D/g, ''));
       const plan = session.selectedCreditPlan ?? 'imagem';
       const info = CREDIT_PLAN_INFO[plan];
-      if (!Number.isInteger(qty) || qty < 1 || qty > 100) {
+      if (!Number.isInteger(qty) || qty < MIN_CREDIT_PURCHASE || qty > 100) {
         await this.sendText({
           conversationId,
           phone: session.phone,
-          text: `Digite apenas a quantidade de créditos de 1 a 100 (${info.rotulo} — ${info.precoTexto}):`
+          text: `A compra mínima é de *${MIN_CREDIT_PURCHASE} créditos* (e máxima de 100 por pedido). Digite a quantidade desejada para *${info.rotulo}* (${info.precoTexto}):`
         });
         return;
       }

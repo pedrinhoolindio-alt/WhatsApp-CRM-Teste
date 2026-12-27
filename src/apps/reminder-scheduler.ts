@@ -4,7 +4,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AppRegistry } from './registry.js';
-import type { AppExpiryReminderItem, AppOwnerAlertPayload, AppPaymentWebhookPayload, PlanCode } from './types.js';
+import type {
+  AppAbuseAlertPayload,
+  AppExpiryReminderItem,
+  AppOwnerAlertPayload,
+  AppPaymentWebhookPayload,
+  PlanCode
+} from './types.js';
 
 export type SendReminderTextFn = (input: { phone: string; text: string }) => Promise<boolean>;
 
@@ -35,6 +41,15 @@ const OWNER_ALERT_LABELS: Record<string, string> = {
   contestacao: 'Contestação / mediação aberta no Mercado Pago'
 };
 
+const ABUSE_ALERT_LABELS: Record<string, string> = {
+  auto_uso: 'Tentativa de auto-uso de crédito (própria conta, mesmo telefone/e-mail ou outro revendedor)',
+  duplicado: 'Tentativa de ativar cliente duplicado já ativo no período',
+  so_dono_revenda: 'Tentativa de cadastrar sub-revendedor sem permissão',
+  plano_nao_liberado: 'Tentativa de ativar plano não liberado para a revenda',
+  credito_vencido: 'Tentativa de usar créditos vencidos (validade de 3 meses encerrada)',
+  mensalidade_vencida: 'Tentativa de vender/cadastrar cliente com mensalidade própria vencida'
+};
+
 function formatDateBr(iso: string | null | undefined): string {
   if (!iso) return 'sem vencimento';
   return new Date(iso).toLocaleDateString('pt-BR', {
@@ -60,21 +75,54 @@ export function formatOwnerAlertMessage(appName: string, event: AppOwnerAlertPay
   if (typeof event.valor_centavos === 'number' && event.valor_centavos > 0) {
     linhas.push(`*Valor:* ${formatMoneyBr(event.valor_centavos)}${typeof event.valor_esperado === 'number' ? ` (esperado: ${formatMoneyBr(event.valor_esperado)})` : ''}`);
   }
-  linhas.push('', 'Confira no painel administrativo do Quasar Studio antes de liberar ou estornar.');
+  if (event.motivo === 'devolucao' || event.motivo === 'contestacao') {
+    linhas.push('', 'Se esta cobrança era de créditos de revenda, o saldo correspondente foi estornado automaticamente no banco.');
+  } else {
+    linhas.push('', 'Confira no painel administrativo do Quasar Studio antes de liberar ou estornar.');
+  }
+  return linhas.join('\n');
+}
+
+export function formatAbuseAlertForOwner(appName: string, event: AppAbuseAlertPayload): string {
+  const motivoTexto = ABUSE_ALERT_LABELS[event.motivo] ?? event.motivo;
+  const linhas = [
+    `🚨 *Alerta de revenda bloqueada — ${appName}*`,
+    `*Revendedor:* ${event.nome || 'Não identificado'}${event.email ? ` (${event.email})` : ''}`,
+    `*Motivo:* ${motivoTexto}`
+  ];
+  if (event.detalhe) linhas.push(`*Detalhe:* ${event.detalhe}`);
+  linhas.push('', 'A operação foi bloqueada automaticamente pelo sistema. Confira o histórico no painel admin do Quasar Studio.');
+  return linhas.join('\n');
+}
+
+export function formatAbuseAlertForReseller(appName: string, event: AppAbuseAlertPayload): string {
+  const motivoTexto = ABUSE_ALERT_LABELS[event.motivo] ?? event.motivo;
+  const linhas = [
+    `⚠️ *Aviso da sua revenda — ${appName}*`,
+    '',
+    `Uma operação na sua conta foi bloqueada automaticamente pela Política de Uso de Revendedores:`,
+    `*Motivo:* ${motivoTexto}`
+  ];
+  if (event.motivo === 'mensalidade_vencida') {
+    linhas.push('', 'Para destravar suas vendas e novos cadastros imediatamente, responda *Renovar Quasar* aqui para gerar o PIX da sua mensalidade.');
+  } else {
+    linhas.push('', 'Em caso de dúvida, fale com a equipe da Quasar IA por aqui.');
+  }
   return linhas.join('\n');
 }
 
 export function formatPaymentApprovedMessage(appName: string, event: AppPaymentWebhookPayload): string {
   if (event.tipo === 'creditos') {
     const qtd = event.creditos ?? 0;
+    const planoTxt = event.plano ? ` (${PLAN_LABELS[event.plano]})` : '';
     return [
       `✅ *Pagamento confirmado — ${appName}!*`,
       '',
       `Olá, *${event.nome}*! Recebemos seu PIX de *${formatMoneyBr(event.valor_centavos)}*.`,
-      `🪙 *+${qtd} ${qtd === 1 ? 'crédito' : 'créditos'} de revenda* adicionados à sua conta.`,
-      `💼 Saldo atual: *${event.saldo ?? qtd} créditos*.`,
+      `🪙 *+${qtd} ${qtd === 1 ? 'crédito' : 'créditos'} de revenda${planoTxt}* adicionados à sua conta (validade de 3 meses).`,
+      `💼 Saldo total atual: *${event.saldo ?? qtd} créditos*.`,
       '',
-      'Você já pode ativar seus clientes e sub-revendedores direto no seu painel!'
+      'Você já pode ativar seus clientes direto no seu painel!'
     ].join('\n');
   }
 
@@ -91,6 +139,7 @@ export function formatPaymentApprovedMessage(appName: string, event: AppPaymentW
 }
 
 export function classifyReminderStage(item: AppExpiryReminderItem): { stage: string; text: string } | null {
+  if (item.dias_restantes === null || item.dias_restantes === undefined || !item.vence_em) return null;
   const firstName = (item.nome || 'Cliente').trim().split(/\s+/)[0];
   if (item.plano === 'teste') {
     if (item.dias_restantes === 1) {
@@ -103,7 +152,6 @@ export function classifyReminderStage(item: AppExpiryReminderItem): { stage: str
           '• *P1 · Imagem:* R$ 29,90/mês',
           '• *P2 · Vídeo com animação:* R$ 49,90/mês',
           '• *P3 · Vídeo com narração:* R$ 69,90/mês',
-          '• *Revenda:* créditos a R$ 10,00 cada',
           '',
           'Responda *Assinar Quasar* para gerar seu PIX na hora!'
         ].join('\n')
@@ -115,13 +163,12 @@ export function classifyReminderStage(item: AppExpiryReminderItem): { stage: str
         text: [
           `Olá, *${firstName}*! Seu teste grátis de 3 dias no *Quasar Studio* chegou ao fim.`,
           '',
-          'Para continuar gerando seus banners sem perder nada, escolha a opção ideal:',
+          'Para continuar gerando seus banners sem perder nada, escolha seu plano:',
           '• *P1 · Imagem:* R$ 29,90/mês',
           '• *P2 · Vídeo com animação:* R$ 49,90/mês',
           '• *P3 · Vídeo com narração:* R$ 69,90/mês',
-          '• *Revenda:* créditos a R$ 10,00 cada (1 crédito = 1 cliente/mês)',
           '',
-          'Mande *Assinar Quasar* ou *Revenda Quasar* aqui para receber o PIX e ativar na hora!'
+          'Mande *Assinar Quasar* aqui para receber o PIX e ativar na hora!'
         ].join('\n')
       };
     }
@@ -131,18 +178,72 @@ export function classifyReminderStage(item: AppExpiryReminderItem): { stage: str
   // Assinante com plano pago (somente clientes diretos do dono)
   if (item.dias_restantes === 3 || item.dias_restantes === 1) {
     const quando = item.dias_restantes === 1 ? 'amanhã' : `em ${item.dias_restantes} dias`;
+    const extraRev = item.revendedor
+      ? ' Mantenha em dia para continuar comprando tokens e ativando clientes sem bloqueio.'
+      : '';
     return {
       stage: `plano_aviso_${item.dias_restantes}d`,
-      text: `Olá, *${firstName}*! Passando para avisar que seu plano do *Quasar Studio* vence ${quando} (*${formatDateBr(item.vence_em)}*). Responda *Renovar Quasar* para gerar o PIX e manter seu acesso ativo sem interrupção.`
+      text: `Olá, *${firstName}*! Passando para avisar que seu plano do *Quasar Studio* vence ${quando} (*${formatDateBr(item.vence_em)}*).${extraRev} Responda *Renovar Quasar* para gerar o PIX e manter seu acesso ativo sem interrupção.`
     };
   }
   if (item.dias_restantes <= 0 && item.dias_restantes >= -2) {
+    if (item.revendedor) {
+      return {
+        stage: 'revenda_mensalidade_vencida',
+        text: [
+          `⚠️ Olá, *${firstName}*! Sua mensalidade do *Quasar Studio* venceu em *${formatDateBr(item.vence_em)}*.`,
+          '',
+          'Conforme a Política de Uso de Revendedores, suas *vendas, compras de tokens e novos cadastros de clientes foram bloqueados automaticamente* (clientes já ativos continuam funcionando normalmente).',
+          '',
+          'Responda *Renovar Quasar* agora para gerar o PIX e destravar sua revenda na hora!'
+        ].join('\n')
+      };
+    }
     return {
       stage: 'plano_vencido',
       text: `Olá, *${firstName}*! Seu plano do *Quasar Studio* venceu em *${formatDateBr(item.vence_em)}*. Responda *Renovar Quasar* para gerar o PIX e reativar automaticamente na hora!`
     };
   }
   return null;
+}
+
+export function classifyResellerCreditAlerts(item: AppExpiryReminderItem): Array<{ stage: string; cycle: string; text: string }> {
+  if (!item.revendedor) return [];
+  const alerts: Array<{ stage: string; cycle: string; text: string }> = [];
+  const firstName = (item.nome || 'Parceiro').trim().split(/\s+/)[0];
+  const saldo = Number(item.creditos ?? 0);
+
+  if (saldo > 0 && item.creditos_valem_ate && typeof item.dias_creditos === 'number') {
+    const cycle = item.creditos_valem_ate.slice(0, 10);
+    if (item.dias_creditos === 30 || item.dias_creditos === 15 || item.dias_creditos === 7) {
+      alerts.push({
+        stage: `tokens_vencendo_${item.dias_creditos}d`,
+        cycle,
+        text: [
+          `⏳ Olá, *${firstName}*! Seus *${saldo} créditos de revenda* do *Quasar Studio* vencem em *${item.dias_creditos} dias* (*${formatDateBr(item.creditos_valem_ate)}*).`,
+          '',
+          'Lembre-se: tokens têm validade de 3 meses e não possuem devolução. Aproveite o prazo para ativar seus clientes ou responda *Comprar créditos* para fazer nova aquisição (mínimo de 10 tokens).'
+        ].join('\n')
+      });
+    } else if (item.dias_creditos <= 0 && item.dias_creditos >= -2) {
+      alerts.push({
+        stage: 'tokens_vencidos',
+        cycle,
+        text: `⚠️ Olá, *${firstName}*! A validade de 3 meses dos seus créditos de revenda no *Quasar Studio* encerrou em *${formatDateBr(item.creditos_valem_ate)}*. Para continuar ativando clientes, responda *Comprar créditos* (compra mínima de 10 tokens).`
+      });
+    }
+  }
+
+  if (saldo > 0 && saldo <= 2 && item.mensalidade_em_dia !== false) {
+    const weekBucket = new Date().toISOString().slice(0, 10);
+    alerts.push({
+      stage: 'tokens_saldo_baixo',
+      cycle: weekBucket,
+      text: `🪙 Olá, *${firstName}*! Seu saldo de revenda no *Quasar Studio* está baixo (*${saldo} ${saldo === 1 ? 'crédito restante' : 'créditos restantes'}*). Responda *Comprar créditos* para repor agora (mínimo de 10 tokens) e não perder vendas!`
+    });
+  }
+
+  return alerts;
 }
 
 export class AppReminderScheduler {
@@ -277,17 +378,30 @@ export class AppReminderScheduler {
         for (const item of items) {
           checked++;
           if (!item.fone) { skipped++; continue; }
+          let anyDispatched = false;
           const classified = classifyReminderStage(item);
-          if (!classified) { skipped++; continue; }
-          const dedupeKey = `${connector.id}:${item.id}:${item.vence_em.slice(0, 10)}:${classified.stage}`;
-          if (this.hasSent(dedupeKey)) { skipped++; continue; }
-          const ok = await this.sendToPhone({ phone: item.fone, text: classified.text });
-          if (ok) {
-            this.markSent(dedupeKey);
-            sent++;
-          } else {
-            skipped++;
+          if (classified && item.vence_em) {
+            const dedupeKey = `${connector.id}:${item.id}:${item.vence_em.slice(0, 10)}:${classified.stage}`;
+            if (!this.hasSent(dedupeKey)) {
+              const ok = await this.sendToPhone({ phone: item.fone, text: classified.text });
+              if (ok) {
+                this.markSent(dedupeKey);
+                sent++;
+                anyDispatched = true;
+              }
+            }
           }
+          for (const creditAlert of classifyResellerCreditAlerts(item)) {
+            const dedupeKey = `${connector.id}:${item.id}:${creditAlert.cycle}:${creditAlert.stage}`;
+            if (this.hasSent(dedupeKey)) continue;
+            const ok = await this.sendToPhone({ phone: item.fone, text: creditAlert.text });
+            if (ok) {
+              this.markSent(dedupeKey);
+              sent++;
+              anyDispatched = true;
+            }
+          }
+          if (!anyDispatched) skipped++;
         }
       }
       return { checked, sent, skipped };

@@ -14,7 +14,8 @@ import http from 'node:http';
 import { AppRegistry } from '../src/apps/registry.js';
 import { createQuasarStudioConnector } from '../src/apps/quasar-studio.js';
 import { AppFlowEngine } from '../src/apps/flow-engine.js';
-import { AppReminderScheduler, classifyReminderStage } from '../src/apps/reminder-scheduler.js';
+import { AppInboxManager } from '../src/apps/inbox-manager.js';
+import { AppReminderScheduler, classifyReminderStage, classifyResellerCreditAlerts } from '../src/apps/reminder-scheduler.js';
 import { appRoutes } from '../src/apps/routes.js';
 
 function tempFile(name) {
@@ -259,8 +260,12 @@ test('cliente direto escolhe plano P2 (R$ 49,90); revenda exige cadastro pelo Pe
   assert.equal(log[0].version, '1.0');
   assert.match(sent.at(-1).text, /P2 · Vídeo/);
 
-  // Escolhe crédito P2 (2) e compra 10 créditos = R$ 150,00
+  // Escolhe crédito P2 (2), tenta comprar 5 (recusa por compra mínima de 10) e depois compra 10 créditos = R$ 150,00
   await engine.handleIncomingText({ ...chat, text: '2' });
+  await engine.handleIncomingText({ ...chat, text: '5' });
+  assert.match(sent.at(-1).text, /mínima.*10/i);
+  assert.equal(mpCalls.length, 1);
+
   await engine.handleIncomingText({ ...chat, text: '10' });
   assert.equal(mpCalls[1].tipo, 'creditos');
   assert.equal(mpCalls[1].plano, 'video');
@@ -473,6 +478,226 @@ test('ja_paguei, conferir periódico e aviso_dono exclusivo para o telefone do d
     });
     const dDev2 = await rDev2.json();
     assert.equal(dDev2.repetido, true);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});
+
+test('alerta_uso_indevido avisa Pedro e parceiro; lembretes de revenda cobrem mensalidade e validade/saldo de tokens', async () => {
+  const sent = [];
+  const connector = createQuasarStudioConnector({
+    supabaseUrl: 'https://fake.supabase.co',
+    apiKey: 'chave-super-secreta',
+    fetchImpl: makeMockQuasarFetch(() => ({ data: {} }))
+  });
+  const registry = new AppRegistry([connector]);
+  const scheduler = new AppReminderScheduler({
+    enabled: false,
+    registry,
+    stateFile: tempFile('reminders-abuse.json'),
+    sendToPhone: async (m) => { sent.push(m); return true; }
+  });
+
+  // Classificadores de revendedor
+  const overdueRev = classifyReminderStage({
+    id: 'r1', nome: 'Lucas Parceiro', email: 'lucas@rev.com', fone: '85991110000',
+    plano: 'imagem', revendedor: true, vence_em: '2026-12-27T00:00:00Z', teste_videos: 0, dias_restantes: 0
+  });
+  assert.equal(overdueRev?.stage, 'revenda_mensalidade_vencida');
+  assert.match(overdueRev?.text || '', /bloqueados automaticamente/i);
+
+  const creditAlerts = classifyResellerCreditAlerts({
+    id: 'r1', nome: 'Lucas Parceiro', email: 'lucas@rev.com', fone: '85991110000',
+    plano: 'imagem', revendedor: true, vence_em: '2027-01-20T00:00:00Z', teste_videos: 0, dias_restantes: 24,
+    mensalidade_em_dia: true, creditos: 2, creditos_valem_ate: '2027-01-03T00:00:00Z', dias_creditos: 7
+  });
+  assert.deepEqual(creditAlerts.map((a) => a.stage), ['tokens_vencendo_7d', 'tokens_saldo_baixo']);
+
+  // Webhook alerta_uso_indevido notifica Pedro E o parceiro (e deduplica repetição)
+  const app = express();
+  app.use(express.json());
+  app.use(appRoutes({
+    registry,
+    scheduler,
+    autoFlowEnabled: () => true,
+    remindersEnabled: () => true,
+    ownerPhone: () => '5585991000001',
+    sendToPhone: async (m) => { sent.push(m); return true; }
+  }));
+  const srv = http.createServer(app);
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const port = srv.address().port;
+  try {
+    const payload = {
+      evento: 'alerta_uso_indevido',
+      alerta_id: 'ab-001',
+      motivo: 'auto_uso',
+      nome: 'Lucas Parceiro',
+      email: 'lucas@rev.com',
+      fone: '5585991110000',
+      detalhe: 'Tentou usar crédito na própria conta'
+    };
+    const r1 = await fetch(`http://127.0.0.1:${port}/api/apps/webhook/quasar-studio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Quasar-Crm-Key': 'chave-super-secreta' },
+      body: JSON.stringify(payload)
+    });
+    assert.equal(r1.status, 200);
+    const d1 = await r1.json();
+    assert.equal(d1.dono_avisado, true);
+    assert.equal(d1.parceiro_avisado, true);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0].phone, '5585991000001');
+    assert.match(sent[0].text, /Alerta de revenda bloqueada/i);
+    assert.equal(sent[1].phone, '5585991110000');
+    assert.match(sent[1].text, /bloqueada automaticamente/i);
+
+    const r2 = await fetch(`http://127.0.0.1:${port}/api/apps/webhook/quasar-studio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Quasar-Crm-Key': 'chave-super-secreta' },
+      body: JSON.stringify(payload)
+    });
+    assert.equal((await r2.json()).repetido, true);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});
+
+test('caixa de entrada WhatsApp no app: conversas, texto/mídia, handoff do robô, etiquetas/funil e agendamento', async () => {
+  const sent = [];
+  const bridgeSent = [];
+  const connector = createQuasarStudioConnector({
+    supabaseUrl: 'https://fake.supabase.co',
+    apiKey: 'chave-super-secreta',
+    fetchImpl: makeMockQuasarFetch(() => ({ data: { encontrado: false, ja_testou: false } }))
+  });
+  const registry = new AppRegistry([connector]);
+  const nowRef = { ms: Date.parse('2026-12-27T12:00:00Z') };
+  const inboxManager = new AppInboxManager({
+    stateFile: tempFile('inbox-state.json'),
+    now: () => nowRef.ms,
+    sendToPhone: async (m) => { sent.push(m); return true; }
+  });
+  const scheduler = new AppReminderScheduler({
+    enabled: false,
+    registry,
+    stateFile: tempFile('reminders-inbox.json'),
+    sendToPhone: async (m) => { sent.push(m); return true; }
+  });
+  const convMap = new Map([
+    ['5585998887766@s.whatsapp.net', {
+      id: '5585998887766@s.whatsapp.net',
+      name: 'Maria Lead',
+      phone: '5585998887766',
+      lastMessage: 'Quero testar o Quasar',
+      time: '12:00',
+      unread: 1,
+      messages: [{ id: 'm1', fromMe: false, text: 'Quero testar o Quasar', time: '12:00' }]
+    }]
+  ]);
+
+  // Robô respeita pausa (handoff humano)
+  const engine = new AppFlowEngine({
+    enabled: true,
+    registry,
+    stateFile: tempFile('flows-inbox.json'),
+    sendText: async (m) => { sent.push(m); return true; },
+    isBotPaused: (cid) => inboxManager.isBotPaused(cid)
+  });
+
+  const app = express();
+  app.use(express.json());
+  app.use(appRoutes({
+    registry,
+    scheduler,
+    inboxManager,
+    inboxBridge: {
+      isConnected: () => true,
+      listConversations: () => [...convMap.values()],
+      getConversation: (id) => convMap.get(id),
+      getMedia: () => null,
+      sendMessage: async (msg) => {
+        bridgeSent.push(msg);
+        return { ok: true, conversationId: msg.conversationId || '5585998887766@s.whatsapp.net' };
+      }
+    },
+    autoFlowEnabled: () => true,
+    remindersEnabled: () => true,
+    sendToPhone: async (m) => { sent.push(m); return true; }
+  }));
+
+  const srv = http.createServer(app);
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const port = srv.address().port;
+  const hdr = { 'Content-Type': 'application/json', 'X-Quasar-Crm-Key': 'chave-super-secreta' };
+  try {
+    // 1) Sem chave retorna 401
+    const unauth = await fetch(`http://127.0.0.1:${port}/api/apps/quasar-studio/inbox/conversations`);
+    assert.equal(unauth.status, 401);
+
+    // 2) Etiquetas e funil
+    const metaRes = await fetch(`http://127.0.0.1:${port}/api/apps/quasar-studio/inbox/conversations/5585998887766@s.whatsapp.net/meta`, {
+      method: 'PUT',
+      headers: hdr,
+      body: JSON.stringify({ tags: ['VIP', 'Quasar'], funnelStage: 'negociacao' })
+    });
+    assert.equal(metaRes.status, 200);
+    const listRes = await fetch(`http://127.0.0.1:${port}/api/apps/quasar-studio/inbox/conversations`, { headers: hdr });
+    const listData = await listRes.json();
+    assert.equal(listData.connected, true);
+    assert.deepEqual(listData.conversations[0].tags, ['VIP', 'Quasar']);
+    assert.equal(listData.conversations[0].funnelStage, 'negociacao');
+
+    // 3) Envio de texto + mídia pelo app pausa o robô automaticamente
+    const sendRes = await fetch(`http://127.0.0.1:${port}/api/apps/quasar-studio/inbox/send`, {
+      method: 'POST',
+      headers: hdr,
+      body: JSON.stringify({
+        conversationId: '5585998887766@s.whatsapp.net',
+        phone: '5585998887766',
+        text: 'Oi Maria, sou o Pedro!',
+        media: { kind: 'image', mimetype: 'image/png', fileName: 'banner.png', dataBase64: 'iVBORw0KGgo=' }
+      })
+    });
+    assert.equal(sendRes.status, 200);
+    assert.equal((await sendRes.json()).botPaused, true);
+    assert.equal(bridgeSent.length, 1);
+    assert.equal(bridgeSent[0].media.kind, 'image');
+
+    // Com robô pausado, mensagem do cliente NÃO dispara resposta automática
+    const botAttempt = await engine.handleIncomingText({
+      conversationId: '5585998887766@s.whatsapp.net',
+      phone: '5585998887766',
+      text: 'Quasar'
+    });
+    assert.equal(botAttempt.handled, false);
+
+    // Reativa robô
+    const resumeRes = await fetch(`http://127.0.0.1:${port}/api/apps/quasar-studio/inbox/conversations/5585998887766@s.whatsapp.net/bot`, {
+      method: 'POST',
+      headers: hdr,
+      body: JSON.stringify({ paused: false, actor: 'Pedro' })
+    });
+    assert.equal(resumeRes.status, 200);
+    assert.equal(inboxManager.isBotPaused('5585998887766@s.whatsapp.net'), false);
+
+    // 4) Agendamento de mensagem e disparo automático na hora
+    const schedRes = await fetch(`http://127.0.0.1:${port}/api/apps/quasar-studio/inbox/scheduled`, {
+      method: 'POST',
+      headers: hdr,
+      body: JSON.stringify({
+        conversationId: '5585998887766@s.whatsapp.net',
+        phone: '5585998887766',
+        text: 'Oi Maria, deu tudo certo com o banner?',
+        sendAt: '2026-12-27T12:30:00Z'
+      })
+    });
+    assert.equal(schedRes.status, 201);
+    assert.equal((await inboxManager.runDueScheduled()).sent, 0);
+    nowRef.ms = Date.parse('2026-12-27T12:31:00Z');
+    const due = await inboxManager.runDueScheduled();
+    assert.equal(due.sent, 1);
+    assert.match(sent.at(-1).text, /deu tudo certo/);
   } finally {
     await new Promise((resolve) => srv.close(resolve));
   }
