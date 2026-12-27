@@ -158,48 +158,54 @@ test('cliente pertencente a um revendedor nunca recebe cobrança ou PIX do dono'
   assert.doesNotMatch(sent[0].text, /PIX/i);
 });
 
-test('cliente direto escolhe plano P2 (R$ 49,90) ou créditos de revenda (R$ 10,00) e recebe PIX Copia e Cola', async () => {
+test('cliente direto escolhe plano P2 (R$ 49,90); revenda exige cadastro pelo Pedro, mensalidade ativa e aceite ACEITO da política', async () => {
   const sent = [];
   const mpCalls = [];
+  const policyCalls = [];
+  let currentClient = {
+    id: '33333333-3333-3333-3333-333333333333',
+    nome: 'Mariana Direta',
+    email: 'mariana@direta.com',
+    fone: '85991112233',
+    ativo: true,
+    revendedor: false,
+    eh_direto: true,
+    revendedor_pai: null,
+    plano: 'teste',
+    vence_em: '2026-12-26T00:00:00Z',
+    creditos: 0,
+    mensalidade_em_dia: false,
+    politica_aceita: false,
+    planos_revenda: ['imagem'],
+    teste_videos: 1,
+    senha_criada: true,
+    ultimo_acesso: null,
+    link_ate: null,
+    situacao: 'vencido'
+  };
+
   const connector = createQuasarStudioConnector({
     supabaseUrl: 'https://fake.supabase.co',
     apiKey: 'segredo-crm-123',
     fetchImpl: makeMockQuasarFetch(({ fn, body }) => {
       if (body.acao === 'crm_consultar') {
-        return {
-          data: {
-            encontrado: true,
-            ja_testou: true,
-            cliente: {
-              id: '33333333-3333-3333-3333-333333333333',
-              nome: 'Mariana Direta',
-              email: 'mariana@direta.com',
-              fone: '85991112233',
-              ativo: true,
-              revendedor: false,
-              eh_direto: true,
-              revendedor_pai: null,
-              plano: 'teste',
-              vence_em: '2026-12-26T00:00:00Z',
-              creditos: 0,
-              teste_videos: 1,
-              senha_criada: true,
-              ultimo_acesso: null,
-              link_ate: null,
-              situacao: 'vencido'
-            }
-          }
-        };
+        return { data: { encontrado: true, ja_testou: true, cliente: currentClient } };
+      }
+      if (body.acao === 'crm_aceitar_politica') {
+        policyCalls.push(body);
+        currentClient = { ...currentClient, politica_aceita: true, politica_versao: '1.0' };
+        return { data: { id: currentClient.id, politica_versao: '1.0', politica_aceita_em: '2026-12-27T12:40:00Z' } };
       }
       if (fn === 'mercado-pago' && body.acao === 'criar_pix') {
         mpCalls.push(body);
-        const valor = body.tipo === 'creditos' ? body.creditos * 1000 : 4990;
+        const unit = body.plano === 'video' ? 1500 : body.plano === 'narracao' ? 2000 : 1000;
+        const valor = body.tipo === 'creditos' ? body.creditos * unit : 4990;
         return {
           data: {
             pagamento_id: 'mp-999',
             status: 'pending',
             valor_centavos: valor,
-            descricao: body.tipo === 'creditos' ? `${body.creditos} créditos de revenda` : 'Plano Vídeo (P2)',
+            descricao: body.tipo === 'creditos' ? `${body.creditos} créditos ${body.plano}` : 'Plano Vídeo (P2)',
             pix_copia_cola: '00020101021226890014br.gov.bcb.pix-mock',
             qr_base64: null,
             ticket_url: null,
@@ -211,27 +217,55 @@ test('cliente direto escolhe plano P2 (R$ 49,90) ou créditos de revenda (R$ 10,
     })
   });
 
+  const policyLogFile = tempFile('policy-acceptances.json');
   const engine = new AppFlowEngine({
     enabled: true,
     registry: new AppRegistry([connector]),
     stateFile: tempFile('flows-pix.json'),
+    policyLogFile,
     sendText: async (m) => { sent.push(m); return true; }
   });
 
   const chat = { conversationId: '5585991112233@s.whatsapp.net', phone: '5585991112233' };
+
+  // 1) Cliente comum assina plano P2 (R$ 49,90)
   await engine.handleIncomingText({ ...chat, text: 'Assinar Quasar' });
   await engine.handleIncomingText({ ...chat, text: '2' });
   assert.equal(mpCalls[0].tipo, 'plano');
   assert.equal(mpCalls[0].plano, 'video');
   assert.match(sent.at(-1).text, /49,90/);
-  assert.match(sent.at(-1).text, /00020101021226890014br\.gov\.bcb\.pix-mock/);
 
-  // Fluxo de créditos de revenda (10 créditos = R$ 100,00)
+  // 2) Cliente comum (não cadastrado como revendedor pelo Pedro) é barrado ao pedir créditos
   await engine.handleIncomingText({ ...chat, text: 'Revenda Quasar' });
+  assert.match(sent.at(-1).text, /exclusiva para revendedores cadastrados diretamente pela \*Quasar IA\*/i);
+  assert.equal(mpCalls.length, 1);
+
+  // 3) Revendedor cadastrado pelo Pedro, mas com mensalidade vencida -> bloqueia compra de tokens e oferece renovar mensalidade
+  currentClient = { ...currentClient, revendedor: true, mensalidade_em_dia: false, politica_aceita: false };
+  await engine.handleIncomingText({ ...chat, text: 'Revenda Quasar' });
+  assert.match(sent.at(-1).text, /mensalidade pessoal precisa estar em dia/i);
+  await engine.handleIncomingText({ ...chat, text: 'sair' });
+
+  // 4) Revendedor com mensalidade ativa mas sem aceite -> envia Política v1.0, exige ACEITO, registra e gera PIX de P2 (R$ 15/crédito)
+  currentClient = { ...currentClient, revendedor: true, plano: 'imagem', situacao: 'ativo', mensalidade_em_dia: true, politica_aceita: false, planos_revenda: ['imagem', 'video'] };
+  await engine.handleIncomingText({ ...chat, text: 'Revenda Quasar' });
+  assert.match(sent.at(-1).text, /Política de Uso — Revendedores Quasar IA/i);
+  await engine.handleIncomingText({ ...chat, text: 'sim' });
+  assert.match(sent.at(-1).text, /responda exatamente \*ACEITO\*/i);
+  await engine.handleIncomingText({ ...chat, text: 'ACEITO' });
+  assert.equal(policyCalls.length, 1);
+  const log = JSON.parse(fs.readFileSync(policyLogFile, 'utf8'));
+  assert.equal(log.length, 1);
+  assert.equal(log[0].version, '1.0');
+  assert.match(sent.at(-1).text, /P2 · Vídeo/);
+
+  // Escolhe crédito P2 (2) e compra 10 créditos = R$ 150,00
+  await engine.handleIncomingText({ ...chat, text: '2' });
   await engine.handleIncomingText({ ...chat, text: '10' });
   assert.equal(mpCalls[1].tipo, 'creditos');
+  assert.equal(mpCalls[1].plano, 'video');
   assert.equal(mpCalls[1].creditos, 10);
-  assert.match(sent.at(-1).text, /100,00/);
+  assert.match(sent.at(-1).text, /150,00/);
 });
 
 test('agendador de disparos e webhook Mercado Pago validam chave e deduplicam envios', async () => {

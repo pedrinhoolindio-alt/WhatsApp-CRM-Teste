@@ -25,6 +25,12 @@ export type AppClientRecord = {
   plano: 'teste' | PlanCode;
   vence_em: string | null;
   creditos: number;
+  creditos_por_plano?: Record<PlanCode, number>;
+  creditos_valem_ate?: string | null;
+  planos_revenda?: PlanCode[];
+  mensalidade_em_dia?: boolean;
+  politica_aceita?: boolean;
+  politica_versao?: string | null;
   teste_videos: number;
   senha_criada: boolean;
   ultimo_acesso: string | null;
@@ -138,6 +144,7 @@ export interface AppConnector {
   lookupClient(input: { email?: string; phone?: string }): Promise<AppClientLookup>;
   sendEmailOtp(input: { name: string; email: string; phone: string }): Promise<{ enviado: boolean; expira_em: string }>;
   confirmTrial(input: { name: string; email: string; phone: string; code: string }): Promise<AppTrialConfirmed>;
+  acceptResellerPolicy(input: { clientId: string; version: string; phone: string }): Promise<{ id: string; politica_versao: string; politica_aceita_em: string }>;
   generateAccessLink(clientId: string): Promise<{ id: string; codigo_convite: string; link_acesso: string }>;
   createPix(input: {
     clientId: string;

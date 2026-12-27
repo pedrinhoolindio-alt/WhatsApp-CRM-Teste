@@ -129,6 +129,14 @@ export function createQuasarStudioConnector(options: QuasarConnectorOptions = {}
         codigo: input.code.replace(/\D/g, '')
       });
     },
+    async acceptResellerPolicy(input: { clientId: string; version: string; phone: string }) {
+      return postFunction<{ id: string; politica_versao: string; politica_aceita_em: string }>('clientes', {
+        acao: 'crm_aceitar_politica',
+        id: input.clientId,
+        versao: input.version,
+        fone: normalizeBrPhone(input.phone)
+      });
+    },
     async generateAccessLink(clientId: string) {
       return postFunction<{ id: string; codigo_convite: string; link_acesso: string }>('clientes', {
         acao: 'crm_link',

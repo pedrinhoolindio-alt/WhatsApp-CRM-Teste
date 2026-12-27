@@ -1001,6 +1001,7 @@ appFlowEngine = new AppFlowEngine({
   enabled: quasarAutoFlowEnabled,
   registry: appRegistry,
   stateFile: path.join(DATA_DIR, 'app-flows.json'),
+  policyLogFile: path.join(DATA_DIR, 'reseller-policy-acceptances.json'),
   sendText: ({ conversationId, phone, text }) => sendAutomatedWhatsAppText({ conversationId, phone, text })
 });
 
