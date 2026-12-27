@@ -11,12 +11,13 @@ O revendedor é cliente da Quasar IA e paga a própria mensalidade normalmente. 
 
 ## 3. Mensalidade e travas
 - Mensalidade ativa: compra de tokens e novas ativações liberadas.
-- Mensalidade vencida: compra de tokens e novas ativações bloqueadas automaticamente.
+- Mensalidade vencida: **bloqueio de vendas** — compra de tokens, novas ativações e novos cadastros de clientes bloqueados automaticamente até a regularização.
 - Clientes já ativos não são interrompidos no meio do período já pago.
 - Pagou a mensalidade, a compra de tokens reabre automaticamente.
 
 ## 3. Créditos por plano
 - Existem créditos por plano: P1 Imagem, P2 Vídeo e P3 Narração. Cada crédito ativa apenas o seu plano.
+- **Compra mínima de 10 tokens** por aquisição.
 - Por padrão, o revendedor tem liberado apenas o crédito P1. Créditos superiores são liberados pela Quasar IA e custam mais.
 - Upgrade de cliente é feito pagando a diferença entre créditos, sem perda do período já ativo.
 - Crédito barato não se converte em plano superior sem o pagamento da diferença no sistema.
@@ -26,7 +27,7 @@ O revendedor é cliente da Quasar IA e paga a própria mensalidade normalmente. 
 - É proibido usar crédito em benefício próprio: conta do revendedor, contas com telefone/e-mail do revendedor ou contas falsas.
 - É proibido ativar o mesmo cliente duas vezes com créditos diferentes no mesmo período.
 - Toda movimentação fica registrada em livro-caixa auditável.
-- Créditos têm validade definida no momento da compra.
+- Créditos têm **validade de 3 meses** a partir da compra, prazo generoso para o revendedor vender sem pressa.
 - **Não há devolução nem reembolso de tokens/créditos**, em nenhuma hipótese: crédito comprado é para uso dentro do prazo de validade.
 - Crédito vencido expira sem conversão em dinheiro, desconto ou novo crédito.
 - A Quasar IA avisa pelo WhatsApp antes do vencimento e pode oferecer condições para nova aquisição dentro do prazo (ex.: bônus de renovação antecipada), sempre registradas no sistema.
@@ -47,3 +48,28 @@ A Quasar IA pode atualizar esta política e os preços dos créditos, avisando p
 
 ## Mensagem de aceite no WhatsApp (modelo)
 "Olá! Para ativar sua revenda Quasar IA, confirme que leu e aceita a Política de Uso de Revendedores: mensalidade em dia habilita a compra de tokens; crédito só ativa cliente real validado; proibido usar crédito na própria conta; toda movimentação fica registrada. Responda ACEITO para continuar."
+
+## 10. Carteira de clientes
+- Os clientes ativados pertencem à base da Quasar IA. Se o revendedor sair, for bloqueado ou ficar inativo, os clientes continuam atendidos pela Quasar IA, sem transferência da carteira ao revendedor.
+- É proibido ao revendedor aliciar os clientes para produto concorrente usando dados obtidos na operação.
+
+## 11. Tokens intransferíveis
+- Token não se vende, empresta ou transfere para outro revendedor ou terceiro. Token só ativa cliente final no sistema.
+
+## 12. Preço e concorrência
+- O revendedor respeita o preço mínimo/tabela vigente da Quasar IA e não vende abaixo dela para captar cliente de outro revendedor.
+- Nenhum revendedor tem exclusividade de cidade, região ou nicho, salvo concessão expressa e escrita da Quasar IA.
+
+## 13. Pagamentos, fraude e chargeback
+- Pagamento de tokens estornado, contestado ou fraudulento cancela os créditos correspondentes e as ativações feitas com eles, sem prejuízo de outras penalidades.
+
+## 14. WhatsApp e marca
+- É proibido spam e disparo em massa fora das regras do WhatsApp. Banimento ou dano à marca por conduta do revendedor pode encerrar a revenda.
+- O uso do nome e da marca Quasar IA só é permitido nos materiais e formas aprovados. É proibido se passar pela Quasar IA ou prometer recursos inexistentes.
+
+## 15. Inatividade e níveis
+- Revendedor inativo por período prolongado, sem vendas e sem mensalidade em dia, perde o status e só retorna com novo cadastro feito pela Quasar IA.
+- Bom desempenho de vendas pode liberar tokens de planos superiores (P2/P3) e condições melhores, a critério da Quasar IA.
+
+## 16. Suporte
+- O cliente do revendedor busca primeiro o revendedor. A Quasar IA atua em problema técnico do produto e pode contatar o cliente final para suporte, upgrade e renovação.
