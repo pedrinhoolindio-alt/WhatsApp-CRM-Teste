@@ -7,7 +7,7 @@ O revendedor é cliente da Quasar IA e paga a própria mensalidade normalmente. 
 
 ## 2. Cadastro de revendedores
 - **Somente a Quasar IA (Pedro) cadastra revendedores.** Nenhum revendedor pode cadastrar, indicar com acesso ao sistema ou criar outro revendedor ou sub-revendedor.
-- Conta de revenda criada sem cadastro direto da Quasar IA é inválida e pode ser encerrada, com estorno de créditos usados indevidamente.
+- Conta de revenda criada sem cadastro direto da Quasar IA é inválida e pode ser encerrada, com cancelamento de créditos usados indevidamente.
 
 ## 3. Mensalidade e travas
 - Mensalidade ativa: compra de tokens e novas ativações liberadas.
@@ -27,6 +27,9 @@ O revendedor é cliente da Quasar IA e paga a própria mensalidade normalmente. 
 - É proibido ativar o mesmo cliente duas vezes com créditos diferentes no mesmo período.
 - Toda movimentação fica registrada em livro-caixa auditável.
 - Créditos têm validade definida no momento da compra.
+- **Não há devolução nem reembolso de tokens/créditos**, em nenhuma hipótese: crédito comprado é para uso dentro do prazo de validade.
+- Crédito vencido expira sem conversão em dinheiro, desconto ou novo crédito.
+- A Quasar IA avisa pelo WhatsApp antes do vencimento e pode oferecer condições para nova aquisição dentro do prazo (ex.: bônus de renovação antecipada), sempre registradas no sistema.
 
 ## 6. Conduta com clientes
 - O revendedor não promete recursos que o produto não tem.
@@ -34,7 +37,7 @@ O revendedor é cliente da Quasar IA e paga a própria mensalidade normalmente. 
 - O revendedor responde pelo atendimento inicial dos clientes dele; a Quasar IA pode falar com o cliente final para suporte, cobrança de upgrade e renovação quando necessário.
 
 ## 7. Uso indevido e penalidades
-Uso indevido inclui auto-uso de créditos, contas falsas, duplicidade, revenda de créditos fora do sistema e promessas enganosas. Penalidades, conforme gravidade: estorno dos créditos, suspensão de ativações, bloqueio da compra de tokens e encerramento da revenda, sem prejuízo de valores devidos.
+Uso indevido inclui auto-uso de créditos, contas falsas, duplicidade, revenda de créditos fora do sistema e promessas enganosas. Penalidades, conforme gravidade: cancelamento dos créditos, suspensão de ativações, bloqueio da compra de tokens e encerramento da revenda, sem prejuízo de valores devidos.
 
 ## 8. Dados e privacidade
 O revendedor só cadastra clientes que autorizaram o contato. Dados de clientes são usados para prestação do serviço e não podem ser vendidos ou compartilhados fora da operação.
