@@ -21,15 +21,21 @@ export type BiActivity = {
   id: string; kind: string; title?: string; doneAt: string | null; dueAt: string | null;
   assigneeId?: string | null; createdAt?: string;
 };
+import { businessSecondsBetween } from '../domain/sla-engine';
+import type { SlaSettings } from '../domain/sla-settings';
+
 export type BiMessage = { fromMe: boolean; at?: string };
+export type BiServiceEvent = { type: string; at: string; assignedTo?: string | null };
 export type BiConversation = {
   id: string; name: string; assignedTo?: string | null; status?: string; channel?: string;
   messages: BiMessage[]; preview?: boolean;
+  serviceEvents?: BiServiceEvent[]; firstReplyAt?: string | null;
 };
 export type BiData = {
   deals: BiDeal[]; activities: BiActivity[]; conversations: BiConversation[];
   stages: Array<{ id: string; label: string }>; origins: Array<{ id: string; label: string }>;
   members: Array<{ id: string; name: string }>;
+  slaSettings?: SlaSettings;
 };
 
 export type BiDimension = 'owner' | 'course' | 'origin' | 'stage' | 'channel' | 'month';
@@ -115,14 +121,24 @@ function dealDims(deal: BiDeal, at: string | null): BiRow['dims'] {
   return { owner: ownerKey(deal.ownerId), course: courseOf(deal), origin: deal.origin, stage: deal.stage, month: monthKey(at) };
 }
 
-/** Minutos entre a 1ª mensagem do cliente e a 1ª resposta da equipe depois dela. */
-export function firstResponseMinutes(messages: BiMessage[]): number | null {
-  const firstIn = messages.find(m => !m.fromMe && ms(m.at) !== null);
-  if (!firstIn) return null;
-  const tIn = ms(firstIn.at)!;
-  const reply = messages.find(m => m.fromMe && (ms(m.at) ?? -1) >= tIn);
-  if (!reply) return null;
-  return Math.max(0, (ms(reply.at)! - tIn) / 60000);
+/** Início do relógio humano: quando o atendente assumiu o ciclo atual. */
+function firstReplyCycle(c: BiConversation): { start: string; end: string; ownerId: string | null } | null {
+  const events = [...(c.serviceEvents ?? [])].filter(e => ms(e.at) !== null).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const lastQueue = [...events].reverse().find(e => e.type === 'queue_entered');
+  const claim = [...events].reverse().find(e => e.type === 'claimed' && (!lastQueue || Date.parse(e.at) >= Date.parse(lastQueue.at)));
+  const end = c.firstReplyAt;
+  if (!claim || !end || ms(end) === null || Date.parse(end) < Date.parse(claim.at)) return null;
+  return { start: claim.at, end, ownerId: claim.assignedTo ?? null };
+}
+function firstReplyMinutes(c: BiConversation): number | null {
+  const cycle = firstReplyCycle(c);
+  if (!cycle) return null;
+  return Math.max(0, (Date.parse(cycle.end) - Date.parse(cycle.start)) / 60000);
+}
+function firstReplyBusinessMinutes(c: BiConversation, settings?: SlaSettings): number | null {
+  const cycle = firstReplyCycle(c);
+  if (!cycle || !settings) return null;
+  return businessSecondsBetween(cycle.start, cycle.end, settings) / 60;
 }
 function firstInboundAt(messages: BiMessage[]): string | null {
   return messages.find(m => !m.fromMe && ms(m.at) !== null)?.at ?? null;
@@ -183,12 +199,20 @@ export const KPI_CATALOG: BiKpi[] = [
     rows: data => realConversations(data).map(c => { const at = firstInboundAt(c.messages); return { id: c.id, label: c.name, at, dims: convDims(c, at), detail: at ? `Primeira mensagem em ${dateBr(at)}` : 'Sem mensagem do cliente com data', ref: { kind: 'conversation' as const, id: c.id } }; }).filter(r => r.at)
   },
   {
-    id: 'primeira_resposta', version: 1, label: 'Tempo médio da 1ª resposta (corrido)', short: '1ª resposta',
-    description: 'Quanto a equipe demora para responder a primeira mensagem do cliente, em tempo corrido (relógio).',
-    formula: 'Média, em minutos, entre a 1ª mensagem do cliente e a 1ª mensagem da equipe depois dela, nas conversas iniciadas no período que já tiveram resposta. Tempo corrido: NÃO desconta noites, fins de semana nem horário fora do expediente.',
+    id: 'primeira_resposta', version: 2, label: 'Tempo médio da 1ª resposta (corrido)', short: '1ª resposta corrida',
+    description: 'Tempo entre o atendente assumir a conversa e enviar a primeira resposta confirmada pelo CRM, sem descontar períodos fora do expediente.',
+    formula: 'Média, em minutos corridos, entre o evento claimed do ciclo atual e firstReplyAt confirmado pelo CRM. A mensagem automática anterior ao claim não encerra o indicador.',
     source: 'conversations', unit: 'minutes', better: 'down', aggregate: 'avg', snapshot: false,
     dims: ['owner', 'channel', 'month'],
-    rows: data => realConversations(data).flatMap(c => { const at = firstInboundAt(c.messages); const min = firstResponseMinutes(c.messages); if (!at || min === null) return []; return [{ id: c.id, label: c.name, at, dims: convDims(c, at), num: min, detail: `Respondida em ${formatMinutes(min)}`, ref: { kind: 'conversation' as const, id: c.id } }]; })
+    rows: data => realConversations(data).flatMap(c => { const cycle = firstReplyCycle(c); const min = firstReplyMinutes(c); if (!cycle || min === null) return []; return [{ id: c.id, label: c.name, at: cycle.start, dims: { ...convDims(c, cycle.start), owner: ownerKey(cycle.ownerId) }, num: min, detail: `1ª resposta humana em ${formatMinutes(min)} (tempo corrido)`, ref: { kind: 'conversation' as const, id: c.id } }]; })
+  },
+  {
+    id: 'primeira_resposta_util', version: 1, label: 'Tempo médio da 1ª resposta (útil)', short: '1ª resposta útil',
+    description: 'Tempo entre o atendente assumir a conversa e enviar a primeira resposta confirmada pelo CRM, descontando noites, fins de semana e feriados conforme o expediente configurado.',
+    formula: 'Média, em minutos úteis, entre o evento claimed do ciclo atual e firstReplyAt confirmado pelo CRM, calculada pelo motor oficial de expediente (America/Fortaleza). Sem expediente configurado, conta 24x7. Registros sem marcos confiáveis não entram.',
+    source: 'conversations', unit: 'minutes', better: 'down', aggregate: 'avg', snapshot: false,
+    dims: ['owner', 'channel', 'month'],
+    rows: data => realConversations(data).flatMap(c => { const cycle = firstReplyCycle(c); const min = firstReplyBusinessMinutes(c, data.slaSettings); if (!cycle || min === null) return []; return [{ id: c.id, label: c.name, at: cycle.start, dims: { ...convDims(c, cycle.start), owner: ownerKey(cycle.ownerId) }, num: min, detail: `1ª resposta humana em ${formatMinutes(min)} (tempo útil)`, ref: { kind: 'conversation' as const, id: c.id } }]; })
   },
   {
     id: 'aguardando', version: 1, label: 'Aguardando o cliente', short: 'Aguardando',

@@ -295,7 +295,8 @@ function assignToStarter(conversationId: string, user: { id: string; name: strin
   assignments.set(conversationId, {
     ...(previous ?? {}),
     assignedTo: user.id, assignedName: user.name, assignedAt: at, status: 'in_progress',
-    statusVersion: (previous?.statusVersion ?? 0) + 1, statusChangedAt: at
+    statusVersion: (previous?.statusVersion ?? 0) + 1, statusChangedAt: at,
+    serviceEvents: [...(previous?.serviceEvents ?? []), { type: 'claimed', at, actorId: user.id, assignedTo: user.id }]
   });
   saveAssignments();  ensureDealForConversation(conversationId, user.id);
 }
@@ -1004,6 +1005,32 @@ app.use(auditRoutes({ audit: auditLog }));
 // ADR-002, seção 8A (PR 7a): horário de atendimento e limites dos alertas. Arquivo ilegível impede a partida.
 const settingsStore = new SettingsStore(path.join(DATA_DIR, 'settings.json'));
 app.use(settingsRoutes({ store: settingsStore, audit: auditLog }));
+/** Contexto mínimo para o BI calcular primeira resposta corrida/útil.
+ * Só inclui conversas com acesso completo; não expõe conteúdo, telefone ou observações.
+ * Expõe apenas o responsável histórico do evento claimed (necessário para atribuir o KPI
+ * ao atendente que iniciou o relógio), nunca o responsável atual nem outros atores.
+ * A configuração de expediente é pública para leitura autenticada; alteração segue restrita ao admin.
+ */
+app.get('/api/bi/sla-context', (req, res) => {
+  const user = currentUser(req);
+  if (!user) return res.status(401).json({ error: 'Não autenticado.' });
+  res.setHeader('Cache-Control', 'no-store');
+  const visible: Array<{ conversationId: string; serviceEvents: Array<{ type: string; at: string; assignedTo?: string | null }>; firstReplyAt: string | null }> = [];
+  for (const conversation of conversations.values()) {
+    if (conversation.id === 'demo-1' || conversationAccess.access(user, conversation) !== 'full') continue;
+    const assignment = assignments.get(conversation.id);
+    if (!assignment) continue;
+    visible.push({
+      conversationId: conversation.id,
+      serviceEvents: (assignment.serviceEvents ?? []).map(event => ({
+        type: event.type, at: event.at,
+        ...(event.type === 'claimed' ? { assignedTo: event.assignedTo ?? event.actorId ?? null } : {})
+      })),
+      firstReplyAt: assignment.firstReplyAt ?? null
+    });
+  }
+  return res.json({ settings: settingsStore.get().settings, assignments: visible });
+});
 /** Troca {nome} pelo primeiro nome do contato (CRM, agenda ou perfil do WhatsApp). Sem nome,
  * remove a variável e arruma a pontuação: "Olá, {nome}!" vira "Olá!". */
 function fillWelcome(text: string, contactName?: string) {
