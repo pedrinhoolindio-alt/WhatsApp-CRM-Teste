@@ -96,6 +96,8 @@ export function createQuasarStudioConnector(options: QuasarConnectorOptions = {}
       'ja paguei',
       'já paguei'
     ],
+    // Quasar Play é outro produto atendido no mesmo WhatsApp
+    ignoreTriggers: ['quasar play'],
     isConfigured() {
       return Boolean(baseUrl && apiKey);
     },

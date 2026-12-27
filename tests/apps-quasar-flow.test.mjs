@@ -1,7 +1,7 @@
 // Testes integrados da camada Multi-App (Quasar Studio + CRM WhatsApp + Mercado Pago):
 // - Fluxo completo de teste grátis de 3 dias + 1 vídeo narrado + validação OTP por e-mail
 // - Isolamento rigoroso de clientes pertencentes a revendedores (nunca cobra nem oferece PIX do dono)
-// - Fluxo de assinatura de planos (P1 R$ 29,90 / P2 R$ 49,90 / P3 R$ 69,90) e créditos de revenda (R$ 10,00)
+// - Fluxo de assinatura de planos (P1 R$ 29,90 / P2 R$ 49,90 / P3 R$ 69,90) e créditos de revenda (P1 R$ 10 / P2 R$ 15 / P3 R$ 25, sempre lidos do Studio)
 // - Webhook servidor ↔ servidor com autenticação X-Quasar-Crm-Key e idempotência
 // - Agendador de disparos automáticos com deduplicação
 import { test } from 'node:test';
@@ -163,6 +163,7 @@ test('cliente direto escolhe plano P2 (R$ 49,90); revenda exige cadastro pelo Pe
   const sent = [];
   const mpCalls = [];
   const policyCalls = [];
+  let catalogo = { precos_creditos_centavos: { imagem: 1000, video: 1500, narracao: 2500 }, creditos_minimo_compra: 10, creditos_validade_dias: 90 };
   let currentClient = {
     id: '33333333-3333-3333-3333-333333333333',
     nome: 'Mariana Direta',
@@ -192,6 +193,7 @@ test('cliente direto escolhe plano P2 (R$ 49,90); revenda exige cadastro pelo Pe
       if (body.acao === 'crm_consultar') {
         return { data: { encontrado: true, ja_testou: true, cliente: currentClient } };
       }
+      if (body.acao === 'crm_catalogo') return { data: catalogo };
       if (body.acao === 'crm_aceitar_politica') {
         policyCalls.push(body);
         currentClient = { ...currentClient, politica_aceita: true, politica_versao: '1.0' };
@@ -199,7 +201,7 @@ test('cliente direto escolhe plano P2 (R$ 49,90); revenda exige cadastro pelo Pe
       }
       if (fn === 'mercado-pago' && body.acao === 'criar_pix') {
         mpCalls.push(body);
-        const unit = body.plano === 'video' ? 1500 : body.plano === 'narracao' ? 2000 : 1000;
+        const unit = body.plano === 'video' ? 1500 : body.plano === 'narracao' ? 2500 : 1000;
         const valor = body.tipo === 'creditos' ? body.creditos * unit : 4990;
         return {
           data: {
@@ -253,6 +255,7 @@ test('cliente direto escolhe plano P2 (R$ 49,90); revenda exige cadastro pelo Pe
   assert.match(sent.at(-1).text, /Política de Uso — Revendedores Quasar IA/i);
   await engine.handleIncomingText({ ...chat, text: 'sim' });
   assert.match(sent.at(-1).text, /responda exatamente \*ACEITO\*/i);
+  assert.match(sent.at(-2).text, /mínima de 10 tokens.*validade de 90 dias.*sem devolução nem reembolso/i);
   await engine.handleIncomingText({ ...chat, text: 'ACEITO' });
   assert.equal(policyCalls.length, 1);
   const log = JSON.parse(fs.readFileSync(policyLogFile, 'utf8'));
@@ -271,6 +274,64 @@ test('cliente direto escolhe plano P2 (R$ 49,90); revenda exige cadastro pelo Pe
   assert.equal(mpCalls[1].plano, 'video');
   assert.equal(mpCalls[1].creditos, 10);
   assert.match(sent.at(-1).text, /150,00/);
+
+  // 5) O preço vem do Studio na hora: P3 liberado aparece a R$ 25; sem preço no Studio, o crédito não é oferecido
+  currentClient = { ...currentClient, planos_revenda: ['imagem', 'narracao'] };
+  await engine.handleIncomingText({ ...chat, text: 'Créditos Quasar' });
+  assert.match(sent.at(-1).text, /P1 · Imagem\* — \*R\$\s10,00/);
+  assert.match(sent.at(-1).text, /P3 · Narração\* — \*R\$\s25,00/);
+  assert.doesNotMatch(sent.at(-1).text, /P2/);
+  await engine.handleIncomingText({ ...chat, text: '2' });
+  assert.match(sent.at(-1).text, /P3 · Narração/, 'plano não liberado repete o menu');
+  await engine.handleIncomingText({ ...chat, text: 'sair' });
+  assert.doesNotMatch(sent.at(-1).text, /chamei um atendente/i, 'sair não promete atendente');
+  catalogo = { precos_creditos_centavos: null };
+  await engine.handleIncomingText({ ...chat, text: 'Créditos Quasar' });
+  assert.match(sent.at(-1).text, /ainda não está aberta/i);
+  assert.equal(mpCalls.length, 2);
+});
+
+test('"já paguei" de quem não é cliente direto do Studio, ou sem cobrança, fica quieto; Quasar Play é outro assunto', async () => {
+  const sent = [];
+  let consulta = { encontrado: false, ja_testou: false };
+  let situacao = 'nenhuma';
+  let fora = false;
+  const connector = createQuasarStudioConnector({
+    supabaseUrl: 'https://fake.supabase.co',
+    apiKey: 'segredo-crm-123',
+    fetchImpl: makeMockQuasarFetch(({ body }) => {
+      if (fora) return { status: 500, data: {} };
+      if (body.acao === 'ja_paguei') return { data: { situacao } };
+      return { data: consulta };
+    })
+  });
+  const engine = new AppFlowEngine({
+    enabled: true,
+    registry: new AppRegistry([connector]),
+    stateFile: tempFile('flows-quieto.json'),
+    sendText: async (m) => { sent.push(m); return true; }
+  });
+  const dizer = async (text) => (await engine.handleIncomingText({ conversationId: '5585990001111@s.whatsapp.net', phone: '5585990001111', text })).handled;
+  const cliente = { id: 'c1', nome: 'Ana', eh_direto: true, ativo: true, plano: 'imagem', vence_em: null, situacao: 'ativo', teste_videos: 0, creditos: 0 };
+
+  assert.equal(await dizer('Já paguei'), false);
+  assert.equal(await dizer('Oi, já paguei a mensalidade ontem'), false);
+  consulta = { encontrado: true, ja_testou: true, cliente: { ...cliente, eh_direto: false } };
+  assert.equal(await dizer('Já paguei'), false);
+  consulta = { encontrado: true, ja_testou: true, cliente };
+  assert.equal(await dizer('Já paguei'), false);
+  fora = true;
+  assert.equal(await dizer('Já paguei'), false);
+  fora = false;
+  for (const text of ['Quero renovar o Quasar Play', 'já paguei o Quasar Play']) assert.equal(await dizer(text), false);
+  assert.equal(sent.length, 0);
+
+  situacao = 'aberta';
+  assert.equal(await dizer('Já paguei'), true);
+  assert.match(sent.at(-1).text, /ainda aparece pendente/i);
+  situacao = 'nenhuma';
+  assert.equal(await dizer('Já paguei o Quasar Studio'), true);
+  assert.match(sent.at(-1).text, /Não encontrei nenhuma cobrança/i);
 });
 
 test('agendador de disparos e webhook Mercado Pago validam chave e deduplicam envios', async () => {
@@ -436,6 +497,8 @@ test('ja_paguei, conferir periódico e aviso_dono exclusivo para o telefone do d
 
   // 3) aviso_dono vai SOMENTE para o dono (QUASAR_OWNER_PHONE), nunca para o fone do cliente,
   // e usa chave evento+motivo+pagamento_id (não colide com pagamento_aprovado do mesmo pagamento_id)
+  let donoFone = '5585991000001';
+  let whatsappFora = false;
   const app = express();
   app.use(express.json());
   app.use(appRoutes({
@@ -443,8 +506,8 @@ test('ja_paguei, conferir periódico e aviso_dono exclusivo para o telefone do d
     scheduler,
     autoFlowEnabled: () => true,
     remindersEnabled: () => true,
-    ownerPhone: () => '5585991000001',
-    sendToPhone: async (m) => { sent.push(m); return true; }
+    ownerPhone: () => donoFone,
+    sendToPhone: async (m) => { if (whatsappFora) return false; sent.push(m); return true; }
   }));
   const srv = http.createServer(app);
   await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
@@ -458,6 +521,22 @@ test('ja_paguei, conferir periódico e aviso_dono exclusivo para o telefone do d
     });
     assert.equal(rAprov.status, 200);
     assert.equal(sent.at(-1).phone, '85997776655');
+
+    // Aviso ao dono que não sai (sem telefone dele ou WhatsApp fora) responde ok: false, para o Studio tentar de novo
+    const avisoSemSair = { evento: 'aviso_dono', motivo: 'valor_diferente', pagamento_id: 'mp-777', nome: 'Roberto', valor_centavos: 100 };
+    const avisar = async () => (await fetch(`http://127.0.0.1:${port}/api/apps/webhook/quasar-studio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Quasar-Crm-Key': 'chave-super-secreta' },
+      body: JSON.stringify(avisoSemSair)
+    })).json();
+    donoFone = '';
+    assert.equal((await avisar()).ok, false);
+    donoFone = '5585991000001';
+    whatsappFora = true;
+    assert.equal((await avisar()).ok, false);
+    whatsappFora = false;
+    assert.equal((await avisar()).ok, true);
+    assert.equal(sent.at(-1).phone, '5585991000001');
 
     // Depois: devolucao (aviso_dono) do MESMO mp-888 vai SOMENTE para o dono
     const rDev = await fetch(`http://127.0.0.1:${port}/api/apps/webhook/quasar-studio`, {
@@ -512,6 +591,15 @@ test('alerta_uso_indevido avisa Pedro e parceiro; lembretes de revenda cobrem me
     mensalidade_em_dia: true, creditos: 2, creditos_valem_ate: '2027-01-03T00:00:00Z', dias_creditos: 7
   });
   assert.deepEqual(creditAlerts.map((a) => a.stage), ['tokens_vencendo_7d', 'tokens_saldo_baixo']);
+  assert.equal(creditAlerts[1].cycle, '2027-01-03', 'saldo baixo avisa uma vez por compra, não todo dia');
+
+  // Dois lotes: avisa só o que vence primeiro. Lote vencido avisa mesmo com saldo zerado
+  const base = { id: 'r1', nome: 'Lucas', email: 'l@r.com', fone: '85991110000', plano: 'imagem', revendedor: true, vence_em: null, teste_videos: 0, dias_restantes: null, mensalidade_em_dia: true };
+  const [lote] = classifyResellerCreditAlerts({ ...base, creditos: 25, creditos_vencendo: 5, creditos_valem_ate: '2027-01-03T12:00:00Z', dias_creditos: 7 });
+  assert.match(lote.text, /\*5\* vencem em \*7 dias\*/);
+  const vencidos = classifyResellerCreditAlerts({ ...base, creditos: 0, creditos_valem_ate: null, dias_creditos: null, creditos_vencidos: 8, creditos_vencidos_em: '2026-12-26T12:00:00Z' });
+  assert.deepEqual(vencidos.map((a) => a.stage), ['tokens_vencidos']);
+  assert.match(vencidos[0].text, /\*8\* dos seus créditos/);
 
   // Webhook alerta_uso_indevido notifica Pedro E o parceiro (e deduplica repetição)
   const app = express();

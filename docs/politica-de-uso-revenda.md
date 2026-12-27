@@ -27,7 +27,7 @@ O revendedor é cliente da Quasar IA e paga a própria mensalidade normalmente. 
 - É proibido usar crédito em benefício próprio: conta do revendedor, contas com telefone/e-mail do revendedor ou contas falsas.
 - É proibido ativar o mesmo cliente duas vezes com créditos diferentes no mesmo período.
 - Toda movimentação fica registrada em livro-caixa auditável.
-- Créditos têm **validade de 3 meses** a partir da compra, prazo generoso para o revendedor vender sem pressa.
+- Créditos têm **validade de 90 dias** a partir da compra, contada em cada compra, prazo generoso para o revendedor vender sem pressa.
 - **Não há devolução nem reembolso de tokens/créditos**, em nenhuma hipótese: crédito comprado é para uso dentro do prazo de validade.
 - Crédito vencido expira sem conversão em dinheiro, desconto ou novo crédito.
 - A Quasar IA avisa pelo WhatsApp antes do vencimento e pode oferecer condições para nova aquisição dentro do prazo (ex.: bônus de renovação antecipada), sempre registradas no sistema.

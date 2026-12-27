@@ -46,7 +46,7 @@ const ABUSE_ALERT_LABELS: Record<string, string> = {
   duplicado: 'Tentativa de ativar cliente duplicado já ativo no período',
   so_dono_revenda: 'Tentativa de cadastrar sub-revendedor sem permissão',
   plano_nao_liberado: 'Tentativa de ativar plano não liberado para a revenda',
-  credito_vencido: 'Tentativa de usar créditos vencidos (validade de 3 meses encerrada)',
+  credito_vencido: 'Tentativa de usar créditos vencidos (validade de 90 dias encerrada)',
   mensalidade_vencida: 'Tentativa de vender/cadastrar cliente com mensalidade própria vencida'
 };
 
@@ -119,7 +119,7 @@ export function formatPaymentApprovedMessage(appName: string, event: AppPaymentW
       `✅ *Pagamento confirmado — ${appName}!*`,
       '',
       `Olá, *${event.nome}*! Recebemos seu PIX de *${formatMoneyBr(event.valor_centavos)}*.`,
-      `🪙 *+${qtd} ${qtd === 1 ? 'crédito' : 'créditos'} de revenda${planoTxt}* adicionados à sua conta (validade de 3 meses).`,
+      `🪙 *+${qtd} ${qtd === 1 ? 'crédito' : 'créditos'} de revenda${planoTxt}* adicionados à sua conta (validade de 90 dias).`,
       `💼 Saldo total atual: *${event.saldo ?? qtd} créditos*.`,
       '',
       'Você já pode ativar seus clientes direto no seu painel!'
@@ -215,31 +215,37 @@ export function classifyResellerCreditAlerts(item: AppExpiryReminderItem): Array
 
   if (saldo > 0 && item.creditos_valem_ate && typeof item.dias_creditos === 'number') {
     const cycle = item.creditos_valem_ate.slice(0, 10);
+    // Cada compra tem a própria validade: avisa só os créditos que vencem primeiro
+    const vencendo = Number(item.creditos_vencendo ?? saldo);
     if (item.dias_creditos === 30 || item.dias_creditos === 15 || item.dias_creditos === 7) {
       alerts.push({
         stage: `tokens_vencendo_${item.dias_creditos}d`,
         cycle,
         text: [
-          `⏳ Olá, *${firstName}*! Seus *${saldo} créditos de revenda* do *Quasar Studio* vencem em *${item.dias_creditos} dias* (*${formatDateBr(item.creditos_valem_ate)}*).`,
+          `⏳ Olá, *${firstName}*! Dos seus créditos de revenda do *Quasar Studio*, *${vencendo}* vencem em *${item.dias_creditos} dias* (*${formatDateBr(item.creditos_valem_ate)}*).`,
           '',
-          'Lembre-se: tokens têm validade de 3 meses e não possuem devolução. Aproveite o prazo para ativar seus clientes ou responda *Comprar créditos* para fazer nova aquisição (mínimo de 10 tokens).'
+          'Lembre-se: tokens têm validade de 90 dias e não possuem devolução. Aproveite o prazo para ativar seus clientes ou responda *Créditos Quasar* para fazer nova aquisição (mínimo de 10 tokens).'
         ].join('\n')
-      });
-    } else if (item.dias_creditos <= 0 && item.dias_creditos >= -2) {
-      alerts.push({
-        stage: 'tokens_vencidos',
-        cycle,
-        text: `⚠️ Olá, *${firstName}*! A validade de 3 meses dos seus créditos de revenda no *Quasar Studio* encerrou em *${formatDateBr(item.creditos_valem_ate)}*. Para continuar ativando clientes, responda *Comprar créditos* (compra mínima de 10 tokens).`
       });
     }
   }
 
+  const vencidos = Number(item.creditos_vencidos ?? 0);
+  if (vencidos > 0 && item.creditos_vencidos_em) {
+    alerts.push({
+      stage: 'tokens_vencidos',
+      cycle: item.creditos_vencidos_em.slice(0, 10),
+      text: `⚠️ Olá, *${firstName}*! *${vencidos}* dos seus créditos de revenda no *Quasar Studio* venceram em *${formatDateBr(item.creditos_vencidos_em)}* (validade de 90 dias).${saldo > 0 ? ` Você ainda tem *${saldo}* válidos.` : ' Para continuar ativando clientes, responda *Créditos Quasar* (compra mínima de 10 tokens).'}`
+    });
+  }
+
   if (saldo > 0 && saldo <= 2 && item.mensalidade_em_dia !== false) {
-    const weekBucket = new Date().toISOString().slice(0, 10);
+    // Uma vez por compra: sem isso, o mesmo aviso sairia todo dia enquanto o saldo estivesse baixo
+    const lote = (item.creditos_valem_ate ?? '').slice(0, 10);
     alerts.push({
       stage: 'tokens_saldo_baixo',
-      cycle: weekBucket,
-      text: `🪙 Olá, *${firstName}*! Seu saldo de revenda no *Quasar Studio* está baixo (*${saldo} ${saldo === 1 ? 'crédito restante' : 'créditos restantes'}*). Responda *Comprar créditos* para repor agora (mínimo de 10 tokens) e não perder vendas!`
+      cycle: lote,
+      text: `🪙 Olá, *${firstName}*! Seu saldo de revenda no *Quasar Studio* está baixo (*${saldo} ${saldo === 1 ? 'crédito restante' : 'créditos restantes'}*). Responda *Créditos Quasar* para repor agora (mínimo de 10 tokens) e não perder vendas!`
     });
   }
 

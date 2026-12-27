@@ -8,7 +8,11 @@ export type AppCatalog = {
   teste_dias: number;
   teste_narrados: number;
   precos: Record<string, Record<string, number>>;
-  preco_credito_centavos: number;
+  preco_credito_centavos: number | null;
+  // Preço de cada crédito por plano. Sem preço no Studio, aquele crédito não é vendido.
+  precos_creditos_centavos?: Partial<Record<PlanCode, number>> | null;
+  creditos_minimo_compra?: number;
+  creditos_validade_dias?: number;
   pacotes_creditos: Array<{ creditos: number; centavos: number }>;
   creditos_por_mes: Record<string, number>;
 };
@@ -78,8 +82,13 @@ export type AppExpiryReminderItem = {
   mensalidade_em_dia?: boolean;
   creditos?: number;
   creditos_por_plano?: Record<PlanCode, number>;
+  // Validade do lote que vence primeiro e quantos créditos vencem nele
   creditos_valem_ate?: string | null;
+  creditos_vencendo?: number;
   dias_creditos?: number | null;
+  // Créditos que venceram nos últimos 3 dias
+  creditos_vencidos?: number;
+  creditos_vencidos_em?: string | null;
 };
 
 export type AppPaymentApprovedPayload = {
@@ -155,6 +164,8 @@ export interface AppConnector {
   readonly id: string;
   readonly name: string;
   readonly triggers: readonly string[];
+  /** Assuntos de outro produto com nome parecido: mensagem que fala deles não abre este fluxo. */
+  readonly ignoreTriggers?: readonly string[];
   isConfigured(): boolean;
   verifyWebhookKey(received: string): boolean;
   getCatalog(): Promise<AppCatalog>;

@@ -136,7 +136,8 @@ export function appRoutes({
         enviado = await sendToPhone({ phone: destinoDono, text });
       }
       if (enviado) scheduler.markSent(dedupeKey);
-      return res.json({ ok: true, whatsapp_enviado: enviado });
+      // O Studio só repete o aviso se ouvir que não deu. Sem telefone do dono ou com o WhatsApp fora, ok precisa ser false.
+      return res.json({ ok: enviado, whatsapp_enviado: enviado });
     }
 
     const pag = body as AppPaymentWebhookPayload;

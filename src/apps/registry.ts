@@ -35,6 +35,8 @@ export class AppRegistry {
     if (!normalized) return undefined;
     for (const connector of this.connectors.values()) {
       if (!connector.isConfigured()) continue;
+      const ignored = (connector.ignoreTriggers ?? []).some((word) => normalized.includes(normalizeTriggerText(word)));
+      if (ignored && !normalized.includes(normalizeTriggerText(connector.name))) continue;
       for (const trigger of connector.triggers) {
         if (normalized.includes(normalizeTriggerText(trigger))) return connector;
       }
