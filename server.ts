@@ -68,8 +68,9 @@ import { createLiveCopilot } from './src/ai/live.js';
 import { AppRegistry } from './src/apps/registry.js';
 import { createQuasarStudioConnector } from './src/apps/quasar-studio.js';
 import { AppFlowEngine } from './src/apps/flow-engine.js';
+import { AppInboxManager } from './src/apps/inbox-manager.js';
 import { AppReminderScheduler } from './src/apps/reminder-scheduler.js';
-import { appRoutes } from './src/apps/routes.js';
+import { appRoutes, type InboxMediaUpload } from './src/apps/routes.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
 // usuário do serviço: arquivos 0600 e pastas 0700.
@@ -152,7 +153,13 @@ app.post('/api/auth/change-password', (req, res) => { if (AUTH_DISABLED) return 
 app.get('/api/auth/me', (req, res, next) => AUTH_DISABLED ? res.json({ user: PREVIEW_USER }) : whoAmI(req, res));
 app.post('/api/users', requireAuth, createUser);
 app.use('/api', (req, res, next) => {
-  if (req.path === '/health' || req.path === '/health/ready' || req.path.startsWith('/auth/') || req.path.startsWith('/apps/webhook/')) return next();
+  if (
+    req.path === '/health'
+    || req.path === '/health/ready'
+    || req.path.startsWith('/auth/')
+    || req.path.startsWith('/apps/webhook/')
+    || /^\/apps\/[^/]+\/inbox(\/|$)/.test(req.path)
+  ) return next();
   return requireAuth(req, res, next);
 });
 
@@ -997,15 +1004,121 @@ async function sendAutomatedWhatsAppText(input: { conversationId?: string; phone
   }
 }
 
+const appInboxManager = new AppInboxManager({
+  stateFile: path.join(DATA_DIR, 'app-inbox-state.json'),
+  sendToPhone: ({ conversationId, phone, text }) => sendAutomatedWhatsAppText({ conversationId, phone, text })
+});
+appInboxManager.start();
+
+async function sendInboxMessage(input: {
+  conversationId?: string;
+  phone?: string;
+  text?: string;
+  media?: InboxMediaUpload;
+}): Promise<{ ok: boolean; conversationId?: string; error?: string }> {
+  if (!sock || !isConnected) {
+    return { ok: false, error: 'WhatsApp não está conectado no servidor agora.' };
+  }
+  const existingConv = input.conversationId ? conversations.get(input.conversationId) : undefined;
+  const rawPhone = String(input.phone || existingConv?.phone || '').replace(/\D/g, '');
+  const fullDigits = rawPhone.length >= 10 && rawPhone.length <= 11 ? `55${rawPhone}` : rawPhone;
+  let recipientJid = '';
+  if (input.conversationId && /@(s\.whatsapp\.net|lid)$/.test(input.conversationId)) {
+    recipientJid = input.conversationId;
+  } else if (fullDigits.length >= 10 && fullDigits.length <= 15) {
+    recipientJid = (await resolveRecipientJidFromPhone(fullDigits)) || `${fullDigits}@s.whatsapp.net`;
+  }
+  if (!recipientJid) {
+    return { ok: false, error: 'Número de WhatsApp inválido.' };
+  }
+  try {
+    let sent;
+    let previewText = input.text || '';
+    if (input.media?.dataBase64) {
+      const buf = Buffer.from(input.media.dataBase64, 'base64');
+      if (buf.length > 12 * 1024 * 1024) {
+        return { ok: false, error: 'Anexo excede o limite de 12 MB.' };
+      }
+      const caption = input.text || undefined;
+      if (input.media.kind === 'image') {
+        sent = await sock.sendMessage(recipientJid, { image: buf, mimetype: input.media.mimetype || 'image/jpeg', caption });
+        previewText = caption || '[Imagem]';
+      } else if (input.media.kind === 'video') {
+        sent = await sock.sendMessage(recipientJid, { video: buf, mimetype: input.media.mimetype || 'video/mp4', caption });
+        previewText = caption || '[Vídeo]';
+      } else if (input.media.kind === 'audio') {
+        sent = await sock.sendMessage(recipientJid, { audio: buf, mimetype: input.media.mimetype || 'audio/ogg', ptt: false });
+        previewText = '[Áudio]';
+      } else {
+        sent = await sock.sendMessage(recipientJid, {
+          document: buf,
+          mimetype: input.media.mimetype || 'application/octet-stream',
+          fileName: path.basename(input.media.fileName || 'arquivo'),
+          caption
+        });
+        previewText = caption || `[Documento: ${path.basename(input.media.fileName || 'arquivo')}]`;
+      }
+    } else {
+      sent = await sock.sendMessage(recipientJid, { text: input.text || '' });
+    }
+    if (sent) cacheMessageForRetry(sent);
+    const convId = existingConv?.id || recipientJid;
+    const nowIso = new Date().toISOString();
+    const timeStr = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Fortaleza' });
+    const conv = conversations.get(convId) ?? {
+      id: convId,
+      name: fullDigits || convId,
+      phone: fullDigits || '',
+      lastMessage: previewText,
+      time: timeStr,
+      unread: 0,
+      messages: []
+    };
+    const msgId = sent?.key?.id || `app-${Date.now()}`;
+    if (!conv.messages.some((m) => m.id === msgId)) {
+      conv.messages.push({
+        id: msgId,
+        fromMe: true,
+        text: previewText,
+        time: timeStr,
+        at: nowIso,
+        deliveryStatus: 'sent'
+      });
+    }
+    conv.lastMessage = previewText;
+    conv.time = timeStr;
+    conv.unread = 0;
+    conversations.set(convId, conv);
+    emitConversationHistory();
+    return { ok: true, conversationId: convId };
+  } catch (err) {
+    console.error('[CRM][inbox] Falha ao enviar mensagem pelo painel:', publicErrorMessage(err, 'erro de envio'));
+    return { ok: false, error: publicErrorMessage(err, 'Não foi possível enviar agora.') };
+  }
+}
+
 appFlowEngine = new AppFlowEngine({
   enabled: quasarAutoFlowEnabled,
   registry: appRegistry,
   stateFile: path.join(DATA_DIR, 'app-flows.json'),
-  sendText: ({ conversationId, phone, text }) => sendAutomatedWhatsAppText({ conversationId, phone, text })
+  policyLogFile: path.join(DATA_DIR, 'reseller-policy-acceptances.json'),
+  sendText: ({ conversationId, phone, text }) => sendAutomatedWhatsAppText({ conversationId, phone, text }),
+  isBotPaused: (conversationId) => appInboxManager.isBotPaused(conversationId),
+  onHumanHandoff: async ({ conversationId, phone, reason }) => {
+    appInboxManager.setBotPaused(conversationId, true, 'cliente', reason);
+    const owner = (process.env.QUASAR_OWNER_PHONE ?? '').replace(/\D/g, '');
+    if (owner && owner !== phone.replace(/\D/g, '')) {
+      await sendAutomatedWhatsAppText({
+        phone: owner,
+        text: `🙋 *Atendimento humano solicitado — Quasar Studio*\nUm contato pediu para falar com atendente e o robô foi pausado nessa conversa.\nAbra a aba *WhatsApp* no painel admin para responder.`
+      });
+    }
+  }
 });
 
 const appReminderScheduler = new AppReminderScheduler({
   enabled: quasarRemindersEnabled,
+  reconcileEnabled: quasarAutoFlowEnabled || quasarRemindersEnabled,
   registry: appRegistry,
   stateFile: path.join(DATA_DIR, 'app-reminders.json'),
   sendToPhone: ({ phone, text }) => sendAutomatedWhatsAppText({ phone, text })
@@ -1015,8 +1128,21 @@ appReminderScheduler.start();
 app.use(appRoutes({
   registry: appRegistry,
   scheduler: appReminderScheduler,
+  inboxManager: appInboxManager,
+  inboxBridge: {
+    isConnected: () => isConnected,
+    listConversations: () => [...conversations.values()].filter((c) => c.id !== 'demo-1'),
+    getConversation: (id) => conversations.get(id),
+    getMedia: (mediaId) => {
+      const attachment = mediaFiles.get(mediaId);
+      if (!attachment) return null;
+      return { attachment, filePath: path.join(MEDIA_DIR, path.basename(attachment.storageName)) };
+    },
+    sendMessage: sendInboxMessage
+  },
   autoFlowEnabled: () => quasarAutoFlowEnabled,
   remindersEnabled: () => quasarRemindersEnabled,
+  ownerPhone: () => (process.env.QUASAR_OWNER_PHONE ?? '').trim(),
   sendToPhone: ({ phone, text }) => sendAutomatedWhatsAppText({ phone, text })
 }));
 

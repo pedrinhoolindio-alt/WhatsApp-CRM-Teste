@@ -92,8 +92,12 @@ export function createQuasarStudioConnector(options: QuasarConnectorOptions = {}
       'renovar quasar',
       'revenda quasar',
       'creditos quasar',
-      'créditos quasar'
+      'créditos quasar',
+      'ja paguei',
+      'já paguei'
     ],
+    // Quasar Play é outro produto atendido no mesmo WhatsApp
+    ignoreTriggers: ['quasar play'],
     isConfigured() {
       return Boolean(baseUrl && apiKey);
     },
@@ -127,6 +131,14 @@ export function createQuasarStudioConnector(options: QuasarConnectorOptions = {}
         codigo: input.code.replace(/\D/g, '')
       });
     },
+    async acceptResellerPolicy(input: { clientId: string; version: string; phone: string }) {
+      return postFunction<{ id: string; politica_versao: string; politica_aceita_em: string }>('clientes', {
+        acao: 'crm_aceitar_politica',
+        id: input.clientId,
+        versao: input.version,
+        fone: normalizeBrPhone(input.phone)
+      });
+    },
     async generateAccessLink(clientId: string) {
       return postFunction<{ id: string; codigo_convite: string; link_acesso: string }>('clientes', {
         acao: 'crm_link',
@@ -147,6 +159,25 @@ export function createQuasarStudioConnector(options: QuasarConnectorOptions = {}
         plano: input.plan,
         meses: input.months,
         creditos: input.credits
+      });
+    },
+    async checkAlreadyPaid(clientId: string) {
+      return postFunction<{
+        situacao: 'aberta' | 'paga' | 'vencida' | 'cancelada' | 'conferir' | 'nenhuma';
+        tipo?: 'plano' | 'creditos';
+        plano?: PlanCode;
+        meses?: number;
+        creditos?: number;
+        vence_em?: string | null;
+        expira_em?: string | null;
+      }>('mercado-pago', {
+        acao: 'ja_paguei',
+        cliente_id: clientId
+      });
+    },
+    async reconcilePayments() {
+      return postFunction<{ ok: boolean; falhas: number; avisos: number }>('mercado-pago', {
+        acao: 'conferir'
       });
     },
     async listExpiryReminders(): Promise<AppExpiryReminderItem[]> {

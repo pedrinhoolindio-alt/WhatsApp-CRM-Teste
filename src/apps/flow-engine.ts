@@ -1,11 +1,16 @@
 // Motor conversacional Multi-App no WhatsApp:
 // Conduz automaticamente pedido de teste (3 dias + 1 vídeo narrado) com validação de WhatsApp real + OTP de e-mail,
-// assinatura de planos (P1 R$ 29,90 / P2 R$ 49,90 / P3 R$ 69,90), compra de créditos de revenda (R$ 10,00) via PIX
-// e geração de novo link — respeitando rigorosamente o isolamento de clientes de revendedores.
+// assinatura de planos (P1 R$ 29,90 / P2 R$ 49,90 / P3 R$ 69,90), compra de créditos de revenda por plano (P1/P2/P3)
+// com aceite obrigatório da Política de Uso v1.0 (ACEITO), trava de mensalidade ativa e bloqueio de clientes de revendedores.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AppRegistry } from './registry.js';
-import { AppConnectorError, type AppPixCharge, type PlanCode } from './types.js';
+import { AppConnectorError, type AppCatalog, type AppClientRecord, type AppPixCharge, type PlanCode } from './types.js';
+
+export const RESELLER_POLICY_VERSION = '1.0';
+// Usados só se o catálogo do Studio não informar; quem recusa de verdade é o banco do Studio.
+export const MIN_CREDIT_PURCHASE = 10;
+export const CREDIT_VALIDITY_DAYS = 90;
 
 export type FlowStep =
   | 'pedir_nome'
@@ -13,6 +18,8 @@ export type FlowStep =
   | 'pedir_otp'
   | 'menu_cliente'
   | 'escolher_plano'
+  | 'aceitar_politica_revenda'
+  | 'escolher_plano_credito'
   | 'escolher_creditos';
 
 export type FlowSession = {
@@ -24,6 +31,22 @@ export type FlowSession = {
   email?: string;
   clientId?: string;
   clientName?: string;
+  allowedResellerPlans?: PlanCode[];
+  selectedCreditPlan?: PlanCode;
+  creditOffer?: CreditOffer;
+  isReseller?: boolean;
+  mensalidadeEmDia?: boolean;
+  politicaAceita?: boolean;
+};
+
+export type ResellerPolicyAcceptanceRecord = {
+  appId: string;
+  clientId: string;
+  clientName: string;
+  phone: string;
+  conversationId: string;
+  version: string;
+  acceptedAt: string;
 };
 
 export type SendTextFn = (input: { conversationId: string; phone: string; text: string }) => Promise<boolean>;
@@ -32,13 +55,49 @@ export type AppFlowEngineDeps = {
   enabled: boolean;
   registry: AppRegistry;
   stateFile: string;
+  policyLogFile?: string;
   sendText: SendTextFn;
+  isBotPaused?: (conversationId: string) => boolean;
+  onHumanHandoff?: (info: { conversationId: string; phone: string; reason: string }) => void | Promise<void>;
   sessionTtlMs?: number;
   now?: () => number;
 };
 
 const ESCAPE_WORDS = new Set(['sair', 'cancelar', 'parar', 'atendente', 'humano', '0']);
+const HUMAN_HANDOFF_WORDS = new Set(['atendente', 'humano', '0']);
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export type CreditOffer = { prices: Partial<Record<PlanCode, number>>; min: number; days: number };
+
+const CREDIT_PLAN_INFO: Record<PlanCode, { num: string; rotulo: string }> = {
+  imagem: { num: '1', rotulo: 'P1 · Imagem' },
+  video: { num: '2', rotulo: 'P2 · Vídeo' },
+  narracao: { num: '3', rotulo: 'P3 · Narração' }
+};
+
+// O preço mora só no Studio: mudou lá, muda aqui sem publicar o CRM de novo.
+function creditOfferFrom(catalog: AppCatalog, allowed: PlanCode[]): CreditOffer {
+  const prices: Partial<Record<PlanCode, number>> = {};
+  for (const plan of allowed) {
+    const cents = Number(catalog.precos_creditos_centavos?.[plan]);
+    if (Number.isInteger(cents) && cents > 0) prices[plan] = cents;
+  }
+  return {
+    prices,
+    min: Number(catalog.creditos_minimo_compra) || MIN_CREDIT_PURCHASE,
+    days: Number(catalog.creditos_validade_dias) || CREDIT_VALIDITY_DAYS
+  };
+}
+
+const creditPlansIn = (offer: CreditOffer): PlanCode[] =>
+  (['imagem', 'video', 'narracao'] as const).filter((plan) => offer.prices[plan]);
+
+const creditPriceText = (offer: CreditOffer, plan: PlanCode): string => `${formatMoneyBr(offer.prices[plan] ?? 0)}/crédito`;
+
+function creditAmountText(offer: CreditOffer, plan: PlanCode): string {
+  const examples = [...new Set([offer.min, 20, 30, 50])].filter((n) => n >= offer.min).map((n) => `*${n}*`).join(', ');
+  return `🪙 *Créditos ${CREDIT_PLAN_INFO[plan].rotulo} (${creditPriceText(offer, plan)})* — 1 crédito = 1 cliente/mês (compra mínima de *${offer.min} créditos*, validade de ${offer.days} dias, sem reembolso).\n\nQuantos créditos você quer comprar agora? (Ex.: ${examples})`;
+}
 
 function formatDateBr(iso: string | null | undefined): string {
   if (!iso) return 'sem vencimento';
@@ -75,8 +134,23 @@ export function formatPixMessage(appName: string, pix: AppPixCharge): string {
   } else if (pix.ticket_url) {
     linhas.push('', pix.ticket_url);
   }
-  linhas.push('', 'Assim que o pagamento for confirmado pelo Mercado Pago, seu acesso é liberado automaticamente e eu te aviso aqui! ✅');
+  linhas.push('', 'O PIX vale por 24 horas. Assim que for confirmado pelo Mercado Pago, seu acesso libera automaticamente e eu te aviso aqui! ✅ _(Se já pagou e quiser conferir na hora, digite *já paguei*.)_');
   return linhas.join('\n');
+}
+
+export function resellerPolicyMessage(version = RESELLER_POLICY_VERSION): string {
+  return [
+    `📜 *Política de Uso — Revendedores Quasar IA (v${version})*`,
+    '',
+    'Olá! Para ativar sua revenda Quasar IA, confirme que leu e aceita a Política de Uso de Revendedores:',
+    '• Mensalidade em dia habilita compra de tokens, vendas e cadastros (vencida bloqueia vendas automaticamente);',
+    '• Somente a Quasar IA cadastra revendedores e tokens são intransferíveis;',
+    '• Compra mínima de 10 tokens por pedido, validade de 90 dias e sem devolução nem reembolso;',
+    '• Crédito só ativa cliente real validado; proibido auto-uso, duplicidade ou spam no WhatsApp;',
+    '• Chargeback/fraude cancela créditos e ativações correspondentes; a carteira pertence à Quasar IA.',
+    '',
+    'Responda *ACEITO* para registrar o seu aceite e continuar (ou *sair* para cancelar).'
+  ].join('\n');
 }
 
 function planMenuText(appName: string): string {
@@ -91,24 +165,54 @@ function planMenuText(appName: string): string {
   ].join('\n');
 }
 
-function clientMenuText(appName: string, nome: string, resumoStatus: string): string {
-  return [
+function creditPlanMenuText(appName: string, offer: CreditOffer): string {
+  const linhas = [
+    `Escolha o tipo de crédito de revenda do *${appName}* (1 crédito = 1 cliente/mês, sem reembolso):`,
+    ''
+  ];
+  for (const plan of creditPlansIn(offer)) {
+    const info = CREDIT_PLAN_INFO[plan];
+    linhas.push(`*${info.num}* — *${info.rotulo}* — *${creditPriceText(offer, plan)}*`);
+  }
+  linhas.push('', 'Digite o número da opção desejada (ou *sair* para encerrar).');
+  return linhas.join('\n');
+}
+
+function clientMenuText(appName: string, nome: string, resumoStatus: string, isReseller: boolean): string {
+  const linhas = [
     `Olá, *${nome}*! Aqui está a situação da sua conta no *${appName}*:`,
     `📌 ${resumoStatus}`,
     '',
     'Como posso ajudar agora?',
-    '*1* — Assinar ou renovar plano (P1 R$ 29,90 · P2 R$ 49,90 · P3 R$ 69,90)',
-    '*2* — Comprar créditos de revenda (R$ 10,00 cada · 1 crédito = 1 cliente/mês)',
-    '*3* — Gerar novo link de acesso',
-    '*0* — Falar com atendente'
-  ].join('\n');
+    '*1* — Assinar ou renovar plano (P1 R$ 29,90 · P2 R$ 49,90 · P3 R$ 69,90)'
+  ];
+  if (isReseller) {
+    linhas.push('*2* — Comprar créditos de revenda (tokens por plano)');
+  }
+  linhas.push('*3* — Gerar novo link de acesso', '*0* — Falar com atendente');
+  return linhas.join('\n');
+}
+
+function isMensalidadeActive(c: AppClientRecord): boolean {
+  if (typeof c.mensalidade_em_dia === 'boolean') return c.mensalidade_em_dia;
+  return c.ativo && c.plano !== 'teste' && c.situacao === 'ativo';
+}
+
+function allowedPlansOf(c: AppClientRecord): PlanCode[] {
+  const valid = (Array.isArray(c.planos_revenda) ? c.planos_revenda : []).filter(
+    (p): p is PlanCode => p === 'imagem' || p === 'video' || p === 'narracao'
+  );
+  return valid.length ? valid : ['imagem'];
 }
 
 export class AppFlowEngine {
   private readonly enabled: boolean;
   private readonly registry: AppRegistry;
   private readonly stateFile: string;
+  private readonly policyLogFile: string;
   private readonly sendText: SendTextFn;
+  private readonly isBotPaused?: (conversationId: string) => boolean;
+  private readonly onHumanHandoff?: (info: { conversationId: string; phone: string; reason: string }) => void | Promise<void>;
   private readonly sessionTtlMs: number;
   private readonly now: () => number;
   private readonly sessions = new Map<string, FlowSession>();
@@ -117,7 +221,10 @@ export class AppFlowEngine {
     this.enabled = deps.enabled;
     this.registry = deps.registry;
     this.stateFile = deps.stateFile;
+    this.policyLogFile = deps.policyLogFile ?? path.join(path.dirname(deps.stateFile), 'reseller-policy-acceptances.json');
     this.sendText = deps.sendText;
+    this.isBotPaused = deps.isBotPaused;
+    this.onHumanHandoff = deps.onHumanHandoff;
     this.sessionTtlMs = deps.sessionTtlMs ?? 30 * 60_000;
     this.now = deps.now ?? (() => Date.now());
     this.load();
@@ -150,6 +257,23 @@ export class AppFlowEngine {
     }
   }
 
+  private appendPolicyAcceptance(record: ResellerPolicyAcceptanceRecord): void {
+    try {
+      fs.mkdirSync(path.dirname(this.policyLogFile), { recursive: true, mode: 0o700 });
+      let list: ResellerPolicyAcceptanceRecord[] = [];
+      if (fs.existsSync(this.policyLogFile)) {
+        const parsed = JSON.parse(fs.readFileSync(this.policyLogFile, 'utf8'));
+        if (Array.isArray(parsed)) list = parsed;
+      }
+      list.push(record);
+      const tmp = `${this.policyLogFile}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(list, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, this.policyLogFile);
+    } catch (err) {
+      console.error('[CRM][apps] Falha ao registrar aceite local da política:', err);
+    }
+  }
+
   private getActiveSession(conversationId: string): FlowSession | undefined {
     const session = this.sessions.get(conversationId);
     if (!session) return undefined;
@@ -176,6 +300,7 @@ export class AppFlowEngine {
 
   async handleIncomingText(input: { conversationId: string; phone: string; text: string }): Promise<{ handled: boolean }> {
     if (!this.enabled) return { handled: false };
+    if (this.isBotPaused?.(input.conversationId)) return { handled: false };
     const cleanText = input.text.trim();
     if (!cleanText) return { handled: false };
 
@@ -184,10 +309,19 @@ export class AppFlowEngine {
 
     if (active && ESCAPE_WORDS.has(norm)) {
       this.clearSession(input.conversationId);
+      if (HUMAN_HANDOFF_WORDS.has(norm)) {
+        await this.onHumanHandoff?.({
+          conversationId: input.conversationId,
+          phone: input.phone,
+          reason: 'Cliente solicitou atendimento humano'
+        });
+      }
       await this.sendText({
         conversationId: input.conversationId,
         phone: input.phone,
-        text: 'Tudo certo! Encerrei o atendimento automático por aqui. Se precisar de um atendente humano, pode escrever sua dúvida que já te respondemos.'
+        text: HUMAN_HANDOFF_WORDS.has(norm)
+          ? 'Tudo certo! Encerrei o atendimento automático por aqui e chamei um atendente humano. Pode escrever sua dúvida que já te respondemos.'
+          : 'Tudo certo! Encerrei o atendimento automático por aqui. Se precisar, é só mandar *Quasar* de novo.'
       });
       return { handled: true };
     }
@@ -195,8 +329,7 @@ export class AppFlowEngine {
     if (!active) {
       const connector = this.registry.matchTrigger(cleanText);
       if (!connector) return { handled: false };
-      await this.startFlow(connector.id, input.conversationId, input.phone, norm);
-      return { handled: true };
+      return { handled: await this.startFlow(connector.id, input.conversationId, input.phone, norm) };
     }
 
     const connector = this.registry.get(active.appId);
@@ -216,18 +349,132 @@ export class AppFlowEngine {
     return { handled: true };
   }
 
-  private async startFlow(appId: string, conversationId: string, phone: string, normTrigger: string): Promise<void> {
+  private async enterCreditPurchaseFlow(
+    appId: string,
+    appName: string,
+    conversationId: string,
+    phone: string,
+    c: {
+      id: string;
+      nome: string;
+      isReseller: boolean;
+      mensalidadeEmDia: boolean;
+      politicaAceita: boolean;
+      allowedPlans: PlanCode[];
+    }
+  ): Promise<void> {
+    // Regra 1: Somente revendedores cadastrados diretamente pelo Pedro podem comprar tokens
+    if (!c.isReseller) {
+      this.clearSession(conversationId);
+      await this.sendText({
+        conversationId,
+        phone,
+        text: 'A compra de créditos de revenda é exclusiva para revendedores cadastrados diretamente pela *Quasar IA* (nenhum revendedor pode cadastrar outro). Se quiser se tornar revendedor, responda *atendente* para falar com nossa equipe!'
+      });
+      return;
+    }
+
+    // Regra 2: Mensalidade em dia habilita a compra de tokens; atrasou, trava
+    if (!c.mensalidadeEmDia) {
+      this.setSession(conversationId, {
+        appId,
+        step: 'escolher_plano',
+        phone,
+        clientId: c.id,
+        clientName: c.nome,
+        isReseller: true,
+        mensalidadeEmDia: false,
+        politicaAceita: c.politicaAceita,
+        allowedResellerPlans: c.allowedPlans,
+        updatedAt: this.now()
+      });
+      await this.sendText({
+        conversationId,
+        phone,
+        text: [
+          '🔒 Sua mensalidade pessoal precisa estar em dia para liberar a compra de créditos de revenda.',
+          'Seus clientes já ativos continuam funcionando normalmente, e assim que você renovar sua mensalidade, a loja de créditos reabre automaticamente!',
+          '',
+          planMenuText(appName)
+        ].join('\n')
+      });
+      return;
+    }
+
+    // Regra 3: Exige aceite registrado da Política de Uso v1.0 antes de liberar compra de tokens
+    if (!c.politicaAceita) {
+      this.setSession(conversationId, {
+        appId,
+        step: 'aceitar_politica_revenda',
+        phone,
+        clientId: c.id,
+        clientName: c.nome,
+        isReseller: true,
+        mensalidadeEmDia: true,
+        politicaAceita: false,
+        allowedResellerPlans: c.allowedPlans,
+        updatedAt: this.now()
+      });
+      await this.sendText({
+        conversationId,
+        phone,
+        text: resellerPolicyMessage(RESELLER_POLICY_VERSION)
+      });
+      return;
+    }
+
+    // Regra 4: Créditos por plano (padrão só P1; P2/P3 se Pedro liberou), com o preço que está no Studio agora
+    const offer = creditOfferFrom(await this.registry.get(appId)!.getCatalog(), c.allowedPlans);
+    const plans = creditPlansIn(offer);
+    if (!plans.length) {
+      this.clearSession(conversationId);
+      await this.sendText({
+        conversationId,
+        phone,
+        text: 'A compra de créditos de revenda ainda não está aberta. Assim que abrir, é só mandar *Créditos Quasar* aqui.'
+      });
+      return;
+    }
+    const session: FlowSession = {
+      appId,
+      step: plans.length > 1 ? 'escolher_plano_credito' : 'escolher_creditos',
+      phone,
+      clientId: c.id,
+      clientName: c.nome,
+      isReseller: true,
+      mensalidadeEmDia: true,
+      politicaAceita: true,
+      allowedResellerPlans: c.allowedPlans,
+      creditOffer: offer,
+      updatedAt: this.now()
+    };
+    if (plans.length > 1) {
+      this.setSession(conversationId, session);
+      await this.sendText({ conversationId, phone, text: creditPlanMenuText(appName, offer) });
+      return;
+    }
+    this.setSession(conversationId, { ...session, selectedCreditPlan: plans[0] });
+    await this.sendText({ conversationId, phone, text: creditAmountText(offer, plans[0]) });
+  }
+
+  private async startFlow(appId: string, conversationId: string, phone: string, normTrigger: string): Promise<boolean> {
     const connector = this.registry.get(appId);
-    if (!connector) return;
+    if (!connector) return false;
+    // "Já paguei" sozinho pode ser de qualquer assunto. Só responde a quem tem cadastro direto e cobrança no Studio;
+    // para os outros fica quieto, e a conversa segue com o atendente.
+    const paidOnly = normTrigger.includes('ja paguei') && !normTrigger.includes('quasar');
 
     let lookup;
     try {
       lookup = await connector.lookupClient({ phone });
     } catch (err) {
+      if (paidOnly) return false;
       const msg = err instanceof AppConnectorError ? err.message : 'Não consegui consultar seu cadastro agora. Tente novamente em instantes.';
       await this.sendText({ conversationId, phone, text: msg });
-      return;
+      return true;
     }
+
+    if (paidOnly && !(lookup.encontrado && lookup.cliente?.eh_direto)) return false;
 
     // Regra absoluta: clientes de revendedores são cobrados e atendidos exclusivamente pelo revendedor deles.
     if (lookup.encontrado && lookup.cliente && !lookup.cliente.eh_direto) {
@@ -237,11 +484,36 @@ export class AppFlowEngine {
         phone,
         text: `Olá, *${lookup.cliente.nome}*! O seu acesso ao *${connector.name}* é administrado diretamente pelo seu revendedor${rev}. Para planos, renovação ou suporte de acesso, fale diretamente com ele.`
       });
-      return;
+      return true;
     }
 
     if (lookup.encontrado && lookup.cliente) {
       const c = lookup.cliente;
+      const mensalidadeEmDia = isMensalidadeActive(c);
+      const politicaAceita = c.politica_aceita === true;
+      const allowedPlans = allowedPlansOf(c);
+
+      if (normTrigger.includes('ja paguei')) {
+        try {
+          const check = await connector.checkAlreadyPaid(c.id);
+          if (paidOnly && check.situacao === 'nenhuma') return false;
+          const reply = check.situacao === 'paga'
+            ? `✅ Pagamento confirmado no *${connector.name}*! Seu acesso já está liberado${check.vence_em ? ` até *${formatDateBr(check.vence_em)}*` : ''}.`
+            : check.situacao === 'aberta'
+              ? '⏳ Conferi agora no Mercado Pago e o PIX ainda aparece pendente. Assim que compensar, seu acesso é liberado automaticamente e eu te aviso aqui!'
+              : check.situacao === 'conferir'
+                ? '🔍 Recebemos seu aviso e o pagamento está em conferência manual pela nossa equipe. Já vamos te dar retorno por aqui!'
+                : check.situacao === 'vencida' || check.situacao === 'cancelada'
+                  ? '⚠️ O último PIX venceu ou foi cancelado. Mande *Assinar Quasar* ou *Revenda Quasar* para gerar um PIX novo na hora.'
+                  : 'Não encontrei nenhuma cobrança PIX aberta para o seu cadastro. Mande *Quasar* para ver as opções.';
+          await this.sendText({ conversationId, phone, text: reply });
+        } catch (err) {
+          const msg = err instanceof AppConnectorError ? err.message : 'Não consegui consultar o Mercado Pago agora. Tente novamente em 1 minuto.';
+          await this.sendText({ conversationId, phone, text: msg });
+        }
+        return true;
+      }
+
       const statusTexto = c.situacao === 'bloqueado'
         ? 'Acesso pausado'
         : c.situacao === 'vencido'
@@ -251,33 +523,57 @@ export class AppFlowEngine {
             : `Plano *${c.plano}* ativo até ${formatDateBr(c.vence_em)}${c.revendedor ? ` · Saldo: ${c.creditos} créditos` : ''}`;
 
       if (normTrigger.includes('revenda') || normTrigger.includes('credito')) {
-        this.setSession(conversationId, { appId, step: 'escolher_creditos', phone, clientId: c.id, clientName: c.nome, updatedAt: this.now() });
-        await this.sendText({
-          conversationId,
-          phone,
-          text: `No modo *Revendedor do ${connector.name}*, cada crédito custa *R$ 10,00* e vale *1 cliente/mês* para você vender como quiser.\n\nQuantos créditos você quer comprar agora? (Ex.: *5*, *10*, *20* ou *50*)`
+        await this.enterCreditPurchaseFlow(appId, connector.name, conversationId, phone, {
+          id: c.id,
+          nome: c.nome,
+          isReseller: Boolean(c.revendedor && c.eh_direto),
+          mensalidadeEmDia,
+          politicaAceita,
+          allowedPlans
         });
-        return;
+        return true;
       }
 
       if (normTrigger.includes('assinar') || normTrigger.includes('renovar')) {
-        this.setSession(conversationId, { appId, step: 'escolher_plano', phone, clientId: c.id, clientName: c.nome, updatedAt: this.now() });
+        this.setSession(conversationId, {
+          appId,
+          step: 'escolher_plano',
+          phone,
+          clientId: c.id,
+          clientName: c.nome,
+          isReseller: Boolean(c.revendedor && c.eh_direto),
+          mensalidadeEmDia,
+          politicaAceita,
+          allowedResellerPlans: allowedPlans,
+          updatedAt: this.now()
+        });
         await this.sendText({ conversationId, phone, text: planMenuText(connector.name) });
-        return;
+        return true;
       }
 
-      this.setSession(conversationId, { appId, step: 'menu_cliente', phone, clientId: c.id, clientName: c.nome, updatedAt: this.now() });
-      await this.sendText({ conversationId, phone, text: clientMenuText(connector.name, c.nome, statusTexto) });
-      return;
+      this.setSession(conversationId, {
+        appId,
+        step: 'menu_cliente',
+        phone,
+        clientId: c.id,
+        clientName: c.nome,
+        isReseller: Boolean(c.revendedor && c.eh_direto),
+        mensalidadeEmDia,
+        politicaAceita,
+        allowedResellerPlans: allowedPlans,
+        updatedAt: this.now()
+      });
+      await this.sendText({ conversationId, phone, text: clientMenuText(connector.name, c.nome, statusTexto, Boolean(c.revendedor && c.eh_direto)) });
+      return true;
     }
 
     if (lookup.ja_testou) {
       await this.sendText({
         conversationId,
         phone,
-        text: `Este número de WhatsApp já utilizou o teste grátis de 3 dias do *${connector.name}*.\n\nSe quiser ativar um plano (P1 R$ 29,90 · P2 R$ 49,90 · P3 R$ 69,90) ou virar revendedor (crédito R$ 10,00), responda aqui que um atendente finaliza seu cadastro!`
+        text: `Este número de WhatsApp já utilizou o teste grátis de 3 dias do *${connector.name}*.\n\nSe quiser ativar um plano (P1 R$ 29,90 · P2 R$ 49,90 · P3 R$ 69,90), responda aqui que nossa equipe finaliza seu cadastro!`
       });
-      return;
+      return true;
     }
 
     // Novo lead: inicia teste grátis de 3 dias + 1 vídeo narrado com validação de WhatsApp real + OTP de e-mail
@@ -292,6 +588,7 @@ export class AppFlowEngine {
         'Seu telefone já foi confirmado por este WhatsApp. Para começar, digite o seu *nome completo*:'
       ].join('\n')
     });
+    return true;
   }
 
   private async advanceFlow(
@@ -379,7 +676,7 @@ export class AppFlowEngine {
             '👉 Abra este link para criar sua senha e entrar (vale por 7 dias e só uma vez):',
             trial.link_acesso,
             '',
-            `Quando terminar o teste e quiser escolher um plano (P1 R$ 29,90 · P2 R$ 49,90 · P3 R$ 69,90) ou comprar créditos de revenda (R$ 10,00), é só mandar *Quasar* aqui!`
+            'Quando terminar o teste e quiser escolher seu plano (P1 R$ 29,90 · P2 R$ 49,90 · P3 R$ 69,90), é só mandar *Quasar* aqui!'
           ].join('\n')
         });
       } catch (err) {
@@ -403,11 +700,13 @@ export class AppFlowEngine {
         return;
       }
       if (norm === '2' || norm.includes('credito') || norm.includes('revend')) {
-        this.setSession(conversationId, { ...session, step: 'escolher_creditos' });
-        await this.sendText({
-          conversationId,
-          phone: session.phone,
-          text: `No modo *Revendedor*, cada crédito custa *R$ 10,00* e equivale a *1 cliente/mês* para você vender pelo preço que quiser.\n\nQuantos créditos deseja comprar agora? (Ex.: *5*, *10*, *20* ou *50*)`
+        await this.enterCreditPurchaseFlow(appId, connector.name, conversationId, session.phone, {
+          id: session.clientId!,
+          nome: session.clientName || 'Revendedor',
+          isReseller: Boolean(session.isReseller),
+          mensalidadeEmDia: Boolean(session.mensalidadeEmDia),
+          politicaAceita: Boolean(session.politicaAceita),
+          allowedPlans: session.allowedResellerPlans?.length ? session.allowedResellerPlans : ['imagem']
         });
         return;
       }
@@ -422,6 +721,62 @@ export class AppFlowEngine {
         return;
       }
       await this.sendText({ conversationId, phone: session.phone, text: 'Digite *1* para planos, *2* para créditos de revenda, *3* para novo link ou *0* para falar com atendente.' });
+      return;
+    }
+
+    if (session.step === 'aceitar_politica_revenda') {
+      if (norm !== 'aceito') {
+        await this.sendText({
+          conversationId,
+          phone: session.phone,
+          text: 'Para liberar a compra de créditos de revenda, responda exatamente *ACEITO* (ou digite *sair* para encerrar).'
+        });
+        return;
+      }
+      const res = await connector.acceptResellerPolicy({
+        clientId: session.clientId!,
+        version: RESELLER_POLICY_VERSION,
+        phone: session.phone
+      });
+      this.appendPolicyAcceptance({
+        appId,
+        clientId: session.clientId!,
+        clientName: session.clientName || 'Revendedor',
+        phone: session.phone,
+        conversationId,
+        version: res.politica_versao || RESELLER_POLICY_VERSION,
+        acceptedAt: res.politica_aceita_em || new Date(this.now()).toISOString()
+      });
+      const allowedPlans: PlanCode[] = session.allowedResellerPlans?.length ? session.allowedResellerPlans : ['imagem'];
+      await this.sendText({
+        conversationId,
+        phone: session.phone,
+        text: `✅ Aceite da *Política de Uso de Revendedores v${res.politica_versao || RESELLER_POLICY_VERSION}* registrado com sucesso!`
+      });
+      await this.enterCreditPurchaseFlow(appId, connector.name, conversationId, session.phone, {
+        id: session.clientId!,
+        nome: session.clientName || 'Revendedor',
+        isReseller: true,
+        mensalidadeEmDia: true,
+        politicaAceita: true,
+        allowedPlans
+      });
+      return;
+    }
+
+    if (session.step === 'escolher_plano_credito') {
+      const offer = session.creditOffer ?? creditOfferFrom(await connector.getCatalog(), session.allowedResellerPlans ?? ['imagem']);
+      let chosen: PlanCode | null = null;
+      if (norm === '1' || norm === 'p1' || norm.includes('imagem')) chosen = 'imagem';
+      else if (norm === '2' || norm === 'p2' || norm.includes('video')) chosen = 'video';
+      else if (norm === '3' || norm === 'p3' || norm.includes('narrac')) chosen = 'narracao';
+
+      if (!chosen || !offer.prices[chosen]) {
+        await this.sendText({ conversationId, phone: session.phone, text: creditPlanMenuText(connector.name, offer) });
+        return;
+      }
+      this.setSession(conversationId, { ...session, step: 'escolher_creditos', selectedCreditPlan: chosen, creditOffer: offer });
+      await this.sendText({ conversationId, phone: session.phone, text: creditAmountText(offer, chosen) });
       return;
     }
 
@@ -443,11 +798,17 @@ export class AppFlowEngine {
 
     if (session.step === 'escolher_creditos') {
       const qty = Number(cleanText.replace(/\D/g, ''));
-      if (!Number.isInteger(qty) || qty < 1 || qty > 1000) {
-        await this.sendText({ conversationId, phone: session.phone, text: 'Digite apenas a quantidade de créditos desejada (ex.: *5*, *10*, *20* ou *50* — cada crédito custa R$ 10,00):' });
+      const plan = session.selectedCreditPlan ?? 'imagem';
+      const offer = session.creditOffer ?? creditOfferFrom(await connector.getCatalog(), [plan]);
+      if (!Number.isInteger(qty) || qty < offer.min || qty > 100) {
+        await this.sendText({
+          conversationId,
+          phone: session.phone,
+          text: `A compra mínima é de *${offer.min} créditos* (e máxima de 100 por pedido). Digite a quantidade desejada para *${CREDIT_PLAN_INFO[plan].rotulo}* (${creditPriceText(offer, plan)}):`
+        });
         return;
       }
-      const pix = await connector.createPix({ clientId: session.clientId!, type: 'creditos', credits: qty });
+      const pix = await connector.createPix({ clientId: session.clientId!, type: 'creditos', plan, credits: qty });
       this.clearSession(conversationId);
       await this.sendText({ conversationId, phone: session.phone, text: formatPixMessage(connector.name, pix) });
     }
