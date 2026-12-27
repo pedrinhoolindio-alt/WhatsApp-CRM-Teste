@@ -5,7 +5,11 @@ Versão 1.0 — 27/12/2026. Ao comprar créditos ou ativar clientes, o revendedo
 ## 1. Quem é o revendedor
 O revendedor é cliente da Quasar IA e paga a própria mensalidade normalmente. A mensalidade em dia é o que habilita a compra de tokens/créditos de revenda.
 
-## 2. Mensalidade e travas
+## 2. Cadastro de revendedores
+- **Somente a Quasar IA (Pedro) cadastra revendedores.** Nenhum revendedor pode cadastrar, indicar com acesso ao sistema ou criar outro revendedor ou sub-revendedor.
+- Conta de revenda criada sem cadastro direto da Quasar IA é inválida e pode ser encerrada, com estorno de créditos usados indevidamente.
+
+## 3. Mensalidade e travas
 - Mensalidade ativa: compra de tokens e novas ativações liberadas.
 - Mensalidade vencida: compra de tokens e novas ativações bloqueadas automaticamente.
 - Clientes já ativos não são interrompidos no meio do período já pago.
@@ -17,25 +21,25 @@ O revendedor é cliente da Quasar IA e paga a própria mensalidade normalmente. 
 - Upgrade de cliente é feito pagando a diferença entre créditos, sem perda do período já ativo.
 - Crédito barato não se converte em plano superior sem o pagamento da diferença no sistema.
 
-## 4. Uso correto dos créditos
+## 5. Uso correto dos créditos
 - Cada crédito consumido ativa um cliente real e distinto, com telefone e e-mail validados.
 - É proibido usar crédito em benefício próprio: conta do revendedor, contas com telefone/e-mail do revendedor ou contas falsas.
 - É proibido ativar o mesmo cliente duas vezes com créditos diferentes no mesmo período.
 - Toda movimentação fica registrada em livro-caixa auditável.
 - Créditos têm validade definida no momento da compra.
 
-## 5. Conduta com clientes
+## 6. Conduta com clientes
 - O revendedor não promete recursos que o produto não tem.
 - Preços ao cliente final seguem a tabela vigente da Quasar IA, salvo campanha autorizada.
 - O revendedor responde pelo atendimento inicial dos clientes dele; a Quasar IA pode falar com o cliente final para suporte, cobrança de upgrade e renovação quando necessário.
 
-## 6. Uso indevido e penalidades
+## 7. Uso indevido e penalidades
 Uso indevido inclui auto-uso de créditos, contas falsas, duplicidade, revenda de créditos fora do sistema e promessas enganosas. Penalidades, conforme gravidade: estorno dos créditos, suspensão de ativações, bloqueio da compra de tokens e encerramento da revenda, sem prejuízo de valores devidos.
 
-## 7. Dados e privacidade
+## 8. Dados e privacidade
 O revendedor só cadastra clientes que autorizaram o contato. Dados de clientes são usados para prestação do serviço e não podem ser vendidos ou compartilhados fora da operação.
 
-## 8. Alterações
+## 9. Alterações
 A Quasar IA pode atualizar esta política e os preços dos créditos, avisando pelo WhatsApp e no sistema. Continuar comprando ou ativando após o aviso significa aceite da nova versão.
 
 ## Mensagem de aceite no WhatsApp (modelo)
