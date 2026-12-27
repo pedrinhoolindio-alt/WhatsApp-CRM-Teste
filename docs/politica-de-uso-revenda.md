@@ -11,7 +11,7 @@ O revendedor é cliente da Quasar IA e paga a própria mensalidade normalmente. 
 
 ## 3. Mensalidade e travas
 - Mensalidade ativa: compra de tokens e novas ativações liberadas.
-- Mensalidade vencida: compra de tokens e novas ativações bloqueadas automaticamente.
+- Mensalidade vencida: **bloqueio de vendas** — compra de tokens, novas ativações e novos cadastros de clientes bloqueados automaticamente até a regularização.
 - Clientes já ativos não são interrompidos no meio do período já pago.
 - Pagou a mensalidade, a compra de tokens reabre automaticamente.
 
