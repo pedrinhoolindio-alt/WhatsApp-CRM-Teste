@@ -1,0 +1,226 @@
+// Agendador de disparos automáticos de vencimento/recuperação + formatador de recibos de pagamento.
+// Atua EXCLUSIVAMENTE nos clientes diretos do dono retornados por `listExpiryReminders()` (`de IS NULL`),
+// com deduplicação persistida em disco para nunca disparar duas vezes o mesmo aviso no mesmo ciclo.
+import fs from 'node:fs';
+import path from 'node:path';
+import type { AppRegistry } from './registry.js';
+import type { AppExpiryReminderItem, AppPaymentWebhookPayload, PlanCode } from './types.js';
+
+export type SendReminderTextFn = (input: { phone: string; text: string }) => Promise<boolean>;
+
+export type ReminderSchedulerDeps = {
+  enabled: boolean;
+  registry: AppRegistry;
+  stateFile: string;
+  sendToPhone: SendReminderTextFn;
+  intervalMs?: number;
+  now?: () => number;
+};
+
+const PLAN_LABELS: Record<PlanCode, string> = {
+  imagem: 'P1 · Imagem',
+  video: 'P2 · Vídeo com animação',
+  narracao: 'P3 · Vídeo com narração'
+};
+
+function formatDateBr(iso: string | null | undefined): string {
+  if (!iso) return 'sem vencimento';
+  return new Date(iso).toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: '2-digit',
+    timeZone: 'America/Fortaleza'
+  });
+}
+
+function formatMoneyBr(centavos: number): string {
+  return (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+export function formatPaymentApprovedMessage(appName: string, event: AppPaymentWebhookPayload): string {
+  if (event.tipo === 'creditos') {
+    const qtd = event.creditos ?? 0;
+    return [
+      `✅ *Pagamento confirmado — ${appName}!*`,
+      '',
+      `Olá, *${event.nome}*! Recebemos seu PIX de *${formatMoneyBr(event.valor_centavos)}*.`,
+      `🪙 *+${qtd} ${qtd === 1 ? 'crédito' : 'créditos'} de revenda* adicionados à sua conta.`,
+      `💼 Saldo atual: *${event.saldo ?? qtd} créditos*.`,
+      '',
+      'Você já pode ativar seus clientes e sub-revendedores direto no seu painel!'
+    ].join('\n');
+  }
+
+  const label = event.plano ? PLAN_LABELS[event.plano] : 'Plano';
+  return [
+    `✅ *Pagamento confirmado — ${appName}!*`,
+    '',
+    `Olá, *${event.nome}*! Recebemos seu PIX de *${formatMoneyBr(event.valor_centavos)}*.`,
+    `🚀 *${label}* liberado com sucesso!`,
+    `🗓️ Válido até: *${formatDateBr(event.vence_em)}*.`,
+    '',
+    'Bom trabalho nos seus banners! Qualquer dúvida, é só chamar aqui.'
+  ].join('\n');
+}
+
+export function classifyReminderStage(item: AppExpiryReminderItem): { stage: string; text: string } | null {
+  const firstName = (item.nome || 'Cliente').trim().split(/\s+/)[0];
+  if (item.plano === 'teste') {
+    if (item.dias_restantes === 1) {
+      return {
+        stage: 'teste_dia2',
+        text: [
+          `Olá, *${firstName}*! 👋 Seu teste grátis do *Quasar Studio* entra no último dia (vence em *${formatDateBr(item.vence_em)}*).`,
+          '',
+          'Se estiver curtindo, você já pode garantir seu acesso sem interrupção:',
+          '• *P1 · Imagem:* R$ 29,90/mês',
+          '• *P2 · Vídeo com animação:* R$ 49,90/mês',
+          '• *P3 · Vídeo com narração:* R$ 69,90/mês',
+          '• *Revenda:* créditos a R$ 10,00 cada',
+          '',
+          'Responda *Assinar Quasar* para gerar seu PIX na hora!'
+        ].join('\n')
+      };
+    }
+    if (item.dias_restantes <= 0 && item.dias_restantes >= -2) {
+      return {
+        stage: 'teste_encerrou',
+        text: [
+          `Olá, *${firstName}*! Seu teste grátis de 3 dias no *Quasar Studio* chegou ao fim.`,
+          '',
+          'Para continuar gerando seus banners sem perder nada, escolha a opção ideal:',
+          '• *P1 · Imagem:* R$ 29,90/mês',
+          '• *P2 · Vídeo com animação:* R$ 49,90/mês',
+          '• *P3 · Vídeo com narração:* R$ 69,90/mês',
+          '• *Revenda:* créditos a R$ 10,00 cada (1 crédito = 1 cliente/mês)',
+          '',
+          'Mande *Assinar Quasar* ou *Revenda Quasar* aqui para receber o PIX e ativar na hora!'
+        ].join('\n')
+      };
+    }
+    return null;
+  }
+
+  // Assinante com plano pago (somente clientes diretos do dono)
+  if (item.dias_restantes === 3 || item.dias_restantes === 1) {
+    const quando = item.dias_restantes === 1 ? 'amanhã' : `em ${item.dias_restantes} dias`;
+    return {
+      stage: `plano_aviso_${item.dias_restantes}d`,
+      text: `Olá, *${firstName}*! Passando para avisar que seu plano do *Quasar Studio* vence ${quando} (*${formatDateBr(item.vence_em)}*). Responda *Renovar Quasar* para gerar o PIX e manter seu acesso ativo sem interrupção.`
+    };
+  }
+  if (item.dias_restantes <= 0 && item.dias_restantes >= -2) {
+    return {
+      stage: 'plano_vencido',
+      text: `Olá, *${firstName}*! Seu plano do *Quasar Studio* venceu em *${formatDateBr(item.vence_em)}*. Responda *Renovar Quasar* para gerar o PIX e reativar automaticamente na hora!`
+    };
+  }
+  return null;
+}
+
+export class AppReminderScheduler {
+  private readonly enabled: boolean;
+  private readonly registry: AppRegistry;
+  private readonly stateFile: string;
+  private readonly sendToPhone: SendReminderTextFn;
+  private readonly intervalMs: number;
+  private readonly now: () => number;
+  private readonly sentKeys = new Map<string, number>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private running = false;
+
+  constructor(deps: ReminderSchedulerDeps) {
+    this.enabled = deps.enabled;
+    this.registry = deps.registry;
+    this.stateFile = deps.stateFile;
+    this.sendToPhone = deps.sendToPhone;
+    this.intervalMs = deps.intervalMs ?? 30 * 60_000;
+    this.now = deps.now ?? (() => Date.now());
+    this.load();
+  }
+
+  private load(): void {
+    try {
+      if (!fs.existsSync(this.stateFile)) return;
+      const raw = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')) as Record<string, number>;
+      const cutoff = this.now() - 35 * 864e5;
+      for (const [key, at] of Object.entries(raw || {})) {
+        if (typeof at === 'number' && at >= cutoff) this.sentKeys.set(key, at);
+      }
+    } catch {
+      // Reinicia histórico de deduplicação se inválido.
+    }
+  }
+
+  private persist(): void {
+    try {
+      fs.mkdirSync(path.dirname(this.stateFile), { recursive: true, mode: 0o700 });
+      const tmp = `${this.stateFile}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.sentKeys.entries()), null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, this.stateFile);
+    } catch (err) {
+      console.error('[CRM][reminders] Falha ao persistir deduplicação de avisos:', err);
+    }
+  }
+
+  markSent(key: string): boolean {
+    if (this.sentKeys.has(key)) return false;
+    this.sentKeys.set(key, this.now());
+    this.persist();
+    return true;
+  }
+
+  hasSent(key: string): boolean {
+    return this.sentKeys.has(key);
+  }
+
+  start(): void {
+    if (!this.enabled || this.timer) return;
+    this.timer = setInterval(() => {
+      void this.runOnce();
+    }, this.intervalMs);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
+  async runOnce(targetAppId?: string): Promise<{ checked: number; sent: number; skipped: number }> {
+    if (this.running) return { checked: 0, sent: 0, skipped: 0 };
+    this.running = true;
+    let checked = 0;
+    let sent = 0;
+    let skipped = 0;
+    try {
+      const connectors = targetAppId
+        ? [this.registry.get(targetAppId)].filter((c): c is NonNullable<typeof c> => Boolean(c))
+        : this.registry.list();
+      for (const connector of connectors) {
+        if (!connector.isConfigured()) continue;
+        const items = await connector.listExpiryReminders();
+        for (const item of items) {
+          checked++;
+          if (!item.fone) { skipped++; continue; }
+          const classified = classifyReminderStage(item);
+          if (!classified) { skipped++; continue; }
+          const dedupeKey = `${connector.id}:${item.id}:${item.vence_em.slice(0, 10)}:${classified.stage}`;
+          if (this.hasSent(dedupeKey)) { skipped++; continue; }
+          const ok = await this.sendToPhone({ phone: item.fone, text: classified.text });
+          if (ok) {
+            this.markSent(dedupeKey);
+            sent++;
+          } else {
+            skipped++;
+          }
+        }
+      }
+      return { checked, sent, skipped };
+    } finally {
+      this.running = false;
+    }
+  }
+}

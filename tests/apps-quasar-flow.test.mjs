@@ -1,0 +1,328 @@
+// Testes integrados da camada Multi-App (Quasar Studio + CRM WhatsApp + Mercado Pago):
+// - Fluxo completo de teste grátis de 3 dias + 1 vídeo narrado + validação OTP por e-mail
+// - Isolamento rigoroso de clientes pertencentes a revendedores (nunca cobra nem oferece PIX do dono)
+// - Fluxo de assinatura de planos (P1 R$ 29,90 / P2 R$ 49,90 / P3 R$ 69,90) e créditos de revenda (R$ 10,00)
+// - Webhook servidor ↔ servidor com autenticação X-Quasar-Crm-Key e idempotência
+// - Agendador de disparos automáticos com deduplicação
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import http from 'node:http';
+import { AppRegistry } from '../src/apps/registry.js';
+import { createQuasarStudioConnector } from '../src/apps/quasar-studio.js';
+import { AppFlowEngine } from '../src/apps/flow-engine.js';
+import { AppReminderScheduler, classifyReminderStage } from '../src/apps/reminder-scheduler.js';
+import { appRoutes } from '../src/apps/routes.js';
+
+function tempFile(name) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-apps-test-'));
+  return path.join(dir, name);
+}
+
+function makeMockQuasarFetch(handlers) {
+  return async (url, init) => {
+    const fn = String(url).includes('/mercado-pago') ? 'mercado-pago' : 'clientes';
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    const key = init?.headers?.['X-Quasar-Crm-Key'] ?? init?.headers?.['x-quasar-crm-key'];
+    const result = await handlers({ fn, body, key });
+    const status = result.status ?? 200;
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      async json() { return result.data ?? {}; }
+    };
+  };
+}
+
+test('fluxo completo de teste grátis (3 dias + 1 vídeo narrado) com validação OTP por e-mail', async () => {
+  const sent = [];
+  const calls = [];
+  const connector = createQuasarStudioConnector({
+    supabaseUrl: 'https://fake.supabase.co',
+    apiKey: 'segredo-crm-123',
+    fetchImpl: makeMockQuasarFetch(({ body }) => {
+      calls.push(body);
+      if (body.acao === 'crm_consultar') return { data: { encontrado: false, ja_testou: false } };
+      if (body.acao === 'crm_enviar_codigo') return { data: { enviado: true, expira_em: '2026-12-27T12:00:00Z' } };
+      if (body.acao === 'crm_confirmar_teste') {
+        if (body.codigo === '000000') {
+          return { status: 400, data: { erro: 'Código incorreto.', motivo: 'codigo_errado' } };
+        }
+        return {
+          data: {
+            id: '11111111-1111-1111-1111-111111111111',
+            codigo_convite: 'abc123',
+            link_acesso: 'https://quasar-studio.pedrinhoolindio.workers.dev/entrar/#convite=abc123',
+            vence_em: '2026-12-30T12:00:00Z',
+            teste_dias: 3,
+            teste_narrados: 1
+          }
+        };
+      }
+      return { status: 400, data: { erro: 'acao inesperada' } };
+    })
+  });
+
+  const engine = new AppFlowEngine({
+    enabled: true,
+    registry: new AppRegistry([connector]),
+    stateFile: tempFile('flows.json'),
+    sendText: async (m) => { sent.push(m); return true; }
+  });
+
+  const chat = { conversationId: '5585999887766@s.whatsapp.net', phone: '5585999887766' };
+
+  // 1) Mensagem comum não dispara fluxo
+  const ignored = await engine.handleIncomingText({ ...chat, text: 'Bom dia tudo bem?' });
+  assert.equal(ignored.handled, false);
+  assert.equal(sent.length, 0);
+
+  // 2) Pedido de teste do Quasar Studio
+  const r1 = await engine.handleIncomingText({ ...chat, text: 'Quero testar o Quasar Studio' });
+  assert.equal(r1.handled, true);
+  assert.match(sent.at(-1).text, /teste grátis de 3 dias/i);
+  assert.match(sent.at(-1).text, /nome completo/i);
+
+  // 3) Envia nome
+  await engine.handleIncomingText({ ...chat, text: 'Carlos Eduardo' });
+  assert.match(sent.at(-1).text, /e-mail/i);
+
+  // 4) Envia e-mail -> dispara OTP de 6 dígitos
+  await engine.handleIncomingText({ ...chat, text: 'carlos@exemplo.com.br' });
+  assert.match(sent.at(-1).text, /código de 6 dígitos/i);
+  assert.equal(calls.at(-1).acao, 'crm_enviar_codigo');
+  assert.equal(calls.at(-1).fone, '85999887766');
+
+  // 5) Código errado permite tentar de novo sem perder a sessão
+  await engine.handleIncomingText({ ...chat, text: '000000' });
+  assert.match(sent.at(-1).text, /Código incorreto/i);
+
+  // 6) Código certo libera teste de 3 dias + envia link único
+  await engine.handleIncomingText({ ...chat, text: '654321' });
+  assert.match(sent.at(-1).text, /teste grátis de 3 dias está liberado/i);
+  assert.match(sent.at(-1).text, /#convite=abc123/);
+  assert.match(sent.at(-1).text, /1 vídeo com narração/i);
+});
+
+test('cliente pertencente a um revendedor nunca recebe cobrança ou PIX do dono', async () => {
+  const sent = [];
+  let pixCalled = false;
+  const connector = createQuasarStudioConnector({
+    supabaseUrl: 'https://fake.supabase.co',
+    apiKey: 'segredo-crm-123',
+    fetchImpl: makeMockQuasarFetch(({ fn, body }) => {
+      if (fn === 'mercado-pago') { pixCalled = true; return { data: {} }; }
+      if (body.acao === 'crm_consultar') {
+        return {
+          data: {
+            encontrado: true,
+            ja_testou: true,
+            cliente: {
+              id: '22222222-2222-2222-2222-222222222222',
+              nome: 'João da Revenda',
+              email: 'joao@revenda.com',
+              fone: '85988776655',
+              ativo: true,
+              revendedor: false,
+              eh_direto: false,
+              revendedor_pai: 'Lucas Parceiro',
+              plano: 'video',
+              vence_em: '2026-12-30T00:00:00Z',
+              creditos: 0,
+              teste_videos: 0,
+              senha_criada: true,
+              ultimo_acesso: null,
+              link_ate: null,
+              situacao: 'ativo'
+            }
+          }
+        };
+      }
+      return { data: {} };
+    })
+  });
+
+  const engine = new AppFlowEngine({
+    enabled: true,
+    registry: new AppRegistry([connector]),
+    stateFile: tempFile('flows-revenda.json'),
+    sendText: async (m) => { sent.push(m); return true; }
+  });
+
+  await engine.handleIncomingText({ conversationId: '5585988776655@s.whatsapp.net', phone: '5585988776655', text: 'Quero renovar Quasar' });
+  assert.equal(pixCalled, false);
+  assert.match(sent[0].text, /Lucas Parceiro/);
+  assert.doesNotMatch(sent[0].text, /PIX/i);
+});
+
+test('cliente direto escolhe plano P2 (R$ 49,90) ou créditos de revenda (R$ 10,00) e recebe PIX Copia e Cola', async () => {
+  const sent = [];
+  const mpCalls = [];
+  const connector = createQuasarStudioConnector({
+    supabaseUrl: 'https://fake.supabase.co',
+    apiKey: 'segredo-crm-123',
+    fetchImpl: makeMockQuasarFetch(({ fn, body }) => {
+      if (body.acao === 'crm_consultar') {
+        return {
+          data: {
+            encontrado: true,
+            ja_testou: true,
+            cliente: {
+              id: '33333333-3333-3333-3333-333333333333',
+              nome: 'Mariana Direta',
+              email: 'mariana@direta.com',
+              fone: '85991112233',
+              ativo: true,
+              revendedor: false,
+              eh_direto: true,
+              revendedor_pai: null,
+              plano: 'teste',
+              vence_em: '2026-12-26T00:00:00Z',
+              creditos: 0,
+              teste_videos: 1,
+              senha_criada: true,
+              ultimo_acesso: null,
+              link_ate: null,
+              situacao: 'vencido'
+            }
+          }
+        };
+      }
+      if (fn === 'mercado-pago' && body.acao === 'criar_pix') {
+        mpCalls.push(body);
+        const valor = body.tipo === 'creditos' ? body.creditos * 1000 : 4990;
+        return {
+          data: {
+            pagamento_id: 'mp-999',
+            status: 'pending',
+            valor_centavos: valor,
+            descricao: body.tipo === 'creditos' ? `${body.creditos} créditos de revenda` : 'Plano Vídeo (P2)',
+            pix_copia_cola: '00020101021226890014br.gov.bcb.pix-mock',
+            qr_base64: null,
+            ticket_url: null,
+            expira_em: '2026-12-27T12:30:00Z'
+          }
+        };
+      }
+      return { data: {} };
+    })
+  });
+
+  const engine = new AppFlowEngine({
+    enabled: true,
+    registry: new AppRegistry([connector]),
+    stateFile: tempFile('flows-pix.json'),
+    sendText: async (m) => { sent.push(m); return true; }
+  });
+
+  const chat = { conversationId: '5585991112233@s.whatsapp.net', phone: '5585991112233' };
+  await engine.handleIncomingText({ ...chat, text: 'Assinar Quasar' });
+  await engine.handleIncomingText({ ...chat, text: '2' });
+  assert.equal(mpCalls[0].tipo, 'plano');
+  assert.equal(mpCalls[0].plano, 'video');
+  assert.match(sent.at(-1).text, /49,90/);
+  assert.match(sent.at(-1).text, /00020101021226890014br\.gov\.bcb\.pix-mock/);
+
+  // Fluxo de créditos de revenda (10 créditos = R$ 100,00)
+  await engine.handleIncomingText({ ...chat, text: 'Revenda Quasar' });
+  await engine.handleIncomingText({ ...chat, text: '10' });
+  assert.equal(mpCalls[1].tipo, 'creditos');
+  assert.equal(mpCalls[1].creditos, 10);
+  assert.match(sent.at(-1).text, /100,00/);
+});
+
+test('agendador de disparos e webhook Mercado Pago validam chave e deduplicam envios', async () => {
+  const sent = [];
+  const connector = createQuasarStudioConnector({
+    supabaseUrl: 'https://fake.supabase.co',
+    apiKey: 'chave-super-secreta',
+    fetchImpl: makeMockQuasarFetch(({ body }) => {
+      if (body.acao === 'crm_avisos') {
+        return {
+          data: {
+            clientes: [
+              { id: 'c1', nome: 'Ana Teste', email: 'ana@x.com', fone: '85999001122', plano: 'teste', revendedor: false, vence_em: '2026-12-28T12:00:00Z', teste_videos: 0, dias_restantes: 1 },
+              { id: 'c2', nome: 'Bruno Expirado', email: 'bruno@x.com', fone: '85999003344', plano: 'teste', revendedor: false, vence_em: '2026-12-27T00:00:00Z', teste_videos: 1, dias_restantes: 0 }
+            ]
+          }
+        };
+      }
+      return { data: {} };
+    })
+  });
+
+  const registry = new AppRegistry([connector]);
+  const scheduler = new AppReminderScheduler({
+    enabled: true,
+    registry,
+    stateFile: tempFile('reminders.json'),
+    sendToPhone: async (m) => { sent.push(m); return true; }
+  });
+
+  // 1) Primeira rodada envia os 2 lembretes; segunda rodada deduplica (0 enviados)
+  const r1 = await scheduler.runOnce('quasar-studio');
+  assert.deepEqual(r1, { checked: 2, sent: 2, skipped: 0 });
+  const r2 = await scheduler.runOnce('quasar-studio');
+  assert.deepEqual(r2, { checked: 2, sent: 0, skipped: 2 });
+  assert.equal(classifyReminderStage({ id: 'x', nome: 'A', email: 'a@b.c', fone: '85999999999', plano: 'video', revendedor: false, vence_em: '2026-12-30T00:00:00Z', teste_videos: 0, dias_restantes: 3 })?.stage, 'plano_aviso_3d');
+
+  // 2) Webhook HTTP: rejeita chave inválida (401), aceita chave certa (200) e deduplica pagamento repetido
+  const app = express();
+  app.use(express.json());
+  app.use(appRoutes({
+    registry,
+    scheduler,
+    autoFlowEnabled: () => true,
+    remindersEnabled: () => true,
+    sendToPhone: async (m) => { sent.push(m); return true; }
+  }));
+
+  const srv = http.createServer(app);
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const port = srv.address().port;
+  try {
+    const payload = {
+      evento: 'pagamento_aprovado',
+      app: 'quasar-studio',
+      tipo: 'creditos',
+      pagamento_id: 'mp-777',
+      cliente_id: 'c1',
+      nome: 'Ana Revenda',
+      email: 'ana@x.com',
+      fone: '85999001122',
+      creditos: 10,
+      saldo: 15,
+      valor_centavos: 10000
+    };
+
+    const bad = await fetch(`http://127.0.0.1:${port}/api/apps/webhook/quasar-studio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Quasar-Crm-Key': 'errada' },
+      body: JSON.stringify(payload)
+    });
+    assert.equal(bad.status, 401);
+
+    const ok1 = await fetch(`http://127.0.0.1:${port}/api/apps/webhook/quasar-studio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Quasar-Crm-Key': 'chave-super-secreta' },
+      body: JSON.stringify(payload)
+    });
+    assert.equal(ok1.status, 200);
+    const d1 = await ok1.json();
+    assert.equal(d1.whatsapp_enviado, true);
+    assert.match(sent.at(-1).text, /\+10 créditos de revenda/);
+
+    const ok2 = await fetch(`http://127.0.0.1:${port}/api/apps/webhook/quasar-studio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Quasar-Crm-Key': 'chave-super-secreta' },
+      body: JSON.stringify(payload)
+    });
+    const d2 = await ok2.json();
+    assert.equal(d2.repetido, true);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});

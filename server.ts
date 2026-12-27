@@ -65,6 +65,11 @@ import { createOllamaProvider } from './src/ai/providers/ollama.js';
 import { createGeminiProvider } from './src/ai/providers/gemini.js';
 import { copilotRoutes } from './src/ai/routes.js';
 import { createLiveCopilot } from './src/ai/live.js';
+import { AppRegistry } from './src/apps/registry.js';
+import { createQuasarStudioConnector } from './src/apps/quasar-studio.js';
+import { AppFlowEngine } from './src/apps/flow-engine.js';
+import { AppReminderScheduler } from './src/apps/reminder-scheduler.js';
+import { appRoutes } from './src/apps/routes.js';
 
 // S2/S8: tudo que o servidor cria (data/, anexos, sessão do WhatsApp) nasce legível só pelo
 // usuário do serviço: arquivos 0600 e pastas 0700.
@@ -147,7 +152,7 @@ app.post('/api/auth/change-password', (req, res) => { if (AUTH_DISABLED) return 
 app.get('/api/auth/me', (req, res, next) => AUTH_DISABLED ? res.json({ user: PREVIEW_USER }) : whoAmI(req, res));
 app.post('/api/users', requireAuth, createUser);
 app.use('/api', (req, res, next) => {
-  if (req.path === '/health' || req.path === '/health/ready' || req.path.startsWith('/auth/')) return next();
+  if (req.path === '/health' || req.path === '/health/ready' || req.path.startsWith('/auth/') || req.path.startsWith('/apps/webhook/')) return next();
   return requireAuth(req, res, next);
 });
 
@@ -434,6 +439,7 @@ function emitStatus() {
 const resolveRecipientJidFromPhone = createRecipientResolver({ socket: () => sock, connected: () => isConnected });
 
 let liveCopilot: ReturnType<typeof createLiveCopilot> | null = null;
+let appFlowEngine: AppFlowEngine | null = null;
 const { processIncomingMessage } = createIncomingHandlers({
   mediaDir: MEDIA_DIR, maxIncomingMediaBytes: MAX_INCOMING_MEDIA_BYTES, mediaFiles, persistMediaIndex, conversations,
   processingIncomingMessageIds, upsertContact, emitConversationEvent, downloadMediaMessage, baileysLogger, outgoingMedia, conversationAliases,
@@ -443,7 +449,16 @@ const { processIncomingMessage } = createIncomingHandlers({
     assignments.set(conversationId, createQueuedAssignment(at));
     saveAssignments();
   },
-  onCustomerText: (conversationId, text) => { liveCopilot?.push(conversationId, text); },
+  onCustomerText: (conversationId, text) => {
+    liveCopilot?.push(conversationId, text);
+    const conv = conversations.get(conversationId);
+    const phone = conv?.phone || conversationId.split('@')[0].replace(/\D/g, '');
+    if (appFlowEngine && phone) {
+      void appFlowEngine.handleIncomingText({ conversationId, phone, text }).catch((err) => {
+        console.error('[CRM][apps] Erro ao processar mensagem automática:', err);
+      });
+    }
+  },
   recordCustomerMessage: (conversationId, at) => {
     const record = assignments.get(conversationId) ?? createQueuedAssignment(at);
     assignments.set(conversationId, withCustomerMessage(record, at));
@@ -955,6 +970,55 @@ app.use(messageRoutes({ recordReply: (conversationId, at) => {
   assignments.set(conversationId, withReply(record, at));
   saveAssignments();
 }, whatsapp: whatsappAccess, mediaDir: MEDIA_DIR, mediaFiles, conversations, persistMediaIndex, resolveRecipientJidFromPhone, replyAccess: conversationAccess.replyAccess, outgoingMedia, conversationAliases, audit: auditLog }));
+
+// Camada Multi-App (Quasar Studio + próximos apps): fluxo automático WhatsApp, webhook Mercado Pago e disparos de vencimento.
+const quasarAutoFlowEnabled = process.env.QUASAR_AUTO_FLOW_ENABLED === 'true';
+const quasarRemindersEnabled = process.env.QUASAR_REMINDERS_ENABLED === 'true';
+const appRegistry = new AppRegistry([createQuasarStudioConnector()]);
+
+async function sendAutomatedWhatsAppText(input: { conversationId?: string; phone: string; text: string }): Promise<boolean> {
+  if (!sock || !isConnected) return false;
+  const digits = input.phone.replace(/\D/g, '');
+  const fullDigits = digits.length >= 10 && digits.length <= 11 ? `55${digits}` : digits;
+  let recipientJid = '';
+  if (input.conversationId && /@(s\.whatsapp\.net|lid)$/.test(input.conversationId)) {
+    recipientJid = input.conversationId;
+  } else if (fullDigits.length >= 10 && fullDigits.length <= 15) {
+    recipientJid = (await resolveRecipientJidFromPhone(fullDigits)) || `${fullDigits}@s.whatsapp.net`;
+  }
+  if (!recipientJid) return false;
+  try {
+    const sent = await sock.sendMessage(recipientJid, { text: input.text });
+    if (sent) cacheMessageForRetry(sent);
+    return true;
+  } catch (err) {
+    console.error('[CRM][apps] Falha ao enviar mensagem automática no WhatsApp:', publicErrorMessage(err, 'erro de envio'));
+    return false;
+  }
+}
+
+appFlowEngine = new AppFlowEngine({
+  enabled: quasarAutoFlowEnabled,
+  registry: appRegistry,
+  stateFile: path.join(DATA_DIR, 'app-flows.json'),
+  sendText: ({ conversationId, phone, text }) => sendAutomatedWhatsAppText({ conversationId, phone, text })
+});
+
+const appReminderScheduler = new AppReminderScheduler({
+  enabled: quasarRemindersEnabled,
+  registry: appRegistry,
+  stateFile: path.join(DATA_DIR, 'app-reminders.json'),
+  sendToPhone: ({ phone, text }) => sendAutomatedWhatsAppText({ phone, text })
+});
+appReminderScheduler.start();
+
+app.use(appRoutes({
+  registry: appRegistry,
+  scheduler: appReminderScheduler,
+  autoFlowEnabled: () => quasarAutoFlowEnabled,
+  remindersEnabled: () => quasarRemindersEnabled,
+  sendToPhone: ({ phone, text }) => sendAutomatedWhatsAppText({ phone, text })
+}));
 
 io.use(async (socket, next) => {
   try {
