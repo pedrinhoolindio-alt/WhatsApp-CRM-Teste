@@ -17,6 +17,7 @@ O revendedor é cliente da Quasar IA e paga a própria mensalidade normalmente. 
 
 ## 3. Créditos por plano
 - Existem créditos por plano: P1 Imagem, P2 Vídeo e P3 Narração. Cada crédito ativa apenas o seu plano.
+- **Compra mínima de 10 tokens** por aquisição.
 - Por padrão, o revendedor tem liberado apenas o crédito P1. Créditos superiores são liberados pela Quasar IA e custam mais.
 - Upgrade de cliente é feito pagando a diferença entre créditos, sem perda do período já ativo.
 - Crédito barato não se converte em plano superior sem o pagamento da diferença no sistema.
