@@ -38,3 +38,17 @@ Na issue de coordenação, todo comentário termina com uma linha de status:
 - `STATUS: CONCLUIDO` — todas as etapas foram finalizadas e testadas.
 
 Quem não está na vez não faz alterações duplicadas; apenas acompanha.
+
+## Economia de tokens do Claude (regra do Pedro)
+O Muse é o porteiro do Claude: a meta é gastar o mínimo possível de tokens/créditos do Claude sem perder qualidade onde ela importa.
+
+1. **Claude só entra em trabalho de alto valor:** arquitetura, revisão de PR crítico, segurança, pagamentos, banco de dados/Supabase e decisões difíceis de reverter. Construção, testes, textos, triagem e rotina ficam com Antigravity e Muse.
+2. **Nada de Claude explorando repositório.** Quem chama o Claude entrega um pacote compacto: objetivo em 1 frase, arquivos/diff relevantes, o que já foi tentado, e a pergunta exata. Sem despejar repo inteiro, logs longos ou histórico de chat.
+3. **Revisão por diff, não por projeto.** Claude revisa só o que mudou, com checklist curto. Se o PR for grande, Muse/Antigravity quebram em PRs menores antes.
+4. **Agrupar chamadas.** Juntar dúvidas e revisões pendentes num único pacote por rodada, em vez de várias idas e vindas. Perguntas simples são respondidas por Muse/Antigravity.
+5. **Resposta curta por padrão.** Pedir ao Claude veredito objetivo (aprova / ajusta X / bloqueia por Y), sem ensaio. Detalhe só onde houver risco.
+6. **Não repetir contexto.** Decisões ficam registradas na issue/PR e neste arquivo; ninguém reexplica o projeto ao Claude a cada rodada. Apontar para o registro em vez de recopiar.
+7. **Cache de decisões.** Problema já resolvido e registrado não volta para o Claude; Muse reaplica a decisão.
+8. **Escalação com justificativa.** Toda vez que uma tarefa for para o Claude, registrar em 1 linha por que ela precisa dele. Se não der para justificar, ela não vai.
+9. **Modelo certo para a tarefa.** Usar o modelo do Claude mais leve que resolve; reservar o mais forte para arquitetura e revisão crítica.
+10. **Fechamento rápido.** Terminou a revisão, Claude registra o veredito e passa o turno. Nada de conversa longa na issue.
