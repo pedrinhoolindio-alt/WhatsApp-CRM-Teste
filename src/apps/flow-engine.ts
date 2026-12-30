@@ -12,7 +12,13 @@ export const RESELLER_POLICY_VERSION = '1.0';
 export const MIN_CREDIT_PURCHASE = 10;
 export const CREDIT_VALIDITY_DAYS = 90;
 
+export type FlowProfile = 'novo' | 'cliente' | 'parceiro' | 'play';
+
 export type FlowStep =
+  | 'menu_principal'
+  | 'conhecer_studio'
+  | 'menu_parceiro'
+  | 'menu_play'
   | 'pedir_nome'
   | 'pedir_email'
   | 'pedir_otp'
@@ -27,16 +33,24 @@ export type FlowSession = {
   step: FlowStep;
   phone: string;
   updatedAt: number;
+  profile?: FlowProfile;
+  protocol?: string;
+  contactName?: string;
   name?: string;
   email?: string;
   clientId?: string;
   clientName?: string;
+  clientStatus?: string;
+  clientCredits?: number;
+  clientExpiry?: string | null;
+  jaTestou?: boolean;
   allowedResellerPlans?: PlanCode[];
   selectedCreditPlan?: PlanCode;
   creditOffer?: CreditOffer;
   isReseller?: boolean;
   mensalidadeEmDia?: boolean;
   politicaAceita?: boolean;
+  invalidAttempts?: number;
 };
 
 export type ResellerPolicyAcceptanceRecord = {
@@ -63,8 +77,10 @@ export type AppFlowEngineDeps = {
   now?: () => number;
 };
 
-const ESCAPE_WORDS = new Set(['sair', 'cancelar', 'parar', 'atendente', 'humano', '0']);
+const ESCAPE_WORDS = new Set(['sair', 'cancelar', 'parar', 'atendente', 'humano']);
 const HUMAN_HANDOFF_WORDS = new Set(['atendente', 'humano', '0']);
+const SUBMENU_STEPS = new Set<FlowStep>(['conhecer_studio', 'menu_parceiro', 'menu_play']);
+const MAX_INVALID_ATTEMPTS = 2;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export type CreditOffer = { prices: Partial<Record<PlanCode, number>>; min: number; days: number };
@@ -193,6 +209,79 @@ function clientMenuText(appName: string, nome: string, resumoStatus: string, isR
   return linhas.join('\n');
 }
 
+function extractFirstName(raw?: string | null): string | null {
+  const clean = String(raw ?? '').trim();
+  if (!clean) return null;
+  if (/^[\d\s+\-()]+$/.test(clean)) return null;
+  const first = clean.split(/\s+/)[0]?.replace(/[^a-zA-ZÀ-ÿ'-]/g, '') ?? '';
+  return first.length >= 2 ? first : null;
+}
+
+function mainMenuText(firstName: string | null, protocol: string): string {
+  const greeting = firstName
+    ? `Olá, ${firstName}! Como posso te ajudar?`
+    : 'Olá! Como posso te ajudar?';
+  return [
+    greeting,
+    '1 Quero conhecer o Quasar Studio',
+    '2 Quero fazer teste grátis',
+    '3 Parceiro Quasar',
+    '4 Quasar Play (streaming)',
+    'Responda com o número da opção.',
+    `Protocolo: ${protocol}`
+  ].join('\n');
+}
+
+function knowStudioText(): string {
+  return [
+    'O Quasar Studio cria banners em imagem, vídeo animado e vídeo com narração em segundos.',
+    '',
+    'Planos mensais (Mercado Pago):',
+    '• P1 Imagem: R$ 29,90/mês',
+    '• P2 Vídeo: R$ 49,90/mês',
+    '• P3 Narração: R$ 69,90/mês',
+    '',
+    'Quer fazer o teste grátis de 3 dias (com 1 vídeo narrado)?',
+    '1 Quero fazer teste grátis',
+    '2 Falar com um atendente',
+    '0 Voltar ao menu'
+  ].join('\n');
+}
+
+function partnerMenuText(): string {
+  return [
+    'Parceiro Quasar — como posso te ajudar?',
+    '1 Comprar créditos',
+    '2 Cadastrar cliente',
+    '3 Ver meu saldo',
+    '4 Regras da revenda',
+    'Responda com o número da opção (ou 0 para voltar).'
+  ].join('\n');
+}
+
+function partnerRulesText(): string {
+  return [
+    `Regras da revenda Quasar IA (v${RESELLER_POLICY_VERSION}):`,
+    '• Somente a Quasar IA cadastra parceiros;',
+    '• Mensalidade em dia habilita compra de créditos e novos cadastros;',
+    '• Compra mínima de 10 créditos por pedido, validade de 90 dias, sem reembolso;',
+    '• Créditos são intransferíveis e ativam apenas cliente real validado.',
+    '',
+    'Digite 1 para comprar créditos, 0 para voltar ao menu ou atendente para falar com a equipe.'
+  ].join('\n');
+}
+
+function quasarPlayMenuText(): string {
+  return [
+    'Quasar Play (streaming) — como posso te ajudar?',
+    '1 Conhecer',
+    '2 Assinar',
+    '3 Renovar assinatura',
+    '4 Suporte',
+    'Responda com o número da opção (ou 0 para voltar).'
+  ].join('\n');
+}
+
 function isMensalidadeActive(c: AppClientRecord): boolean {
   if (typeof c.mensalidade_em_dia === 'boolean') return c.mensalidade_em_dia;
   return c.ativo && c.plano !== 'teste' && c.situacao === 'ativo';
@@ -216,6 +305,7 @@ export class AppFlowEngine {
   private readonly sessionTtlMs: number;
   private readonly now: () => number;
   private readonly sessions = new Map<string, FlowSession>();
+  private protocolSeq = 0;
 
   constructor(deps: AppFlowEngineDeps) {
     this.enabled = deps.enabled;
@@ -230,12 +320,25 @@ export class AppFlowEngine {
     this.load();
   }
 
+  private nextProtocol(): string {
+    this.protocolSeq += 1;
+    const year = new Date(this.now()).getUTCFullYear();
+    return `${year}-${String(this.protocolSeq).padStart(6, '0')}`;
+  }
+
   private load(): void {
     try {
       if (!fs.existsSync(this.stateFile)) return;
-      const raw = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')) as Record<string, FlowSession>;
+      const raw = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')) as Record<string, unknown>;
       const cutoff = this.now() - this.sessionTtlMs;
-      for (const [key, session] of Object.entries(raw || {})) {
+      if (typeof raw?.__protocolSeq === 'number' && Number.isFinite(raw.__protocolSeq)) {
+        this.protocolSeq = Math.max(0, Math.floor(raw.__protocolSeq));
+      }
+      const source = (raw && typeof raw.sessions === 'object' && raw.sessions !== null && !Array.isArray(raw.sessions))
+        ? raw.sessions as Record<string, FlowSession>
+        : raw as Record<string, FlowSession>;
+      for (const [key, session] of Object.entries(source || {})) {
+        if (key === '__protocolSeq') continue;
         if (session && typeof session.updatedAt === 'number' && session.updatedAt >= cutoff) {
           this.sessions.set(key, session);
         }
@@ -249,7 +352,10 @@ export class AppFlowEngine {
     try {
       fs.mkdirSync(path.dirname(this.stateFile), { recursive: true, mode: 0o700 });
       const tmp = `${this.stateFile}.${process.pid}.tmp`;
-      const obj = Object.fromEntries(this.sessions.entries());
+      const obj: Record<string, unknown> = {
+        __protocolSeq: this.protocolSeq,
+        ...Object.fromEntries(this.sessions.entries())
+      };
       fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), { mode: 0o600 });
       fs.renameSync(tmp, this.stateFile);
     } catch (err) {
@@ -298,7 +404,42 @@ export class AppFlowEngine {
     return this.enabled;
   }
 
-  async handleIncomingText(input: { conversationId: string; phone: string; text: string }): Promise<{ handled: boolean }> {
+  private async handoffToHuman(
+    conversationId: string,
+    phone: string,
+    reason: string,
+    replyText: string
+  ): Promise<void> {
+    this.clearSession(conversationId);
+    await this.onHumanHandoff?.({ conversationId, phone, reason });
+    await this.sendText({ conversationId, phone, text: replyText });
+  }
+
+  private async handleInvalidOption(
+    conversationId: string,
+    session: FlowSession,
+    retryText: string
+  ): Promise<void> {
+    const attempts = (session.invalidAttempts ?? 0) + 1;
+    if (attempts >= MAX_INVALID_ATTEMPTS) {
+      await this.handoffToHuman(
+        conversationId,
+        session.phone,
+        `Fluxo travado em ${session.step}`,
+        'Não consegui entender sua opção. Já chamei um atendente humano para continuar seu atendimento por aqui.'
+      );
+      return;
+    }
+    this.setSession(conversationId, { ...session, invalidAttempts: attempts });
+    await this.sendText({ conversationId, phone: session.phone, text: retryText });
+  }
+
+  async handleIncomingText(input: {
+    conversationId: string;
+    phone: string;
+    text: string;
+    contactName?: string;
+  }): Promise<{ handled: boolean }> {
     if (!this.enabled) return { handled: false };
     if (this.isBotPaused?.(input.conversationId)) return { handled: false };
     const cleanText = input.text.trim();
@@ -307,7 +448,10 @@ export class AppFlowEngine {
     const active = this.getActiveSession(input.conversationId);
     const norm = normalizeInput(cleanText);
 
-    if (active && ESCAPE_WORDS.has(norm)) {
+    const isEscape = Boolean(
+      active && (ESCAPE_WORDS.has(norm) || (norm === '0' && !SUBMENU_STEPS.has(active.step)))
+    );
+    if (isEscape) {
       this.clearSession(input.conversationId);
       if (HUMAN_HANDOFF_WORDS.has(norm)) {
         await this.onHumanHandoff?.({
@@ -329,7 +473,7 @@ export class AppFlowEngine {
     if (!active) {
       const connector = this.registry.matchTrigger(cleanText);
       if (!connector) return { handled: false };
-      return { handled: await this.startFlow(connector.id, input.conversationId, input.phone, norm) };
+      return { handled: await this.startFlow(connector.id, input.conversationId, input.phone, norm, input.contactName) };
     }
 
     const connector = this.registry.get(active.appId);
@@ -457,7 +601,56 @@ export class AppFlowEngine {
     await this.sendText({ conversationId, phone, text: creditAmountText(offer, plans[0]) });
   }
 
-  private async startFlow(appId: string, conversationId: string, phone: string, normTrigger: string): Promise<boolean> {
+  private async enterTrialOrClientOption(
+    appId: string,
+    appName: string,
+    conversationId: string,
+    session: FlowSession
+  ): Promise<void> {
+    if (session.clientId) {
+      this.setSession(conversationId, { ...session, step: 'menu_cliente', invalidAttempts: 0 });
+      await this.sendText({
+        conversationId,
+        phone: session.phone,
+        text: clientMenuText(
+          appName,
+          session.clientName || 'Cliente',
+          session.clientStatus || 'Conta cadastrada',
+          Boolean(session.isReseller)
+        )
+      });
+      return;
+    }
+
+    if (session.jaTestou) {
+      await this.handoffToHuman(
+        conversationId,
+        session.phone,
+        'Lead já utilizou teste grátis e pediu novo teste',
+        `Este número de WhatsApp já utilizou o teste grátis de 3 dias do *${appName}*.\n\nJá chamei um atendente para ativar seu plano (P1 R$ 29,90 · P2 R$ 49,90 · P3 R$ 69,90)!`
+      );
+      return;
+    }
+
+    this.setSession(conversationId, { ...session, step: 'pedir_nome', invalidAttempts: 0 });
+    await this.sendText({
+      conversationId,
+      phone: session.phone,
+      text: [
+        `Vamos liberar o seu *teste grátis de 3 dias* no *${appName}* (com todas as ferramentas + *1 vídeo com narração*).`,
+        '',
+        'Seu telefone já foi confirmado por este WhatsApp. Para começar, digite o seu *nome completo*:'
+      ].join('\n')
+    });
+  }
+
+  private async startFlow(
+    appId: string,
+    conversationId: string,
+    phone: string,
+    normTrigger: string,
+    contactName?: string
+  ): Promise<boolean> {
     const connector = this.registry.get(appId);
     if (!connector) return false;
     // "Já paguei" sozinho pode ser de qualquer assunto. Só responde a quem tem cadastro direto e cobrança no Studio;
@@ -487,106 +680,119 @@ export class AppFlowEngine {
       return true;
     }
 
-    if (lookup.encontrado && lookup.cliente) {
-      const c = lookup.cliente;
-      const mensalidadeEmDia = isMensalidadeActive(c);
-      const politicaAceita = c.politica_aceita === true;
-      const allowedPlans = allowedPlansOf(c);
-
-      if (normTrigger.includes('ja paguei')) {
-        try {
-          const check = await connector.checkAlreadyPaid(c.id);
-          if (paidOnly && check.situacao === 'nenhuma') return false;
-          const reply = check.situacao === 'paga'
-            ? `✅ Pagamento confirmado no *${connector.name}*! Seu acesso já está liberado${check.vence_em ? ` até *${formatDateBr(check.vence_em)}*` : ''}.`
-            : check.situacao === 'aberta'
-              ? '⏳ Conferi agora no Mercado Pago e o PIX ainda aparece pendente. Assim que compensar, seu acesso é liberado automaticamente e eu te aviso aqui!'
-              : check.situacao === 'conferir'
-                ? '🔍 Recebemos seu aviso e o pagamento está em conferência manual pela nossa equipe. Já vamos te dar retorno por aqui!'
-                : check.situacao === 'vencida' || check.situacao === 'cancelada'
-                  ? '⚠️ O último PIX venceu ou foi cancelado. Mande *Assinar Quasar* ou *Revenda Quasar* para gerar um PIX novo na hora.'
-                  : 'Não encontrei nenhuma cobrança PIX aberta para o seu cadastro. Mande *Quasar* para ver as opções.';
-          await this.sendText({ conversationId, phone, text: reply });
-        } catch (err) {
-          const msg = err instanceof AppConnectorError ? err.message : 'Não consegui consultar o Mercado Pago agora. Tente novamente em 1 minuto.';
-          await this.sendText({ conversationId, phone, text: msg });
-        }
-        return true;
-      }
-
-      const statusTexto = c.situacao === 'bloqueado'
+    const c = lookup.encontrado && lookup.cliente ? lookup.cliente : undefined;
+    const isReseller = Boolean(c?.revendedor && c.eh_direto);
+    const mensalidadeEmDia = c ? isMensalidadeActive(c) : false;
+    const politicaAceita = c?.politica_aceita === true;
+    const allowedPlans = c ? allowedPlansOf(c) : ['imagem'] as PlanCode[];
+    const statusTexto = c
+      ? (c.situacao === 'bloqueado'
         ? 'Acesso pausado'
         : c.situacao === 'vencido'
           ? (c.plano === 'teste' ? 'Teste de 3 dias encerrado' : `Plano vencido em ${formatDateBr(c.vence_em)}`)
           : c.situacao === 'teste'
             ? `Em teste grátis até ${formatDateBr(c.vence_em)} (${c.teste_videos > 0 ? 'vídeo narrado já usado' : '1 vídeo narrado disponível'})`
-            : `Plano *${c.plano}* ativo até ${formatDateBr(c.vence_em)}${c.revendedor ? ` · Saldo: ${c.creditos} créditos` : ''}`;
+            : `Plano *${c.plano}* ativo até ${formatDateBr(c.vence_em)}${c.revendedor ? ` · Saldo: ${c.creditos} créditos` : ''}`)
+      : undefined;
 
-      if (normTrigger.includes('revenda') || normTrigger.includes('credito')) {
-        await this.enterCreditPurchaseFlow(appId, connector.name, conversationId, phone, {
-          id: c.id,
-          nome: c.nome,
-          isReseller: Boolean(c.revendedor && c.eh_direto),
-          mensalidadeEmDia,
-          politicaAceita,
-          allowedPlans
-        });
-        return true;
+    if (c && normTrigger.includes('ja paguei')) {
+      try {
+        const check = await connector.checkAlreadyPaid(c.id);
+        if (paidOnly && check.situacao === 'nenhuma') return false;
+        const reply = check.situacao === 'paga'
+          ? `✅ Pagamento confirmado no *${connector.name}*! Seu acesso já está liberado${check.vence_em ? ` até *${formatDateBr(check.vence_em)}*` : ''}.`
+          : check.situacao === 'aberta'
+            ? '⏳ Conferi agora no Mercado Pago e o PIX ainda aparece pendente. Assim que compensar, seu acesso é liberado automaticamente e eu te aviso aqui!'
+            : check.situacao === 'conferir'
+              ? '🔍 Recebemos seu aviso e o pagamento está em conferência manual pela nossa equipe. Já vamos te dar retorno por aqui!'
+              : check.situacao === 'vencida' || check.situacao === 'cancelada'
+                ? '⚠️ O último PIX venceu ou foi cancelado. Mande *Assinar Quasar* ou *Revenda Quasar* para gerar um PIX novo na hora.'
+                : 'Não encontrei nenhuma cobrança PIX aberta para o seu cadastro. Mande *Quasar* para ver as opções.';
+        await this.sendText({ conversationId, phone, text: reply });
+      } catch (err) {
+        const msg = err instanceof AppConnectorError ? err.message : 'Não consegui consultar o Mercado Pago agora. Tente novamente em 1 minuto.';
+        await this.sendText({ conversationId, phone, text: msg });
       }
+      return true;
+    }
 
-      if (normTrigger.includes('assinar') || normTrigger.includes('renovar')) {
-        this.setSession(conversationId, {
-          appId,
-          step: 'escolher_plano',
-          phone,
-          clientId: c.id,
-          clientName: c.nome,
-          isReseller: Boolean(c.revendedor && c.eh_direto),
-          mensalidadeEmDia,
-          politicaAceita,
-          allowedResellerPlans: allowedPlans,
-          updatedAt: this.now()
-        });
-        await this.sendText({ conversationId, phone, text: planMenuText(connector.name) });
-        return true;
-      }
+    const protocol = this.nextProtocol();
+    const resolvedName = extractFirstName(c?.nome) ?? extractFirstName(contactName);
+    const profile: FlowProfile = normTrigger.includes('quasar play')
+      ? 'play'
+      : isReseller
+        ? 'parceiro'
+        : c
+          ? 'cliente'
+          : 'novo';
 
-      this.setSession(conversationId, {
-        appId,
-        step: 'menu_cliente',
-        phone,
-        clientId: c.id,
-        clientName: c.nome,
-        isReseller: Boolean(c.revendedor && c.eh_direto),
+    const baseSession: FlowSession = {
+      appId,
+      step: 'menu_principal',
+      phone,
+      updatedAt: this.now(),
+      profile,
+      protocol,
+      contactName: resolvedName ?? undefined,
+      clientId: c?.id,
+      clientName: c?.nome,
+      clientStatus: statusTexto,
+      clientCredits: c?.creditos,
+      clientExpiry: c?.vence_em ?? null,
+      jaTestou: Boolean(lookup.ja_testou),
+      isReseller,
+      mensalidadeEmDia,
+      politicaAceita,
+      allowedResellerPlans: allowedPlans,
+      invalidAttempts: 0
+    };
+
+    // Atalho direto: Quasar Play (streaming)
+    if (normTrigger.includes('quasar play')) {
+      this.setSession(conversationId, { ...baseSession, step: 'menu_play', profile: 'play' });
+      await this.sendText({ conversationId, phone, text: quasarPlayMenuText() });
+      return true;
+    }
+
+    // Atalho direto: Parceiro Quasar
+    if (normTrigger.includes('parceiro quasar')) {
+      this.setSession(conversationId, { ...baseSession, step: 'menu_parceiro' });
+      await this.sendText({ conversationId, phone, text: partnerMenuText() });
+      return true;
+    }
+
+    // Atalho direto: compra de créditos de revenda
+    if (c && (normTrigger.includes('revenda') || normTrigger.includes('credito'))) {
+      await this.enterCreditPurchaseFlow(appId, connector.name, conversationId, phone, {
+        id: c.id,
+        nome: c.nome,
+        isReseller,
         mensalidadeEmDia,
         politicaAceita,
-        allowedResellerPlans: allowedPlans,
-        updatedAt: this.now()
-      });
-      await this.sendText({ conversationId, phone, text: clientMenuText(connector.name, c.nome, statusTexto, Boolean(c.revendedor && c.eh_direto)) });
-      return true;
-    }
-
-    if (lookup.ja_testou) {
-      await this.sendText({
-        conversationId,
-        phone,
-        text: `Este número de WhatsApp já utilizou o teste grátis de 3 dias do *${connector.name}*.\n\nSe quiser ativar um plano (P1 R$ 29,90 · P2 R$ 49,90 · P3 R$ 69,90), responda aqui que nossa equipe finaliza seu cadastro!`
+        allowedPlans
       });
       return true;
     }
 
-    // Novo lead: inicia teste grátis de 3 dias + 1 vídeo narrado com validação de WhatsApp real + OTP de e-mail
-    this.setSession(conversationId, { appId, step: 'pedir_nome', phone, updatedAt: this.now() });
+    // Atalho direto: assinar ou renovar plano (Mercado Pago)
+    if (c && (normTrigger.includes('assinar') || normTrigger.includes('renovar'))) {
+      this.setSession(conversationId, { ...baseSession, step: 'escolher_plano' });
+      await this.sendText({ conversationId, phone, text: planMenuText(connector.name) });
+      return true;
+    }
+
+    // Atalho direto: pedido explícito de teste grátis
+    if (normTrigger.includes('teste') || normTrigger.includes('testar')) {
+      await this.enterTrialOrClientOption(appId, connector.name, conversationId, baseSession);
+      return true;
+    }
+
+    // Entrada padrão: Menu principal minimalista (adaptado do fluxo atual)
+    this.setSession(conversationId, baseSession);
     await this.sendText({
       conversationId,
       phone,
-      text: [
-        `Olá! Vamos liberar o seu *teste grátis de 3 dias* no *${connector.name}* 🚀`,
-        'Você terá acesso a todas as ferramentas + *1 vídeo com narração*.',
-        '',
-        'Seu telefone já foi confirmado por este WhatsApp. Para começar, digite o seu *nome completo*:'
-      ].join('\n')
+      text: mainMenuText(resolvedName, protocol)
     });
     return true;
   }
@@ -599,6 +805,220 @@ export class AppFlowEngine {
     norm: string
   ): Promise<void> {
     const connector = this.registry.get(appId)!;
+
+    if (session.step === 'menu_principal') {
+      if (norm === '1' || norm.includes('conhecer')) {
+        this.setSession(conversationId, { ...session, step: 'conhecer_studio', invalidAttempts: 0 });
+        await this.sendText({ conversationId, phone: session.phone, text: knowStudioText() });
+        return;
+      }
+      if (norm === '2' || norm.includes('teste')) {
+        await this.enterTrialOrClientOption(appId, connector.name, conversationId, session);
+        return;
+      }
+      if (norm === '3' || norm.includes('parceiro') || norm.includes('revend')) {
+        this.setSession(conversationId, { ...session, step: 'menu_parceiro', invalidAttempts: 0 });
+        await this.sendText({ conversationId, phone: session.phone, text: partnerMenuText() });
+        return;
+      }
+      if (norm === '4' || norm.includes('play') || norm.includes('stream')) {
+        this.setSession(conversationId, { ...session, step: 'menu_play', profile: 'play', invalidAttempts: 0 });
+        await this.sendText({ conversationId, phone: session.phone, text: quasarPlayMenuText() });
+        return;
+      }
+      await this.handleInvalidOption(
+        conversationId,
+        session,
+        'Responda apenas com o número da opção: 1, 2, 3 ou 4 (ou digite atendente).'
+      );
+      return;
+    }
+
+    if (session.step === 'conhecer_studio') {
+      if (norm === '0' || norm === 'voltar' || norm === 'menu') {
+        const protocol = session.protocol ?? this.nextProtocol();
+        this.setSession(conversationId, { ...session, step: 'menu_principal', protocol, invalidAttempts: 0 });
+        await this.sendText({
+          conversationId,
+          phone: session.phone,
+          text: mainMenuText(session.contactName ?? extractFirstName(session.clientName), protocol)
+        });
+        return;
+      }
+      if (norm === '1' || norm === 'sim' || norm.includes('teste')) {
+        await this.enterTrialOrClientOption(appId, connector.name, conversationId, session);
+        return;
+      }
+      if (norm === '2' || norm.includes('atendente')) {
+        await this.handoffToHuman(
+          conversationId,
+          session.phone,
+          'Quasar Studio — conhecer com atendente',
+          'Certo! Já chamei um atendente para tirar suas dúvidas sobre o Quasar Studio.'
+        );
+        return;
+      }
+      await this.handleInvalidOption(
+        conversationId,
+        session,
+        'Digite 1 para fazer o teste grátis, 2 para falar com um atendente ou 0 para voltar ao menu.'
+      );
+      return;
+    }
+
+    if (session.step === 'menu_parceiro') {
+      if (norm === '0' || norm === 'voltar' || norm === 'menu') {
+        const protocol = session.protocol ?? this.nextProtocol();
+        this.setSession(conversationId, { ...session, step: 'menu_principal', protocol, invalidAttempts: 0 });
+        await this.sendText({
+          conversationId,
+          phone: session.phone,
+          text: mainMenuText(session.contactName ?? extractFirstName(session.clientName), protocol)
+        });
+        return;
+      }
+      if (norm === '1' || norm.includes('comprar') || norm.includes('credito')) {
+        await this.enterCreditPurchaseFlow(appId, connector.name, conversationId, session.phone, {
+          id: session.clientId || '',
+          nome: session.clientName || session.contactName || 'Parceiro',
+          isReseller: Boolean(session.isReseller && session.clientId),
+          mensalidadeEmDia: Boolean(session.mensalidadeEmDia),
+          politicaAceita: Boolean(session.politicaAceita),
+          allowedPlans: session.allowedResellerPlans?.length ? session.allowedResellerPlans : ['imagem']
+        });
+        return;
+      }
+      if (norm === '2' || norm.includes('cadastrar') || norm.includes('cliente')) {
+        if (!session.isReseller || !session.clientId) {
+          this.clearSession(conversationId);
+          await this.sendText({
+            conversationId,
+            phone: session.phone,
+            text: 'O cadastro de clientes é exclusivo para parceiros cadastrados pela Quasar IA. Se quiser se tornar parceiro, digite atendente.'
+          });
+          return;
+        }
+        if (!session.mensalidadeEmDia) {
+          this.setSession(conversationId, { ...session, step: 'escolher_plano', invalidAttempts: 0 });
+          await this.sendText({
+            conversationId,
+            phone: session.phone,
+            text: [
+              'Sua mensalidade pessoal precisa estar em dia para cadastrar novos clientes.',
+              '',
+              planMenuText(connector.name)
+            ].join('\n')
+          });
+          return;
+        }
+        const res = await connector.generateAccessLink(session.clientId);
+        this.clearSession(conversationId);
+        await this.sendText({
+          conversationId,
+          phone: session.phone,
+          text: `Para cadastrar um novo cliente usando seus créditos, acesse seu painel de parceiro por este link:\n${res.link_acesso}`
+        });
+        return;
+      }
+      if (norm === '3' || norm.includes('saldo')) {
+        if (!session.isReseller || !session.clientId) {
+          await this.sendText({
+            conversationId,
+            phone: session.phone,
+            text: 'Este número não possui conta de parceiro ativa. Digite 0 para voltar ao menu ou atendente para falar com a equipe.'
+          });
+          return;
+        }
+        const plans = (session.allowedResellerPlans?.length ? session.allowedResellerPlans : (['imagem'] as PlanCode[]))
+          .map((p) => CREDIT_PLAN_INFO[p].rotulo)
+          .join(', ');
+        const mensalidadeTexto = session.mensalidadeEmDia
+          ? `em dia (até ${formatDateBr(session.clientExpiry)})`
+          : 'vencida (regularize para liberar compras e cadastros)';
+        await this.sendText({
+          conversationId,
+          phone: session.phone,
+          text: [
+            `Saldo de créditos: *${session.clientCredits ?? 0}*`,
+            `Mensalidade: ${mensalidadeTexto}`,
+            `Créditos liberados: ${plans}`,
+            '',
+            'Digite 1 para comprar créditos, 0 para voltar ao menu ou atendente.'
+          ].join('\n')
+        });
+        return;
+      }
+      if (norm === '4' || norm.includes('regra') || norm.includes('politica')) {
+        await this.sendText({ conversationId, phone: session.phone, text: partnerRulesText() });
+        return;
+      }
+      await this.handleInvalidOption(
+        conversationId,
+        session,
+        'Digite 1 para comprar créditos, 2 para cadastrar cliente, 3 para ver saldo, 4 para regras ou 0 para voltar.'
+      );
+      return;
+    }
+
+    if (session.step === 'menu_play') {
+      if (norm === '0' || norm === 'voltar' || norm === 'menu') {
+        const protocol = session.protocol ?? this.nextProtocol();
+        this.setSession(conversationId, { ...session, step: 'menu_principal', protocol, invalidAttempts: 0 });
+        await this.sendText({
+          conversationId,
+          phone: session.phone,
+          text: mainMenuText(session.contactName ?? extractFirstName(session.clientName), protocol)
+        });
+        return;
+      }
+      if (norm === '1' || norm.includes('conhecer')) {
+        await this.handoffToHuman(
+          conversationId,
+          session.phone,
+          'Quasar Play (streaming) — Conhecer',
+          'Perfeito! Já chamei um atendente para te apresentar o Quasar Play (streaming).'
+        );
+        return;
+      }
+      if (norm === '2' || norm.includes('assinar')) {
+        await this.handoffToHuman(
+          conversationId,
+          session.phone,
+          'Quasar Play (streaming) — Assinar',
+          'Perfeito! Já chamei um atendente para finalizar sua assinatura do Quasar Play (streaming).'
+        );
+        return;
+      }
+      if (norm === '3' || norm.includes('renovar')) {
+        if (session.clientId) {
+          this.setSession(conversationId, { ...session, step: 'escolher_plano', invalidAttempts: 0 });
+          await this.sendText({ conversationId, phone: session.phone, text: planMenuText(connector.name) });
+          return;
+        }
+        await this.handoffToHuman(
+          conversationId,
+          session.phone,
+          'Quasar Play (streaming) — Renovar assinatura (sem cadastro automático)',
+          'Já chamei um atendente para enviar a sua renovação do Quasar Play (streaming) via Mercado Pago.'
+        );
+        return;
+      }
+      if (norm === '4' || norm.includes('suporte')) {
+        await this.handoffToHuman(
+          conversationId,
+          session.phone,
+          'Quasar Play (streaming) — Suporte',
+          'Certo! Já chamei um atendente para o suporte do Quasar Play (streaming). Pode descrever o que aconteceu enquanto isso.'
+        );
+        return;
+      }
+      await this.handleInvalidOption(
+        conversationId,
+        session,
+        'Digite 1 para Conhecer, 2 para Assinar, 3 para Renovar assinatura, 4 para Suporte ou 0 para voltar.'
+      );
+      return;
+    }
 
     if (session.step === 'pedir_nome') {
       const name = cleanText.replace(/\s+/g, ' ').slice(0, 80);
