@@ -291,7 +291,7 @@ test('cliente direto escolhe plano P2 (R$ 49,90); revenda exige cadastro pelo Pe
   assert.equal(mpCalls.length, 2);
 });
 
-test('"já paguei" de quem não é cliente direto do Studio, ou sem cobrança, fica quieto; Quasar Play é outro assunto', async () => {
+test('"já paguei" de quem não é cliente direto do Studio, ou sem cobrança, fica quieto', async () => {
   const sent = [];
   let consulta = { encontrado: false, ja_testou: false };
   let situacao = 'nenhuma';
@@ -323,7 +323,6 @@ test('"já paguei" de quem não é cliente direto do Studio, ou sem cobrança, f
   fora = true;
   assert.equal(await dizer('Já paguei'), false);
   fora = false;
-  for (const text of ['Quero renovar o Quasar Play', 'já paguei o Quasar Play']) assert.equal(await dizer(text), false);
   assert.equal(sent.length, 0);
 
   situacao = 'aberta';
@@ -332,6 +331,149 @@ test('"já paguei" de quem não é cliente direto do Studio, ou sem cobrança, f
   situacao = 'nenhuma';
   assert.equal(await dizer('Já paguei o Quasar Studio'), true);
   assert.match(sent.at(-1).text, /Não encontrei nenhuma cobrança/i);
+});
+
+test('fluxo WhatsApp minimalista Quasar: saudação com nome, 4 opções, Parceiro Quasar, Quasar Play (streaming) e handoff automático', async () => {
+  const sent = [];
+  const handoffs = [];
+  const mpCalls = [];
+  let lookupMode = 'novo';
+  const connector = createQuasarStudioConnector({
+    supabaseUrl: 'https://fake.supabase.co',
+    apiKey: 'segredo-crm-123',
+    fetchImpl: makeMockQuasarFetch(({ fn, body }) => {
+      if (body.acao === 'crm_consultar') {
+        if (lookupMode === 'parceiro') {
+          return {
+            data: {
+              encontrado: true,
+              ja_testou: true,
+              cliente: {
+                id: 'parceiro-1',
+                nome: 'Pedro Alves',
+                email: 'pedro@quasar.ia',
+                fone: '85999112233',
+                ativo: true,
+                revendedor: true,
+                eh_direto: true,
+                revendedor_pai: null,
+                plano: 'narracao',
+                vence_em: '2027-01-30T00:00:00Z',
+                creditos: 15,
+                teste_videos: 1,
+                senha_criada: true,
+                ultimo_acesso: null,
+                link_ate: null,
+                situacao: 'ativo',
+                mensalidade_em_dia: true,
+                politica_aceita: true,
+                planos_revenda: ['imagem', 'video']
+              }
+            }
+          };
+        }
+        return { data: { encontrado: false, ja_testou: false } };
+      }
+      if (body.acao === 'crm_link') {
+        return { data: { id: 'parceiro-1', codigo_convite: 'tok1', link_acesso: 'https://quasar-studio.workers.dev/entrar/#convite=tok1' } };
+      }
+      if (fn === 'mercado-pago' && body.acao === 'criar_pix') {
+        mpCalls.push(body);
+        return {
+          data: {
+            pagamento_id: 'mp-play-1',
+            status: 'pending',
+            valor_centavos: 2990,
+            descricao: 'Plano Imagem (P1)',
+            pix_copia_cola: '000201010212-pix-renovacao',
+            qr_base64: null,
+            ticket_url: null,
+            expira_em: '2026-12-31T12:00:00Z'
+          }
+        };
+      }
+      return { data: {} };
+    })
+  });
+
+  const engine = new AppFlowEngine({
+    enabled: true,
+    registry: new AppRegistry([connector]),
+    stateFile: tempFile('flows-minimalista.json'),
+    sendText: async (m) => { sent.push(m); return true; },
+    onHumanHandoff: (info) => { handoffs.push(info); }
+  });
+
+  // 1) Novo lead recebe menu minimalista com saudação pelo nome, 4 opções, protocolo e sem "Já sou cliente"
+  const lead = { conversationId: '5585999000001@s.whatsapp.net', phone: '5585999000001', contactName: 'Pedro Henrique' };
+  await engine.handleIncomingText({ ...lead, text: 'Quasar' });
+  const menu = sent.at(-1).text;
+  assert.match(menu, /^Olá, Pedro! Como posso te ajudar\?/);
+  assert.match(menu, /1 Quero conhecer o Quasar Studio/);
+  assert.match(menu, /2 Quero fazer teste grátis/);
+  assert.match(menu, /3 Parceiro Quasar/);
+  assert.match(menu, /4 Quasar Play \(streaming\)/);
+  assert.match(menu, /Responda com o número da opção\./);
+  assert.match(menu, /Protocolo: \d{4}-000001/);
+  assert.doesNotMatch(menu, /Já sou cliente/i);
+
+  // 2) Opção 1 (Quero conhecer) apresenta resumo e planos, e 0 volta ao menu
+  await engine.handleIncomingText({ ...lead, text: '1' });
+  assert.match(sent.at(-1).text, /P1 Imagem: R\$ 29,90/);
+  assert.match(sent.at(-1).text, /teste grátis de 3 dias/i);
+  await engine.handleIncomingText({ ...lead, text: '0' });
+  assert.match(sent.at(-1).text, /1 Quero conhecer o Quasar Studio/);
+
+  // 3) Opção 4 (Quasar Play streaming): nunca escreve "Só cliente final" nem "sem parceiro"; Conhecer/Assinar/Suporte vão para humano
+  await engine.handleIncomingText({ ...lead, text: '4' });
+  const playMenu = sent.at(-1).text;
+  assert.match(playMenu, /Quasar Play \(streaming\)/);
+  assert.match(playMenu, /1 Conhecer/);
+  assert.match(playMenu, /2 Assinar/);
+  assert.match(playMenu, /3 Renovar assinatura/);
+  assert.match(playMenu, /4 Suporte/);
+  assert.doesNotMatch(playMenu, /só cliente final|so cliente final|sem parceiro/i);
+
+  await engine.handleIncomingText({ ...lead, text: '1' });
+  assert.equal(handoffs.length, 1);
+  assert.match(handoffs[0].reason, /Quasar Play \(streaming\) — Conhecer/);
+
+  // 4) Parceiro Quasar: saldo, regras e Quasar Play -> 3 Renovar assinatura via Mercado Pago
+  lookupMode = 'parceiro';
+  const parceiro = { conversationId: '5585999112233@s.whatsapp.net', phone: '5585999112233', contactName: 'Pedro Alves' };
+  await engine.handleIncomingText({ ...parceiro, text: 'Parceiro Quasar' });
+  assert.match(sent.at(-1).text, /1 Comprar créditos/);
+  assert.match(sent.at(-1).text, /2 Cadastrar cliente/);
+  assert.match(sent.at(-1).text, /3 Ver meu saldo/);
+  assert.match(sent.at(-1).text, /4 Regras da revenda/);
+
+  await engine.handleIncomingText({ ...parceiro, text: '3' });
+  assert.match(sent.at(-1).text, /Saldo de créditos: \*15\*/);
+
+  await engine.handleIncomingText({ ...parceiro, text: '4' });
+  assert.match(sent.at(-1).text, /Compra mínima de 10 créditos/);
+
+  await engine.handleIncomingText({ ...parceiro, text: '0' });
+  await engine.handleIncomingText({ ...parceiro, text: '4' }); // Quasar Play (streaming)
+  await engine.handleIncomingText({ ...parceiro, text: '3' }); // Renovar assinatura -> Mercado Pago
+  assert.match(sent.at(-1).text, /Mercado Pago/i);
+  await engine.handleIncomingText({ ...parceiro, text: '1' }); // P1
+  assert.equal(mpCalls.length, 1);
+  assert.match(sent.at(-1).text, /000201010212-pix-renovacao/);
+
+  // 5) Fluxo travado (2 respostas inválidas seguidas) chama atendimento humano automaticamente
+  const travado = { conversationId: '5585999000099@s.whatsapp.net', phone: '5585999000099', contactName: 'Lucas' };
+  await engine.handleIncomingText({ ...travado, text: 'Quasar' });
+  await engine.handleIncomingText({ ...travado, text: 'abc' });
+  assert.equal(handoffs.length, 1);
+  await engine.handleIncomingText({ ...travado, text: 'xyz' });
+  assert.equal(handoffs.length, 2);
+  assert.match(handoffs[1].reason, /Fluxo travado/i);
+
+  // Garantia global: nenhuma mensagem enviada ao cliente menciona "Só cliente final" ou "sem parceiro"
+  for (const msg of sent) {
+    assert.doesNotMatch(msg.text, /só cliente final|so cliente final|sem parceiro/i);
+  }
 });
 
 test('agendador de disparos e webhook Mercado Pago validam chave e deduplicam envios', async () => {

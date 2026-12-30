@@ -461,7 +461,7 @@ const { processIncomingMessage } = createIncomingHandlers({
     const conv = conversations.get(conversationId);
     const phone = conv?.phone || conversationId.split('@')[0].replace(/\D/g, '');
     if (appFlowEngine && phone) {
-      void appFlowEngine.handleIncomingText({ conversationId, phone, text }).catch((err) => {
+      void appFlowEngine.handleIncomingText({ conversationId, phone, text, contactName: conv?.name }).catch((err) => {
         console.error('[CRM][apps] Erro ao processar mensagem automática:', err);
       });
     }
