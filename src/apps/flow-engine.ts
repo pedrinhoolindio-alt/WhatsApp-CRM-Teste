@@ -24,6 +24,7 @@ export type FlowSession = {
   email?: string;
   clientId?: string;
   clientName?: string;
+  lastOtpSentAt?: number;
 };
 
 export type SendTextFn = (input: { conversationId: string; phone: string; text: string }) => Promise<boolean>;
@@ -34,9 +35,13 @@ export type AppFlowEngineDeps = {
   stateFile: string;
   sendText: SendTextFn;
   sessionTtlMs?: number;
+  maxSessions?: number;
+  otpResendCooldownMs?: number;
   now?: () => number;
 };
 
+const DEFAULT_MAX_SESSIONS = 2_000;
+const DEFAULT_OTP_RESEND_COOLDOWN_MS = 60_000;
 const ESCAPE_WORDS = new Set(['sair', 'cancelar', 'parar', 'atendente', 'humano', '0']);
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -110,6 +115,8 @@ export class AppFlowEngine {
   private readonly stateFile: string;
   private readonly sendText: SendTextFn;
   private readonly sessionTtlMs: number;
+  private readonly maxSessions: number;
+  private readonly otpResendCooldownMs: number;
   private readonly now: () => number;
   private readonly sessions = new Map<string, FlowSession>();
 
@@ -119,6 +126,8 @@ export class AppFlowEngine {
     this.stateFile = deps.stateFile;
     this.sendText = deps.sendText;
     this.sessionTtlMs = deps.sessionTtlMs ?? 30 * 60_000;
+    this.maxSessions = Math.max(1, deps.maxSessions ?? DEFAULT_MAX_SESSIONS);
+    this.otpResendCooldownMs = Math.max(0, deps.otpResendCooldownMs ?? DEFAULT_OTP_RESEND_COOLDOWN_MS);
     this.now = deps.now ?? (() => Date.now());
     this.load();
   }
@@ -133,8 +142,21 @@ export class AppFlowEngine {
           this.sessions.set(key, session);
         }
       }
+      this.pruneSessions(this.now());
     } catch {
       // Estado volátil de conversa: se estiver corrompido, recomeça limpo.
+    }
+  }
+
+  private pruneSessions(at: number): void {
+    const cutoff = at - this.sessionTtlMs;
+    for (const [key, session] of this.sessions) {
+      if (session.updatedAt < cutoff) this.sessions.delete(key);
+    }
+    while (this.sessions.size > this.maxSessions) {
+      const oldestKey = this.sessions.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.sessions.delete(oldestKey);
     }
   }
 
@@ -162,7 +184,10 @@ export class AppFlowEngine {
   }
 
   private setSession(conversationId: string, session: FlowSession): void {
-    this.sessions.set(conversationId, { ...session, updatedAt: this.now() });
+    const at = this.now();
+    this.sessions.delete(conversationId);
+    this.sessions.set(conversationId, { ...session, updatedAt: at });
+    this.pruneSessions(at);
     this.persist();
   }
 
@@ -339,7 +364,7 @@ export class AppFlowEngine {
         }
         throw err;
       }
-      this.setSession(conversationId, { ...session, step: 'pedir_otp', email });
+      this.setSession(conversationId, { ...session, step: 'pedir_otp', email, lastOtpSentAt: this.now() });
       await this.sendText({
         conversationId,
         phone: session.phone,
@@ -350,7 +375,18 @@ export class AppFlowEngine {
 
     if (session.step === 'pedir_otp') {
       if (norm === 'reenviar') {
+        const elapsed = session.lastOtpSentAt ? this.now() - session.lastOtpSentAt : this.otpResendCooldownMs;
+        if (elapsed < this.otpResendCooldownMs) {
+          const waitSec = Math.max(1, Math.ceil((this.otpResendCooldownMs - elapsed) / 1000));
+          await this.sendText({
+            conversationId,
+            phone: session.phone,
+            text: `Aguarde *${waitSec} segundos* antes de pedir um novo código para *${session.email}*.`
+          });
+          return;
+        }
         await connector.sendEmailOtp({ name: session.name || 'Cliente', email: session.email!, phone: session.phone });
+        this.setSession(conversationId, { ...session, lastOtpSentAt: this.now() });
         await this.sendText({ conversationId, phone: session.phone, text: `Pronto! Enviei um novo código de 6 dígitos para *${session.email}*.` });
         return;
       }

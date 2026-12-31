@@ -2,7 +2,9 @@
 // - /api/apps/webhook/:appId (servidor ↔ servidor, autenticado via X-Quasar-Crm-Key, recebe pagamento aprovado e avisa no WhatsApp)
 // - /api/apps, /api/apps/:appId/client, /api/apps/:appId/pix, /api/apps/:appId/link, /api/apps/:appId/reminders/run (autenticadas no CRM)
 import express from 'express';
-import { currentUser } from '../auth.js';
+import { currentUser, originKey } from '../auth.js';
+import type { AuditLog } from '../ops/audit-log.js';
+import { auditDenied } from '../crm/audited.js';
 import type { AppRegistry } from './registry.js';
 import { formatPixMessage } from './flow-engine.js';
 import { formatPaymentApprovedMessage, type AppReminderScheduler } from './reminder-scheduler.js';
@@ -14,21 +16,82 @@ export type AppRoutesDeps = {
   autoFlowEnabled: () => boolean;
   remindersEnabled: () => boolean;
   sendToPhone: (input: { phone: string; text: string }) => Promise<boolean>;
+  audit?: AuditLog;
+  now?: () => number;
 };
 
-export function appRoutes({ registry, scheduler, autoFlowEnabled, remindersEnabled, sendToPhone }: AppRoutesDeps) {
-  const router = express.Router();
+const WEBHOOK_FAILURE_WINDOW_MS = 15 * 60 * 1000;
+const WEBHOOK_MAX_LOCK_MS = 15 * 60 * 1000;
+const WEBHOOK_FREE_FAILURES = 5;
+const MAX_TRACKED_WEBHOOK_ORIGINS = 10_000;
 
-  // Webhook servidor ↔ servidor (isento de cookie de login, validado por chave secreta em tempo constante)
+type WebhookOriginCounter = { failures: number; lastFailure: number; lockedUntil: number };
+
+export function appRoutes({ registry, scheduler, autoFlowEnabled, remindersEnabled, sendToPhone, audit, now = () => Date.now() }: AppRoutesDeps) {
+  const router = express.Router();
+  const webhookFailuresByOrigin = new Map<string, WebhookOriginCounter>();
+
+  function webhookRetryAfterSeconds(key: string, at: number): number {
+    const counter = webhookFailuresByOrigin.get(key);
+    if (!counter || counter.lockedUntil <= at) return 0;
+    return Math.ceil((counter.lockedUntil - at) / 1000);
+  }
+
+  function registerWebhookFailure(key: string, at: number): void {
+    const prev = webhookFailuresByOrigin.get(key);
+    const expired = prev ? (at - prev.lastFailure > WEBHOOK_FAILURE_WINDOW_MS && prev.lockedUntil <= at) : true;
+    const counter: WebhookOriginCounter = prev && !expired ? prev : { failures: 0, lastFailure: 0, lockedUntil: 0 };
+    counter.failures += 1;
+    counter.lastFailure = at;
+    if (counter.failures >= WEBHOOK_FREE_FAILURES) {
+      counter.lockedUntil = at + Math.min(WEBHOOK_MAX_LOCK_MS, 30_000 * 2 ** Math.min(10, counter.failures - WEBHOOK_FREE_FAILURES));
+    }
+    webhookFailuresByOrigin.delete(key);
+    webhookFailuresByOrigin.set(key, counter);
+    if (webhookFailuresByOrigin.size > MAX_TRACKED_WEBHOOK_ORIGINS) {
+      for (const [oldKey, oldCounter] of webhookFailuresByOrigin) {
+        if (webhookFailuresByOrigin.size <= MAX_TRACKED_WEBHOOK_ORIGINS) break;
+        if (oldKey !== key && oldCounter.lockedUntil <= at) webhookFailuresByOrigin.delete(oldKey);
+      }
+      for (const oldKey of webhookFailuresByOrigin.keys()) {
+        if (webhookFailuresByOrigin.size <= MAX_TRACKED_WEBHOOK_ORIGINS) break;
+        if (oldKey !== key) webhookFailuresByOrigin.delete(oldKey);
+      }
+    }
+  }
+
+  function requireAdmin(req: express.Request, res: express.Response, route: string): boolean {
+    const actor = currentUser(req);
+    if (actor && actor.role === 'admin') return true;
+    if (actor) {
+      const targetId = typeof req.params.appId === 'string' && req.params.appId ? req.params.appId : 'apps';
+      auditDenied(audit, actor, route, { type: 'settings', id: targetId });
+    }
+    res.status(403).json({ error: 'Apenas o administrador geral pode acessar integrações de apps.' });
+    return false;
+  }
+
+  // Webhook servidor ↔ servidor (isento de cookie de login, validado por chave secreta em tempo constante + rate limit por origem)
   router.post('/api/apps/webhook/:appId', async (req, res) => {
+    const at = now();
+    const key = originKey(req.ip || req.socket?.remoteAddress);
+    const wait = webhookRetryAfterSeconds(key, at);
+    if (wait > 0) {
+      res.setHeader('Retry-After', String(wait));
+      return res.status(429).json({ error: `Muitas tentativas inválidas. Tente novamente em ${wait} segundos.` });
+    }
+
     const connector = registry.get(req.params.appId);
     if (!connector || !connector.isConfigured()) {
       return res.status(404).json({ error: 'App não configurado.' });
     }
     const receivedKey = String(req.headers['x-quasar-crm-key'] ?? '');
     if (!connector.verifyWebhookKey(receivedKey)) {
+      registerWebhookFailure(key, at);
       return res.status(401).json({ error: 'Chave de integração inválida.' });
     }
+    webhookFailuresByOrigin.delete(key);
+
     const body = (req.body ?? {}) as Partial<AppPaymentWebhookPayload>;
     if (body.evento !== 'pagamento_aprovado' || !body.pagamento_id || !body.tipo) {
       return res.status(400).json({ error: 'Payload de webhook inválido.' });
@@ -48,7 +111,8 @@ export function appRoutes({ registry, scheduler, autoFlowEnabled, remindersEnabl
     return res.json({ ok: true, whatsapp_enviado: enviado });
   });
 
-  router.get('/api/apps', (_req, res) => {
+  router.get('/api/apps', (req, res) => {
+    if (!requireAdmin(req, res, 'GET /api/apps')) return;
     const apps = registry.list().map((c) => ({
       id: c.id,
       name: c.name,
@@ -61,6 +125,7 @@ export function appRoutes({ registry, scheduler, autoFlowEnabled, remindersEnabl
   });
 
   router.get('/api/apps/:appId/client', async (req, res) => {
+    if (!requireAdmin(req, res, 'GET /api/apps/:appId/client')) return;
     const connector = registry.get(req.params.appId);
     if (!connector || !connector.isConfigured()) {
       return res.status(404).json({ error: 'App não configurado.' });
@@ -80,6 +145,7 @@ export function appRoutes({ registry, scheduler, autoFlowEnabled, remindersEnabl
   });
 
   router.post('/api/apps/:appId/pix', async (req, res) => {
+    if (!requireAdmin(req, res, 'POST /api/apps/:appId/pix')) return;
     const connector = registry.get(req.params.appId);
     if (!connector || !connector.isConfigured()) {
       return res.status(404).json({ error: 'App não configurado.' });
@@ -110,6 +176,7 @@ export function appRoutes({ registry, scheduler, autoFlowEnabled, remindersEnabl
   });
 
   router.post('/api/apps/:appId/link', async (req, res) => {
+    if (!requireAdmin(req, res, 'POST /api/apps/:appId/link')) return;
     const connector = registry.get(req.params.appId);
     if (!connector || !connector.isConfigured()) {
       return res.status(404).json({ error: 'App não configurado.' });
@@ -137,10 +204,7 @@ export function appRoutes({ registry, scheduler, autoFlowEnabled, remindersEnabl
   });
 
   router.post('/api/apps/:appId/reminders/run', async (req, res) => {
-    const actor = currentUser(req);
-    if (actor.role !== 'admin') {
-      return res.status(403).json({ error: 'Apenas o administrador geral pode executar disparos.' });
-    }
+    if (!requireAdmin(req, res, 'POST /api/apps/:appId/reminders/run')) return;
     const connector = registry.get(req.params.appId);
     if (!connector || !connector.isConfigured()) {
       return res.status(404).json({ error: 'App não configurado.' });

@@ -1017,7 +1017,8 @@ app.use(appRoutes({
   scheduler: appReminderScheduler,
   autoFlowEnabled: () => quasarAutoFlowEnabled,
   remindersEnabled: () => quasarRemindersEnabled,
-  sendToPhone: ({ phone, text }) => sendAutomatedWhatsAppText({ phone, text })
+  sendToPhone: ({ phone, text }) => sendAutomatedWhatsAppText({ phone, text }),
+  audit: auditLog
 }));
 
 io.use(async (socket, next) => {

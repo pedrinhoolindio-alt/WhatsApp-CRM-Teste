@@ -17,6 +17,16 @@ export type MediaRoutesDeps = {
   audit?: AuditLog;
 };
 
+const SAFE_INLINE_MIMETYPES = new Set([
+  'image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp', 'image/avif',
+  'video/mp4', 'video/webm', 'video/quicktime', 'video/3gpp',
+  'audio/mpeg', 'audio/mp3', 'audio/ogg', 'audio/opus', 'audio/wav', 'audio/webm', 'audio/mp4', 'audio/aac', 'audio/amr'
+]);
+
+const ACTIVE_CONTENT_MIMETYPES = new Set([
+  'image/svg+xml', 'text/html', 'application/xhtml+xml', 'application/javascript', 'text/javascript', 'text/xml', 'application/xml'
+]);
+
 export function mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, canViewConversation, audit }: MediaRoutesDeps) {
   const router = express.Router();
 
@@ -59,12 +69,16 @@ export function mediaRoutes({ mediaDir: MEDIA_DIR, mediaFiles, conversations, ca
     }
     const bytes = check.bytes!;
 
-    const disposition = ['image', 'video', 'audio', 'sticker'].includes(media.kind) ? 'inline' : 'attachment';
+    const normalizedMime = String(media.mimetype || '').split(';')[0].trim().toLowerCase();
+    const isSafeInline = ['image', 'video', 'audio', 'sticker'].includes(media.kind) && SAFE_INLINE_MIMETYPES.has(normalizedMime);
+    const disposition = isSafeInline ? 'inline' : 'attachment';
+    const responseMime = ACTIVE_CONTENT_MIMETYPES.has(normalizedMime) ? 'application/octet-stream' : (media.mimetype || 'application/octet-stream');
     const safeFallbackName = media.originalName.replace(/["\\\\\r\n]/g, '_');
-    res.setHeader('Content-Type', media.mimetype);
+    res.setHeader('Content-Type', responseMime);
     res.setHeader('Content-Length', String(bytes.length));
     res.setHeader('Content-Disposition', `${disposition}; filename="${safeFallbackName}"; filename*=UTF-8''${encodeURIComponent(media.originalName)}`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cache-Control', 'private, no-store');
     res.end(bytes);
   });
