@@ -1,6 +1,6 @@
 declare const __CRM_VERCEL_PREVIEW__: boolean;
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createSendKeys, fileSendSignature, textSendSignature } from './crm/send-keys';
 import { io, Socket } from 'socket.io-client';
 import { loginCodeField, loginRequestBody, type CodeMode } from './ui/login-form';
@@ -155,6 +155,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [sendingAttachment, setSendingAttachment] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const messagesAreaRef = useRef<HTMLDivElement>(null);
+  const scrollAfterSendRef = useRef<string | null>(null);
   // F1.7: chave de idempotência por envio (src/crm/send-keys.ts): sobrevive a recarregar a
   // página e cada envio pendente tem a sua; o servidor não manda duas vezes o mesmo envio.
   const sendKeysRef = useRef(createSendKeys({ storage: typeof sessionStorage === 'undefined' ? null : sessionStorage }));
@@ -186,6 +188,12 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   const [draggedKanbanId, setDraggedKanbanId] = useState('');
   const [kanbanDropTarget, setKanbanDropTarget] = useState<KanbanStage | null>(null);
   const [kanbanBusy, setKanbanBusy] = useState(false);
+  const kanbanBoardRef = useRef<HTMLDivElement | null>(null);
+  const kanbanReturnRef = useRef<{ scrollLeft: number; scrollTop: number } | null>(null);
+  const avatarLoadedRef = useRef<Set<string>>(new Set());
+  const [avatarByConversation, setAvatarByConversation] = useState<Record<string, string | null>>({});
+  // Conversa aberta pelo Kanban: o botão de voltar só aparece enquanto ela estiver ativa.
+  const [kanbanOriginId, setKanbanOriginId] = useState('');
   const [contactsList, setContactsList] = useState<Contact[]>([]);
   const [selectedClient, setSelectedClient] = useState<Contact | null>(null);
   const [teamMembers, setTeamMembers] = useState<Array<{id:string;name:string}>>([]);
@@ -242,6 +250,8 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   }
   function navigateModule(module: typeof activeModule) {
     if (!moduleAllowed(user, module)) return;
+    setKanbanOriginId('');
+    kanbanReturnRef.current = null;
     setActiveModule(module);
     setSelectedClient(null);
     if (module === 'inbox') setInboxView('queue');
@@ -249,10 +259,23 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
     setShowKanban(module === 'kanban');
   }
   function openFromKanban(id: string) {
+    const board = kanbanBoardRef.current;
+    kanbanReturnRef.current = { scrollLeft: board?.scrollLeft ?? 0, scrollTop: board?.scrollTop ?? 0 };
+    setKanbanOriginId(id);
     setShowKanban(false);
     setShowContacts(false);
     setActiveModule('inbox');
+    setInboxView('chat');
     openConversation(id);
+  }
+
+  function returnToKanban() {
+    setCopilotOpen(false);
+    setDetailsOpen(false);
+    setKanbanOriginId('');
+    setShowContacts(false);
+    setShowKanban(true);
+    setActiveModule('kanban');
   }
 
   const navItems: Array<{ id: typeof activeModule; label: string; Icon: typeof LayoutDashboard; count?: number }> = [
@@ -268,6 +291,52 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
   ];
   const slaAlertCount = Object.values(slaAlertsByConversation).reduce((sum, list) => sum + list.length, 0);
   const active = conversations.find(c => c.id === activeId);
+  useEffect(() => {
+    if (!active || scrollAfterSendRef.current !== active.id) return;
+    scrollAfterSendRef.current = null;
+    requestAnimationFrame(() => {
+      const area = messagesAreaRef.current;
+      if (area) area.scrollTo({ top: area.scrollHeight, behavior: 'smooth' });
+    });
+  }, [active?.id, active?.messages.length]);
+
+  // Foto de perfil sob demanda: só para os cartões do Kanban aberto e a conversa ativa,
+  // nunca para a lista inteira ao carregar o CRM, e no máximo 4 consultas ao mesmo tempo
+  // (cada uma vira uma consulta ao WhatsApp no servidor).
+  const avatarQueueRef = useRef<string[]>([]);
+  const avatarInFlightRef = useRef(0);
+  const pumpAvatarQueue = useCallback(() => {
+    while (avatarInFlightRef.current < 4 && avatarQueueRef.current.length) {
+      const id = avatarQueueRef.current.shift()!;
+      avatarInFlightRef.current += 1;
+      apiFetch('/api/contacts/' + encodeURIComponent(id) + '/avatar')
+        .then(async response => response.ok ? response.json() : null)
+        .then(data => {
+          const url = typeof data?.url === 'string' && /^https:\/\//i.test(data.url) ? data.url : null;
+          setAvatarByConversation(prev => ({ ...prev, [id]: url }));
+        })
+        .catch(() => setAvatarByConversation(prev => ({ ...prev, [id]: null })))
+        .finally(() => { avatarInFlightRef.current -= 1; pumpAvatarQueue(); });
+    }
+  }, []);
+  useEffect(() => {
+    const wanted = activeModule === 'kanban' && showKanban
+      ? conversations.filter(item => item.id !== 'demo-1')
+      : active ? [active] : [];
+    const pending = wanted.filter(item => item.id && !item.preview && !avatarLoadedRef.current.has(item.id));
+    if (!pending.length) return;
+    for (const item of pending) { avatarLoadedRef.current.add(item.id); avatarQueueRef.current.push(item.id); }
+    pumpAvatarQueue();
+  }, [conversations, activeModule, showKanban, active?.id, active?.preview, pumpAvatarQueue]);
+
+  useEffect(() => {
+    if (activeModule !== 'kanban' || !showKanban || !kanbanReturnRef.current) return;
+    const position = kanbanReturnRef.current;
+    if (kanbanBoardRef.current) {
+      kanbanBoardRef.current.scrollLeft = position.scrollLeft;
+      kanbanBoardRef.current.scrollTop = position.scrollTop;
+    }
+  }, [activeModule, showKanban]);
 
   useEffect(() => { setObservationDraft(active?.observations || ''); }, [activeId, active?.observations]);
 
@@ -516,6 +585,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Falha ao enviar mensagem.');
       sendKeysRef.current.confirm(signature);
+      scrollAfterSendRef.current = active.id;
       const msg: Message = { id: data.id || String(Date.now()), fromMe: true, text, time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), deliveryStatus: 'pending' };
       setConversations(prev => prev.map(c => c.id === active.id ? { ...c, lastMessage: text, time: msg.time, messages: [...c.messages, msg] } : c));
     } catch (e) { setError(e instanceof Error ? e.message : 'Falha ao enviar.'); setMessage(text); }
@@ -538,6 +608,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Não foi possível enviar o arquivo.');
       sendKeysRef.current.confirm(signature);
+      scrollAfterSendRef.current = active.id;
       const kindLabel = data.attachment?.kind === 'image' ? 'Imagem' : data.attachment?.kind === 'video' ? 'Vídeo' : data.attachment?.kind === 'audio' ? 'Áudio' : 'Documento';
       const time = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
       const sentMessage: Message = { id: data.id || String(Date.now()), fromMe: true, text: caption, time, deliveryStatus: 'pending', attachment: data.attachment };
@@ -805,7 +876,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
         </section> : activeModule === 'conversations' ? <section className="module-page"><div className="module-section"><div className="module-welcome"><div><h2>Central de atendimento</h2><p>Gestão da fila, responsáveis e andamento dos atendimentos.</p></div><span className="module-welcome-actions"><button type="button" onClick={() => navigateModule('kanban')}>Quadro de atendimentos</button><button type="button" onClick={() => navigateModule('inbox')}>Abrir caixa de entrada</button></span></div><div className="module-kpi-grid"><button className="module-kpi" onClick={() => navigateModule('inbox')}><small>Total de conversas</small><strong>{conversations.length}</strong><span>Ver mensagens <ChevronRight size={14}/></span></button><div className="module-kpi"><small>Na fila</small><strong>{conversations.filter(c => (c.status || 'queue') === 'queue').length}</strong><span>Esperando atendimento</span></div><div className="module-kpi"><small>Em atendimento</small><strong>{conversations.filter(c => c.status === 'in_progress').length}</strong><span>Com atendentes</span></div><div className="module-kpi"><small>Aguardando cliente</small><strong>{conversations.filter(c => c.status === 'waiting').length}</strong><span>Retorno pendente</span></div></div></div></section> : activeModule === 'automation' ? <section className="module-page"><div className="module-section"><h2>Central de automações</h2><p>Fluxos com gatilhos, condições, esperas e ações, como lembrete de follow-up e alerta de lead sem resposta.</p><div className="module-empty"><Zap size={28}/><b>Nenhuma automação ativa</b><span>Esta área está reservada para a fase de automações do plano. Nada é enviado automaticamente pelo CRM.</span></div></div></section> : activeModule === 'tasks' ? <ActivitiesPanel currentUserId={user.id} isAdmin={isAdmin} members={teamMembers} clients={contactsList} onOpenClient={client => { setSelectedClient(client as Contact); setActiveModule('contacts'); setShowContacts(true); setShowKanban(false); }}/> : activeModule === 'reports' && showReports ? <section className="module-page"><div className="module-section"><h2>Relatórios</h2><p>Visão gerencial da operação.</p><div className="module-kpi-grid"><div className="module-kpi"><small>Total de conversas carregadas</small><strong>{conversations.length}</strong></div><div className="module-kpi"><small>Não lidas</small><strong>{conversations.reduce((sum,c)=>sum+c.unread,0)}</strong></div><div className="module-kpi"><small>Contatos cadastrados</small><strong>{contactsList.length}</strong></div><div className="module-kpi"><small>WhatsApp</small><strong>{connected ? 'Online' : 'Offline'}</strong></div></div><CommercialDashboard members={teamMembers}/></div></section> : activeModule === 'settings' ? <section className="module-page"><div className="module-section"><h2>Configurações</h2><p>Preferências e conexão do ConversaCRM.</p><div className="module-setting-row"><span><b>Conexão WhatsApp</b><small>Estado atual da sessão</small></span><strong>{connected ? 'Conectado' : 'Desconectado'}</strong>{isAdmin && <button onClick={connected ? disconnect : connect}>{connected ? 'Desconectar' : 'Conectar'}</button>}</div>{hostedDemoPreview ? <div className="module-empty"><b>Configurações indisponíveis na demonstração</b><span>Este preview apresenta somente o layout e dados fictícios. Contas, auditoria e integrações reais permanecem protegidas.</span></div> : <>{isAdmin && <div className="module-section" style={{marginTop:24}}><h2>Equipe de atendimento</h2><p>Cadastre os atendentes e marque o que cada um pode fazer. Cada alteração fica registrada na auditoria.</p><AccountsAdmin/></div>}{isAdmin && <div className="module-section" style={{marginTop:24}}><h2>Alertas de tempo de atendimento</h2><p>Horário de atendimento e limites de atenção e estouro para TME, TPR, TMA e cliente sem resposta. Cada alteração fica registrada na auditoria.</p><SlaSettings/></div>}{isAdmin && <div className="module-section" style={{marginTop:24}}><h2>Auditoria</h2><p>Quem fez o quê no CRM: contas, logins, atendimentos, envios e recusas de acesso. Nunca guarda o texto das mensagens.</p><AuditViewer/></div>}</>}</div></section> : activeModule === 'businesses' ? <DealsPipeline user={user}/> : activeModule === 'kanban' ? <section className="kanban-page">
           <div className="kanban-heading"><div><h2>Kanban de atendimentos</h2><p>Arraste os cartões entre as etapas. Clique no cartão para abrir a conversa.</p></div><span>{conversations.filter(c => c.id !== 'demo-1').length} atendimentos</span></div>
           <KanbanMigration user={user} onReload={reloadConversations}/>
-          <div className="kanban-board">
+          <div className="kanban-board" ref={kanbanBoardRef}>
             {kanbanStages.map(stage => {
               const cards = conversations.filter(c => c.id !== 'demo-1' && stageOf(c) === stage.id);
               const dragged = conversations.find(item => item.id === draggedKanbanId);
@@ -815,7 +886,7 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
                 <div className="kanban-column-cards">
                   {cards.map(c => <div className={"kanban-card " + (draggedKanbanId === c.id ? "kanban-card-dragging" : "")} key={c.id} title={c.observations?.trim() ? 'Observações: ' + c.observations.trim() : undefined} draggable={!kanbanBusy && stageChoices(user, c).length > 1} onDragStart={e => { setDraggedKanbanId(c.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.id); }} onDragEnd={() => { setDraggedKanbanId(""); setKanbanDropTarget(null); }}>
                     <button type="button" className="kanban-card-open" onClick={() => openFromKanban(c.id)} aria-label={c.observations?.trim() ? 'Abrir conversa com ' + c.name + '. Observações: ' + c.observations.trim() : 'Abrir conversa com ' + c.name}>
-                      <span className="kanban-card-person"><span className="avatar contact-avatar">{(c.name || '?').slice(0,1).toUpperCase()}</span><span><b>{c.name || c.phone}</b><small>{c.phone}</small></span></span>
+                      <span className="kanban-card-person">{avatarByConversation[c.id] ? <img className="avatar contact-avatar kanban-contact-photo" src={avatarByConversation[c.id] || undefined} alt={'Foto de ' + (c.name || 'cliente')} loading="lazy" referrerPolicy="no-referrer" onError={() => setAvatarByConversation(prev => ({ ...prev, [c.id]: null }))}/> : <span className="avatar contact-avatar">{(c.name || '?').slice(0,1).toUpperCase()}</span>}<span><b>{c.name || c.phone}</b><small>{c.phone}</small></span></span>
                       <span className="kanban-card-preview">{c.lastMessage || 'Sem mensagens'}</span>
                       <span className="kanban-card-meta">{c.unread > 0 ? c.unread + ' não lida(s)' : 'Abrir conversa'} · {c.time}</span>{Boolean(slaAlertsByConversation[c.id]?.length) && <span className={'sla-alert-pill kanban-sla-pill ' + (slaAlertsByConversation[c.id].some(a => a.level === 'breach') ? 'breach' : '')} title={slaAlertTitle(slaAlertsByConversation[c.id])}>SLA · {slaAlertsByConversation[c.id].length}</span>}
                     </button>
@@ -890,10 +961,10 @@ function CRMApp({ user, onLogout }: { user: { id: string; name: string; email: s
 
           <div className="chat-panel">
             {active?.preview ? <div className="no-chat"><MessageCircle size={44}/><h3>{active.name}</h3><p>Conversa na fila de espera. As mensagens aparecem depois que alguém assumir o atendimento.</p>{can('queue.claim') && <button className="tag-add" type="button" onClick={() => claimActiveConversation()} disabled={assignmentBusy}>Assumir atendimento</button>}</div> : active ? <>
-              <div className="chat-header"><div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div><div className="chat-person"><b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions"><button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
+              <div className="chat-header">{avatarByConversation[active.id] ? <img className="avatar contact-avatar" src={avatarByConversation[active.id] || undefined} alt={'Foto de ' + active.name} referrerPolicy="no-referrer" onError={() => setAvatarByConversation(prev => ({ ...prev, [active.id]: null }))}/> : <div className="avatar contact-avatar">{active.name.slice(0,1).toUpperCase()}</div>}<div className="chat-person">{kanbanOriginId === active.id && <button type="button" className="chat-back-kanban" onClick={returnToKanban} title="Voltar ao Kanban">← Voltar ao Kanban</button>}<b>{active.name}</b><small>{active.phone}</small></div><div className="chat-actions"><button type="button" title={detailsOpen ? 'Ocultar detalhes' : 'Mostrar detalhes'} aria-pressed={detailsOpen} onClick={() => setDetailsOpen(value => !value)}><UserRound size={18}/></button><button title="Chamada"><Phone size={18}/></button><button title="Vídeo"><Video size={18}/></button><button title="Mais opções"><MoreVertical size={19}/></button></div></div>
               <button type="button" className="copilot-fab" title="Abrir Copiloto do atendente" aria-label="Abrir Copiloto do atendente" aria-expanded={copilotOpen} onClick={() => setCopilotOpen(value => !value)}><Zap size={20}/><span className="copilot-fab-indicator"/></button>
               {copilotOpen && <div className="copilot-popover"><div className="copilot-popover-head"><b>Copiloto do atendente</b><button type="button" onClick={() => setCopilotOpen(false)} aria-label="Fechar copiloto">×</button></div><CopilotPanel conversationId={active?.id} disabled={!active || Boolean(active.preview)} hasTextMessages={Boolean(active?.messages.some(item => item.text.trim()))} socket={socket} onUseSuggestion={value => { setMessage(value); setCopilotOpen(false); }}/></div>}
-              <div className="messages-area">
+              <div className="messages-area" ref={messagesAreaRef}>
                 <div className="date-chip">HOJE</div>
                 {active.messages.map(m => <div key={m.id} className={'message-row ' + (m.fromMe ? 'mine' : 'theirs')}>
                   <div className="message-bubble">

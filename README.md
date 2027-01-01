@@ -64,6 +64,8 @@ A sessão do administrador geral dura 12 horas e fica em memória; reiniciar o s
 
 O status do atendimento é mantido no servidor: fila, em atendimento, aguardando cliente e finalizado. O Kanban apenas apresenta esses estados.
 
+No Kanban, cada cartão mostra a foto de perfil do WhatsApp do cliente quando ela existe e o WhatsApp está conectado; sem foto, aparecem as iniciais. A foto é consultada sob demanda em `GET /api/contacts/:id/avatar` (só para os cartões do Kanban aberto e para a conversa ativa, no máximo 4 consultas ao mesmo tempo), com o mesmo controle de acesso da conversa; a URL não é gravada no servidor e fica no cache do navegador por até 5 minutos. Ao abrir uma conversa pelo cartão, o botão **Voltar ao Kanban** retorna ao quadro na mesma posição de rolagem; o botão só aparece enquanto aquela conversa estiver aberta. Depois que o servidor confirma o envio de uma mensagem ou anexo, a conversa desce até a mensagem mais recente.
+
 Os indicadores são calculados no backend:
 - **TME:** espera na fila até assumir.
 - **TMA:** tempo de atendimento, incluindo o período em que aguarda o cliente.
