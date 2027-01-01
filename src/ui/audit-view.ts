@@ -26,6 +26,7 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = Object.free
   'conversations.observations.update': 'Observações internas atualizadas',
   'messages.send': 'Mensagem enviada',
   'messages.send_media': 'Arquivo enviado',
+  'messages.resolve_send': 'Envio incerto conferido',
   'whatsapp.connect': 'WhatsApp conectado',
   'whatsapp.disconnect': 'WhatsApp desconectado',
   'access.denied': 'Acesso recusado',

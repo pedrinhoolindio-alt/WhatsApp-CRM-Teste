@@ -54,6 +54,8 @@ function listDataFiles(dataDir: string, authDir: string | undefined, excluded: B
       if (entry.isSymbolicLink()) throw new BackupError(`Link simbólico na pasta de dados não é copiado: ${path.relative(dataDir, full)}. Remova-o ou troque pelo arquivo.`);
       if (entry.isDirectory()) {
         if (isWhatsAppSessionDir(full, authDir)) { excluded.whatsappSession++; continue; }
+        // Travas em pasta (trava da pasta de dados, trava da sessão): só valem no processo que as criou.
+        if (/\.lock$/i.test(entry.name)) { excluded.temporary++; continue; }
         walk(full);
       } else if (entry.isFile()) {
         if (TEMPORARY.test(entry.name)) { excluded.temporary++; continue; }
